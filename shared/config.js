@@ -714,11 +714,10 @@ export const NPC = {
     groundSearch: 3 },
 };
 
-// Spoken dialogue: chance a Wise Monkey gives a world clue instead of a hint,
-// subtitle timing, and per-voice speech synthesis settings (pitch and rate as
+// Spoken dialogue: subtitle timing, and per-voice speech synthesis settings (pitch and rate as
 // the Web Speech API takes them; 1 is normal).
 export const DIALOGUE = {
-  clueChance: 0.25, subtitleBase: 2, subtitlePerChar: 0.065, subtitleMin: 2.5,
+  subtitleBase: 2, subtitlePerChar: 0.065, subtitleMin: 2.5,
   subtitleMax: 9, subtitleFade: 0.7, soundSubtitle: 2.8,
   voices: { wiseMonkey: { pitch: 0.4, rate: 0.72 } },
 };

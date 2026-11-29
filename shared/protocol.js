@@ -22,7 +22,7 @@ export const C2S = {
   MONKEY_ACTION: 'monkeyAction', // {id,action,...}: GUI games, configuration, inventory slots, close
   INVENTORY_SORT: 'inventorySort', // {container}: sort the main grid, or the open chest
   MERCHANT_ACTION: 'merchantAction', // {action,offer?,count?}: trade with your team's Sky Merchant
-  QUEST_ACTION: 'questAction', // {action,quest?}: open the quest book, claim a reward, request a depot
+  QUEST_ACTION: 'questAction', // {action,quest?,chapter?}: claim a reward, request a depot, mark a chapter seen, close
   MACHINE_ACTION: 'machineAction', // {action,value?}: controls of the machine screen you have open (drawbridge)
   FISHING_BAIT: 'fishingBait', // {item}: the bait your fishing rods use
 };
@@ -67,7 +67,7 @@ export const S2C = {
   NOTICE: 'notice', // {text,kind}: private (or team-only) message in the middle of the screen
   MERCHANT: 'merchant', // {open,...}: the trade screen for your team's Sky Merchant
   MERCHANTS: 'merchants', // {merchants}: each team's depot and whether its merchant is docked
-  QUESTS: 'quests', // {completed,claimed,depot,...}: your team's quest book
+  QUESTS: 'quests', // {completed,claimed,depot,seen,...}: your team's quest book and what you've seen
   EXPLOSION: 'explosion', // {x,y,z,radius,kind}: a grenade or barrel went off
   DRAWBRIDGE_JOG: 'drawbridgeJog', // {x,y,z,dx,dz}: an obstructed drawbridge tried to move
   DRAWBRIDGE_SLIDE: 'drawbridgeSlide', // {from,to,laying,seconds}: a deck section sliding out or in

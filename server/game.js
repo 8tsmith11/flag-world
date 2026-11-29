@@ -70,7 +70,7 @@ import { EntityInterest } from './entityInterest.js';
 import { MonkeyWorkers, WorkMonkey } from './monkeyWorkers.js';
 import { teamArrowTargets } from './hostility.js';
 import { MerchantSystem, SkyMerchant } from './merchants.js';
-import { QuestBook } from './quests.js';
+import { QuestBook, loadSeen } from './quests.js';
 import { Explosives } from './explosives.js';
 import { Spikes } from './spikes.js';
 import { Fishing } from './fishing.js';
@@ -684,6 +684,7 @@ export class Game {
       player.inventory.armor = restore(data.inventory.armor);
       player.inventory.accessory = restore(data.inventory.accessory);
       if (isBait(data.inventory.bait)) player.inventory.bait = data.inventory.bait;
+      loadSeen(player, data.questSeen);
       player.inventory.cursor = null;
       if (data.inventory.cursor) player.inventory.addStack(restore(data.inventory.cursor));
       this.players.set(player.id, player);
@@ -851,7 +852,7 @@ export class Game {
         ...[...this.explosives.grenades.values(), ...this.explosives.barrels.values()].map((g) => g.describe()),
         ...[...this.fishing.bobbers.values()].map((b) => b.describe())],
       merchants: this.merchants.message().merchants,
-      quests: this.quests.state(player.team),
+      quests: this.quests.state(player.team, player),
       inventory: player.inventory,
       teamObtained: [...this.teamProgress.of(player.team).obtained],
       flags: [...this.flags.values()].map((f) => ({ ...f.describe(), ...f.snapshot() })),
@@ -2186,8 +2187,7 @@ export class Game {
     if (npc.team === undefined || npc.team === null || npc.team === player.team) this.teamProgress.event(player.team, `meet:${npc.npc}`);
     // A team's own Wise Monkey opens its quest book as well as speaking.
     if (npc.npc === NPC_KIND.WISE_MONKEY && npc.team === player.team) this.quests.open(player);
-    const line = npcLine(npc, player, { progress: this.teamProgress.of(player.team),
-      features: { stormCloud: !!this.world.stormCloud, gorgeCave: !!this.world.gorgeCave } });
+    const line = npcLine(npc, player);
     this.send(player, { type: S2C.SPEAK, id: npc.id, name: npc.name, voice: npc.def.voice, ...line });
   }
 

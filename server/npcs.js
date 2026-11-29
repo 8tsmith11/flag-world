@@ -6,17 +6,15 @@
 //
 // Talking: npcLine picks what an NPC says to a player (shared/npcLines.js).
 
-import { NPC, TICK_RATE, TICK_DT, DIALOGUE, GRAVITY } from '../shared/config.js';
+import { NPC, TICK_RATE, TICK_DT, GRAVITY } from '../shared/config.js';
 
 const NPC_FALL = { gravity: GRAVITY, terminal: 40 };
 import { NPC_DEFS, npcName } from '../shared/npcs.js';
 import { ENTITY_TYPE } from '../shared/protocol.js';
 import { isSolid } from '../shared/blocks.js';
 import { createPlayerState } from '../shared/physics.js';
-import { conditionMet, chooseLine } from '../shared/dialogue.js';
-import {
-  WISE_MONKEY_HINTS, WISE_MONKEY_COMPLETE, WISE_MONKEY_CLUES, WISE_MONKEY_STRANGERS, ANCIENT_MONKEY_RESPONSES,
-} from '../shared/npcLines.js';
+import { chooseLine } from '../shared/dialogue.js';
+import { WISE_MONKEY_SAYINGS, WISE_MONKEY_STRANGERS, ANCIENT_MONKEY_RESPONSES } from '../shared/npcLines.js';
 
 const A = NPC.ancientMonkey;
 const ticks = (seconds) => Math.round(seconds * TICK_RATE);
@@ -200,24 +198,17 @@ export function groundAt(world, x, z, nearY, box) {
   return null;
 }
 
-// What `npc` says to `player`: { text, sound? }. context: { progress (the
-// player's team's), features (what the world has) }.
-export function npcLine(npc, player, context) {
+// What `npc` says to `player`: { text, sound? }. A Wise Monkey shares a
+// saying with his own team and a polite word with anyone else; nothing
+// depends on the match.
+export function npcLine(npc, player) {
   const last = npc.lastLines.get(player.id) ?? null;
   let text, sound;
   if (npc.def.dialogue === 'ancientMonkey') {
     const response = ANCIENT_MONKEY_RESPONSES[Math.floor(Math.random() * ANCIENT_MONKEY_RESPONSES.length)];
     text = chooseLine(response.lines, Math.random, last);
     sound = response.sound;
-  } else if (player.team !== npc.team) {
-    text = chooseLine(WISE_MONKEY_STRANGERS, Math.random, last);
-  } else {
-    const clues = WISE_MONKEY_CLUES.filter((clue) => conditionMet(clue.when, context));
-    const hint = WISE_MONKEY_HINTS.find((entry) => !conditionMet(entry.done, context));
-    const clue = clues.length && Math.random() < DIALOGUE.clueChance
-      ? clues[Math.floor(Math.random() * clues.length)] : null;
-    text = chooseLine(clue?.lines ?? hint?.lines ?? WISE_MONKEY_COMPLETE, Math.random, last);
-  }
+  } else text = chooseLine(player.team === npc.team ? WISE_MONKEY_SAYINGS : WISE_MONKEY_STRANGERS, Math.random, last);
   npc.lastLines.set(player.id, text);
   return { text, ...(sound ? { sound } : {}) };
 }

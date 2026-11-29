@@ -1,5 +1,5 @@
-// What each team has done, for Wise Monkey hints: items that have been in a
-// member's inventory, items crafted and items placed (shared/dialogue.js).
+// What each team has done, for the quest book: items that have been in a
+// member's inventory, items crafted and placed, and counted milestones.
 // Only grows; teams are TEAMS indexes.
 
 import { emptyProgress } from '../shared/dialogue.js';

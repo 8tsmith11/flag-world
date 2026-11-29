@@ -146,19 +146,18 @@ including the host, plays by opening `http://<host-ip>:3000`.
   config lacks them (`parseConfig`). Babies (`m.baby`, `growAt`) start wild
   (tamed by their game) and take no job but Idle until grown.
 - Quests: data in `shared/quests.js`, team books in `server/quests.js`;
-  follow "Quest book design rules" below. Chapters are stages of technology
-  or discovery: one with an `unlock` goal opens for the whole team the first
-  time its progress meets it (`unlockGoal`; a discovery chapter also on any
-  of its quests' goals or reveals, and stays out of the sidebar until then);
-  add a stage by appending a chapter and giving quests its id. `deps` are
-  prerequisites (same chapter only, used sparingly); `links` are dashed,
-  never required. Completion only reads team progress (`TeamProgress`:
-  obtained, crafted, placed, and `event(team, key)` milestones), which is
-  always recorded, so quests complete retroactively when their chapter or
-  prerequisites open; instrument new mechanics with an event rather than
-  special cases. The book never gates crafting or items. Rewards stay small
-  and are claimed once per team. Members get the team's book in the join
-  message and a `quests` message whenever it changes (`QuestBook.sync`).
+  follow "Quest book design rules" below. A short book of key technologies
+  and findings. Chapters open on their `unlock` goal (`unlockGoal`; a
+  discovery chapter also on any of its quests' goals or reveals) or when any
+  of their quests completes; locked chapters aren't shown. Quests complete
+  whenever their goal is met, prerequisites or not (completion only reads
+  team progress: `TeamProgress` obtained, crafted, placed and
+  `event(team, key)` milestones); instrument new mechanics with an event
+  rather than special cases. What shows is `questStates`. Rewards are small
+  items or loot crates, claimed once per team; challenges are feats with
+  their own emblems. Members get their copy (team book plus their own
+  `seen` marks for the "!") in the join message and a `quests` message
+  whenever it changes (`QuestBook.sync`). No quest notices.
 - Wise Monkeys can't be damaged (`hp: null`); their throne is
   `BLOCK.SHRINE_BRICKS` (unbreakable) so they can't be dug out. Any tamed
   adult monkey with a weapon in its tool slot fights back when attacked
@@ -223,93 +222,106 @@ Permanent rules for the Wise Monkey's quest book (`shared/quests.js`,
 that adds or changes gameplay mechanics, quests or chapters, not just quest
 book work. `node scripts/quest-check.js` enforces what it can.
 
-Current chapters: **A Brand New Adventure** (open from the start; everything
-reachable without bronze), **Monkey Business** (unlocks on a team's first
-bronze ingot; only what genuinely needs bronze) and **Beyond the Island**
-(hidden discovery chapter; opens when any of its quests' goals or reveals is
-met, or a dragon is encountered, independently of Monkey Business).
+Current chapters: **A Brand New Adventure** (open from the start; the welcome,
+the first tools, farming, fishing, gunpowder, iron, monkeys, the Sky
+Merchant, dragons and Void Eels, plus the challenges), **Monkey Business**
+(opens on a team's first bronze ingot; only what genuinely needs bronze:
+waterworks, steam power, the drawbridge, lava fishing) and **Beyond the
+Island** (discovery chapter; opens on first setting foot on the central
+island or any of its quests' goals or reveals: the fire island and the
+Dragon Lord, the frozen island, the Ancient Monkeys).
 
-### Chapter organization
+### A short book
 
-- Chapters represent meaningful stages of technological development or
-  discovery, not gameplay categories (categories are regions inside a
-  chapter's graph).
-- Prefer expanding existing chapters over creating new ones.
+- Quests mark key technologies and findings only, not every mechanic.
+  Tooltips, hover text and machine screens explain the details. Keep the
+  book around 20 milestones (quest-check caps it); prefer folding a new
+  mechanic into an existing quest's sentence over adding a quest.
+- A quest is one or two short sentences. Only a genuinely complex system
+  (the welcome, monkeys, waterworks, the Sky Merchant) gets a few short
+  paragraphs (`long: true`), and then teaches by example rather than listing
+  everything (one worked monkey job, not every role).
+- Mechanics the player can already use are explained plainly. Places,
+  creatures and legendary things may be hinted at instead ("an island that
+  burns, low beneath the others"), never mapped out.
+- No notices for quests or chapters. The only signs are in the book (a "!"
+  on a chapter with something new for that player, a ✓ on finished quests,
+  a 🎁 on a reward waiting) and a gold "!" over the team's Wise Monkey.
+- The Wise Monkey's voice lines are a calm sage's sayings: never gameplay
+  tips, world hints or reactions to the match.
+
+### Chapters
+
+- Chapters are meaningful stages of technological development or discovery,
+  not gameplay categories. Prefer expanding existing chapters over new ones.
 - Give chapters creative, thematic names. Never number chapters (no
   "Chapter II", numerals or ordinals, in data, UI or quest text).
-- Chapters must support nonlinear unlocking with no assumed order. Not every
-  chapter is unlocked at the start.
-- A chapter's unlock requirement must be directly relevant to its contents.
-- Never hide information about accessible mechanics behind unrelated
-  technological requirements: if a mechanic can be reached without a
-  chapter's requirement (by crafting, buying, looting or finding it), its
-  quest belongs in a chapter the player already has.
-- Discovery chapters (`unlock: { discovery: true }`) unlock when any
-  associated quest, objective or discovery requirement is fulfilled.
-- Completing a whole chapter should not ordinarily be required to unlock
-  another. Prerequisites (`deps`) never cross chapters.
+- No assumed order: chapters open independently. A chapter's unlock goal
+  must be directly relevant to its contents, and completing a whole chapter
+  is never required to open another.
+- Locked chapters don't appear in the book, and nothing says how to open
+  them. Any chapter also opens the moment one of its quests completes.
+- Never hide accessible mechanics behind unrelated requirements: if a
+  mechanic can be reached without a chapter's requirement (crafting, buying,
+  looting, finding), its quest belongs in a chapter the player already has.
 
-### Quest dependencies
+### Quests and prerequisites
 
-- Not every quest needs a prerequisite or a connection.
-- Only add dependencies for meaningful technological or gameplay
-  relationships. `deps` are actual prerequisites (solid lines); `links` only
-  suggest related progression (dashed lines, never required).
-- Exploration, creature encounters and independent discoveries generally stay
-  ungated. Chapters may contain disconnected branches and standalone quests.
-- Quest progression must never restrict actual gameplay, crafting, combat or
-  exploration.
-- Objectives completed before their quest or chapter unlocks count
-  retroactively. Discovery and completion conditions keep being evaluated
-  (recorded in `TeamProgress`) while their chapter is locked or hidden.
+- `deps` are real technological steps only, same chapter only, and never
+  artificial links between independent nodes. Exploration, creatures and
+  discoveries generally stand alone.
+- A quest completes whenever its goal is met, prerequisites or not. It is
+  then done, its reward can be claimed and the quests after it open, while
+  its unfinished prerequisites stay unfinished. Completion only reads team
+  progress (`TeamProgress`: obtained, crafted, placed, `event` / `discover`
+  milestones), which is always recorded, so anything done before a quest is
+  shown counts. Instrument new mechanics with an event, not special cases.
+- What a team sees (`questStates`): done and open quests (prerequisites done)
+  are readable; the quests right after them show a grey, unclickable title;
+  anything further along a chain isn't shown, except unfinished
+  prerequisites a shown quest needs to connect back, as "???". `secret`
+  quests are "???" until reachable; `hidden` ones stay off the graph until
+  their `reveal` goal is met.
+- The book never restricts gameplay, crafting, combat or exploration.
 
-### Quest information and rewards
+### Rewards and challenges
 
-- Give clear, specific, actionable explanations: what something does, how to
-  obtain it, how to use it and why it is useful. No vague hints for
-  accessible mechanics.
-- Preserve the mystery of undiscovered secrets and legendary encounters
-  (`hidden` quests with a `reveal` goal, discovery chapters).
-- Descriptions must match the current implementation; update them whenever
-  the mechanic changes. Check numbers against the code or config they come
-  from.
-- Not every quest needs a reward. Rewards are useful without trivializing
-  progression (small stacks, claimed once per team).
+- Rewards are small: a few useful items, or a loot crate for a random reward.
+  Not every quest needs one. Claimed once per team at the Wise Monkey, by
+  whoever claims first; simultaneous claims must never pay twice (the claim
+  checks and marks without yielding).
+- Challenges (`challenge: true`) are feats that exist for their reward:
+  marked as challenges, each with its own emblem
+  (`public/js/challengeEmblems.js`), no prerequisites and nothing depending
+  on them. Their goals use milestones the server already records.
 
-### Quest graph layout
+### Graph layout
 
-- Group related quests spatially, in labelled regions.
-- Use branching graphs, not one linear chain. Keep adequate spacing: one quest
-  per cell, no line through another quest, no crossing lines, regions apart
-  (quest-check verifies these).
-- New quests must fit naturally into the existing layout.
-- Never add artificial dependencies just to connect independent nodes.
+- Branching graphs, not one linear chain: one quest per cell, no line
+  through another quest, no crossing lines (quest-check verifies these).
+  Challenges sit in their own row. New quests must fit the existing layout.
 
-### Multiplayer synchronization
+### Multiplayer
 
-- Chapter unlocks, quest progress, completion and reward claims are shared by
-  all members of a team, and any teammate's actions count for the team.
-- Every team has identical quest definitions, objectives, rewards and unlock
-  requirements, with independent progression.
-- A reward can be claimed once per team; simultaneous claims must never pay
-  twice (claim checks and marks without yielding).
+- Chapter unlocks, progress, completion and claims are shared by the team;
+  any teammate's actions count. Every team has identical quests with
+  independent progress.
+- The "!" marks are per player (`seen`, saved with the player); everything
+  else is team state.
 - Quest state is authoritative on the server and sent through `quests`
   messages: changes reach teammates immediately (`QuestBook.sync`), and
-  joining or reconnecting players get their team's state in the join message.
+  joining or reconnecting players get their copy in the join message.
 
 ### When adding new gameplay content
 
-For every gameplay feature:
-
-- Decide whether it needs a quest or knowledge entry.
-- Decide which existing chapter it belongs in, and check that the chapter's
-  unlock requirement doesn't needlessly hide information about it.
-- Decide whether the quest genuinely needs prerequisites.
-- Make sure its objectives are detected (a `TeamProgress` item or `event` /
-  `discover` milestone recorded on the server) and synchronized.
-- Update affected existing quests, descriptions and relationships.
-- Only create a new chapter for a sufficiently distinct progression or
-  discovery branch.
+- Decide whether it is a key technology or finding that deserves a quest, or
+  just a sentence in an existing one (usually the latter).
+- If it gets a quest: pick the chapter whose requirement doesn't hide it,
+  decide whether it genuinely needs a prerequisite, make sure its goal is
+  detected (a `TeamProgress` item or `event` / `discover` milestone recorded
+  on the server), and keep its text to a sentence or two.
+- Update affected quest text so it matches the implementation (check numbers
+  against the config they come from).
 
 ## File layout
 
@@ -331,7 +343,7 @@ server/
   hostility.js               Who turrets, guard/lookout monkeys and monkey arrows may target
   merchants.js               Sky Merchant: daily airship visits, trading, depot sales, baby monkeys
   monkeyGuard.js             Guard (patrol, pursuit, melee/bow) and lookout (reports) monkeys
-  quests.js                  Team quest books: completion, rewards, depot requests
+  quests.js                  Team quest books: completion, rewards, seen marks, depot requests
   explosives.js              Grenades, explosive barrels (fuses, chain reactions) and explosions
   spikes.js                  Iron spike barricades: team ownership, contact, breaking and arrow damage
   drawbridge.js              Steam-powered drawbridge container: sections, steam, controls
@@ -367,6 +379,7 @@ public/
     hud.js                   Health bar, kill feed, flag grab bar, notifications
     merchantScreen.js        Sky Merchant trade screen
     questScreen.js           Wise Monkey quest book: chapters, graph, details
+    challengeEmblems.js      Drawn emblems for quest book challenges
     machinePanels.js         Shared machine/depot screen layout (slots, gauges, recipes, status)
     lobby.js                 Lobby and match-in-progress screens, remembered name
     spectator.js             Free-fly camera for eliminated players

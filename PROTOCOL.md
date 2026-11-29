@@ -642,11 +642,12 @@ Every reply is a fresh `merchant` view (with `message` when refused).
 
 ### `questAction`
 
-Match players only, `{action, quest?}`.
+Match players only, `{action, quest?, chapter?}`.
 
 | Action | Fields | Behavior |
 |--------|--------|----------|
-| `claim` | `quest` | Claims a completed quest's reward for the team (once per team: the first claim is paid, any later one, even in the same tick, is refused), if it fits in your inventory; within 12 blocks of your Wise Monkey. The whole team gets the updated book at once |
+| `claim` | `quest` | Claims a completed quest's reward for the team (once per team: the first claim is paid, any later one, even in the same tick, is refused), if it fits in your inventory; within 12 blocks of your Wise Monkey. Prerequisites don't matter: a quest completed out of order pays like any. The whole team gets the updated book at once |
+| `seen` | `chapter` | You looked at this open chapter: it and its completed quests stop counting as new for you (clears its "!"). Only while your book is open; any distance |
 | `requestDepot` | — | Gives you a Merchant Depot unless your team has one placed (depot items carried, stored or dropped don't matter: only one can be placed at a time); within 12 blocks of your Wise Monkey |
 | `close` | — | Closes the book |
 
@@ -1209,7 +1210,7 @@ the merchant buys in their selling slots.
 
 `{text, kind}`: a message for you (or your whole team) in the middle of the
 screen and the event feed. `kind`: `"lookout"` (a lookout's report),
-`"merchant"`, `"monkey"`, `"quest"`, `"danger"` (a refused depot placement,
+`"merchant"`, `"monkey"`, `"danger"` (a refused depot placement,
 your merchant killed or unable to dock) or `"info"`.
 
 ### `merchant`
@@ -1274,21 +1275,31 @@ keep `side: 0`, straight out of the front).
 
 ### `quests`
 
-Your team's quest book (`shared/quests.js` holds the chapters and quests).
-Sent to every connected member of the team whenever anything in it changes
-(a completion, an unlock, a teammate's claim, a counted goal, the depot), with
-`open: false`; and to one player, with `open: true`, when they open the book
-or press one of its buttons. The same object (with `open: false`) is in the
-join message as `quests`.
+Your team's quest book (`shared/quests.js` holds the chapters and quests),
+plus what you have seen of it. Sent to a connected member whenever anything in
+their copy changes (a completion, an unlock, a teammate's claim, a counted
+goal, the depot, their own `seen`), with `open: false`; and to one player,
+with `open: true`, when they open the book or press one of its buttons. The
+same object (with `open: false`) is in the join message as `quests`. Quests
+never cause `notice` messages.
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `open` | bool | Open the book (right clicking your Wise Monkey) or a reply to your `questAction`; false for team updates, which only refresh it |
-| `unlocked` | string[] | Chapter ids with an `unlock` goal that your team has unlocked (chapters without one are always open; discovery chapters are not shown until listed here) |
-| `completed`, `claimed`, `revealed` | string[] | Quest ids done, rewards claimed and quests shown (others are "???") |
-| `counts` | `{[id]: [have, need]}` | Progress on counted goals |
+| `open` | bool | Open the book (right clicking your Wise Monkey) or a reply to your `questAction`; false for updates, which only refresh it |
+| `unlocked` | string[] | Chapter ids with an `unlock` goal that your team has opened (by the goal, or by completing any of its quests). Chapters without one are always open; locked chapters aren't shown at all |
+| `completed`, `claimed` | string[] | Quest ids done (whenever their goal was met, prerequisites or not) and rewards claimed |
+| `revealed` | string[] | `hidden` quests whose reveal goal your team has met (others stay off the graph until completed) |
+| `counts` | `{[id]: [have, need]}` | Progress on counted goals (and Ancient Monkeys met, of those in the world) |
 | `depot` | `{placed, x?, y?, z?, present?}` | Your team's Merchant Depot |
+| `seen` | `{chapters: string[], quests: string[]}` | Yours alone: chapters you have looked at and the completed quests that were in them then. A chapter is new ("!") while it is open and not seen, or holds a completed quest not seen. Saved with your player |
 | `message` | string? | Reply to the last `questAction` |
+
+The client derives what to draw with `questStates` (`shared/quests.js`): done
+and open quests (prerequisites done) are readable, the quests right after
+them show a grey title, and unfinished prerequisites a shown quest needs to
+connect back appear as "???". A `secret` quest is "???" until its
+prerequisites are done. A gold "!" floats over your Wise Monkey while any
+chapter is new to you or a reward waits.
 
 ### `damage`
 
@@ -1745,14 +1756,10 @@ shortcuts through that API. Browser/OS permissions still govern key capture.
   (`world.stormCloud`). The server spawns them at match start; they never
   respawn.
 - Talking (`talk` / `speak`) is private to the player who asked.
-- A Wise Monkey answers its own team with the first unmet hint in
-  `WISE_MONKEY_HINTS` (`shared/npcLines.js`), judged on the team's progress:
-  items that have been in a member's inventory, items crafted and items
-  placed (`server/teamProgress.js`). With chance `DIALOGUE.clueChance` it gives
-  a clue about the world instead. The progression includes surface Quarry
-  Stones, copper and tin, bronze alloying and gear, iron locations, pumps and
-  pipes, boilers, and steam crushers. Each advances when the team obtains,
-  crafts or places the relevant items. Other teams get a dismissive line.
+- A Wise Monkey is a calm sage: to its own team it shares a saying
+  (`WISE_MONKEY_SAYINGS` in `shared/npcLines.js`), never a gameplay tip, a
+  hint about the world or a reaction to the match. Other teams get a kind but
+  distant line (`WISE_MONKEY_STRANGERS`). The quest book does the teaching.
 - A Wise Monkey can't be hurt or killed (`hp: null`) and never fights back.
   Its throne is shrine bricks (block 162), which nothing can break, so it
   can't be dug out from under either. The shrine's floor is ordinary stone
@@ -1940,29 +1947,26 @@ to the same successful world and record the resolved seed as `world.seed`.
   after, all match (merchant deaths don't reset it). They grow up after 5
   minutes; until then they take no role but Idle and nothing targets them. A bought
   baby starts wild and is tamed by winning its game, like any wild monkey.
-- **Quests** (`shared/quests.js`, `server/quests.js`): three chapters, in no
-  fixed order. "A Brand New Adventure" is open from the start. "Monkey
-  Business" unlocks for a team when any member first holds a bronze ingot.
-  "Beyond the Island" is a hidden discovery chapter: it appears when the team
-  meets the goal or reveal of any of its quests (setting foot on the fire or
-  ice island, entering the Dragon Lord's arena, meeting an Ancient Monkey,
-  dragon scales, rare accessories...) or a dragon attacks or is attacked by a
-  member, with or without bronze. Completion comes from team progress (items
-  obtained, crafted, placed) and milestones counted by `TeamProgress.event`
-  or recorded once by `TeamProgress.discover` (taming, roles, trades, depot
-  sales, kills, `flagCaptured`, `meet:<npc>`, `visit:center|fire|ice`,
-  `discover:fireTemple|glacier`, `encounter:dragon|dragonLord`,
-  `monkeyFed:<machine>`, `monkeyCrafted:<item>`, `depotSold:<item>`,
-  `monkeyHarvested:<crop>`, `grenadeThrown`, `barrelLit`,
-  `drawbridgeExtended`...). Places
-  are checked once a second (`Game.noteDiscoveries`). A quest completes once
-  its chapter is unlocked, its prerequisites (`deps`) are done and its goal is
-  met; progress made earlier, including while a chapter was locked or hidden,
-  counts at that moment. The book never restricts crafting or items. Rewards
-  are claimed once per team: the first claim wins, later ones (even in the
-  same tick) are refused. Every team has the same quests; progress is
-  separate. Saves keep unlocked chapters, completions, claims, team progress,
-  depots, baby purchases and stock.
+- **Quests** (`shared/quests.js`, `server/quests.js`): a short book of key
+  technologies and findings, in three chapters with no fixed order. "A Brand
+  New Adventure" is open from the start. "Monkey Business" opens for a team
+  when any member first holds a bronze ingot. "Beyond the Island" is a
+  discovery chapter: it opens when a member first sets foot on the central
+  island or meets the goal or reveal of any of its quests. Any chapter also
+  opens the moment one of its quests completes. A quest completes whenever its
+  goal is met by team progress (items obtained, crafted, placed, and
+  milestones counted by `TeamProgress.event` or recorded once by
+  `TeamProgress.discover`: taming, trades, kills, `flagCaptured`,
+  `meet:<npc>`, `meet:allAncients`, `visit:center|fire|ice`,
+  `fishCaught:<where>`, `drawbridgeExtended`...), whether or not its
+  prerequisites are done; it then opens the quests after it, and its
+  unfinished prerequisites stay unfinished. Places are checked once a second
+  (`Game.noteDiscoveries`). Challenges are feats that exist for their reward
+  (no prerequisites). Rewards are small items or loot crates, claimed once
+  per team at the Wise Monkey: the first claim wins, later ones (even in the
+  same tick) are refused. No notices are sent. Every team has the same
+  quests; progress is separate. Saves keep opened chapters, completions,
+  claims, team progress and each player's `seen` marks.
 
 ## Explosives and defensive infrastructure
 

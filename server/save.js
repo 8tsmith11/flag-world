@@ -15,6 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SAVES } from '../shared/config.js';
 import { RETIRED_ITEMS } from '../shared/items.js';
+import { saveSeen } from './quests.js';
 
 export const SAVE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'saves');
 const SAVE_VERSION = 1;
@@ -47,6 +48,7 @@ export function serializeGame(game) {
       hp: p.hp, dead: p.dead, carrying: p.carrying ? p.carrying.team : null,
       inventory: { slots: p.inventory.slots.map(stack), armor: stack(p.inventory.armor),
         accessory: stack(p.inventory.accessory), cursor: stack(p.inventory.cursor), bait: p.inventory.bait ?? null },
+      questSeen: saveSeen(p),
     })),
     flags: [...game.flags.values()].map(f => ({ team: f.team, state: f.state, x: f.body.x, y: f.body.y, z: f.body.z,
       droppedTick: f.droppedTick })),

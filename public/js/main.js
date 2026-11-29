@@ -166,6 +166,8 @@ const monkeyScreen = new MonkeyScreen(conn);
 monkeyScreen.blockAt = (p) => world?.getBlock(p.x, p.y, p.z) ?? 0;
 const merchantScreen = new MerchantScreen(conn);
 const questScreen = new QuestScreen(conn);
+// A "!" over your Wise Monkey while his book has something new for you.
+questScreen.onNews = on => entities.setWiseAlert(self?.team ?? null, on);
 const depotRenderer = new DepotRenderer(scene);
 // Outlines for the airship's dock while holding a Merchant Depot.
 const depotPreview = new SelectionOutlines(scene);
@@ -764,14 +766,14 @@ conn.on(S2C.MONKEY, msg => { if (mode === MODE.PLAY) monkeyScreen.receive(msg); 
 conn.on(S2C.MERCHANT, msg => { if (mode === MODE.PLAY || !msg.open) merchantScreen.receive(msg); });
 conn.on(S2C.QUESTS, msg => { if (mode === MODE.PLAY) questScreen.receive(msg); });
 conn.on(S2C.MERCHANTS, msg => depotRenderer.set(msg.merchants));
-// Private or team-only messages: lookout reports, the merchant, quests.
+// Private or team-only messages: lookout reports, the merchant, monkeys.
 // Only direct feedback ('info', the default) and danger alerts get the big
-// centre notice; announcements (the merchant docking, monkeys, quests...)
+// centre notice; announcements (the merchant docking, monkeys...)
 // only go in the feed at the top right.
 const CENTER_NOTICES = new Set([undefined, 'info', 'danger', 'lookout']);
 conn.on(S2C.NOTICE, (msg) => {
   if (CENTER_NOTICES.has(msg.kind)) toast.show(msg.text);
-  feed.add(msg.text, msg.kind === 'danger' || msg.kind === 'lookout' ? 'elim' : msg.kind === 'quest' || msg.kind === 'merchant' ? 'win' : '');
+  feed.add(msg.text, msg.kind === 'danger' || msg.kind === 'lookout' ? 'elim' : msg.kind === 'merchant' ? 'win' : '');
   if (msg.kind === 'lookout') sounds.alert?.();
 });
 conn.on(S2C.FURNACE_LIT, (msg) => furnaceEffects?.setLit(msg.x, msg.y, msg.z, msg.lit));

@@ -178,6 +178,25 @@ function heartSprite() {
   return sprite;
 }
 
+// A gold "!" over a team's own Wise Monkey when its book has something new
+// for this player (questScreen.hasNews): a new chapter or completed quest
+// they haven't looked at, or a reward waiting.
+let alertTexture = null;
+function alertSprite() {
+  if (!alertTexture) {
+    const canvas = document.createElement('canvas'); canvas.width = 32; canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    ctx.font = 'bold 58px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.lineWidth = 6; ctx.strokeStyle = '#3a2a00'; ctx.strokeText('!', 16, 34);
+    ctx.fillStyle = '#ffd23a'; ctx.fillText('!', 16, 34);
+    alertTexture = new THREE.CanvasTexture(canvas); alertTexture.colorSpace = THREE.SRGBColorSpace;
+  }
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: alertTexture, transparent: true, depthWrite: false }));
+  sprite.scale.set(0.35, 0.7, 1);
+  sprite.center.set(0.5, 0);
+  return sprite;
+}
+
 const MODEL_FACTORIES = {
   ...Object.fromEntries(['worker','soldier','archer','brute','king'].map(role => [`goblin${role[0].toUpperCase()}${role.slice(1)}`, createGoblinModel])),
   goblinTotem: createTotemModel,
@@ -223,6 +242,9 @@ export class EntityRenderer {
     this.goblinInstances = new GoblinInstances(scene);
     this.frustum=new THREE.Frustum();this.viewProjection=new THREE.Matrix4();this.goblinBounds=new THREE.Sphere();
   }
+
+  // Show (or hide) the "!" over `team`'s Wise Monkey.
+  setWiseAlert(team, on) { this.wiseAlert = { team, on }; }
 
   // `info` holds static fields (type, color, ...) from WELCOME / ENTITY_SPAWN.
   add(id, info) {
@@ -391,6 +413,17 @@ export class EntityRenderer {
           object.visible = false; this.scene.remove(object); continue;
         }
         if (object.parent !== this.scene) this.scene.add(object);
+      }
+      if (entity.info.npc === 'wiseMonkey') {
+        const show = !!this.wiseAlert?.on && entity.info.team === this.wiseAlert.team;
+        if (show && !object.userData.alert) {
+          object.userData.alert = alertSprite();
+          object.add(object.userData.alert);
+        }
+        if (object.userData.alert) {
+          object.userData.alert.visible = show;
+          object.userData.alert.position.y = NPC_DEFS.wiseMonkey.box.height / object.scale.y - 0.15 + Math.sin(now / 300) * 0.08;
+        }
       }
       if (entity.info.npc === 'workMonkey') {
         entity.info.team = latest.team; entity.info.name = latest.name;

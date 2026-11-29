@@ -716,17 +716,14 @@ const spikeAt = (dx, dz, team = host.team, dy = 1) => { const p = at(dx, dz, dy)
   host.inventory.add(ITEM.SULFUR_SEEDS, 1); host.inventory.add(ITEM.SULFUR, 1); host.inventory.add(ITEM.BRONZE_INGOT, 1);
   host.inventory.add(ITEM.LIGHTER, 1);
   host.inventoryDirty = true;
-  // The steam line the drawbridge needs (its quest follows the boiler's).
-  for (const id of [BLOCK.FLUID_PUMP, BLOCK.BRONZE_PIPE, BLOCK.BOILER]) game.teamProgress.placed(host.team, id);
   sent.clear();
   run(TICK_RATE + 1);
   game.quests.update();
   const book = game.quests.of(host.team);
-  for (const id of ['sulfurSeeds', 'sulfurFarm', 'sulfurAuto', 'gunpowder', 'explosivesFactory', 'grenades', 'barrels', 'lighter', 'drawbridge'])
-    assert.ok(book.completed.has(id), `quest ${id} not completed`);
-  assert.ok(!game.quests.of(enemy.team).completed.has('grenades'), 'the other team got the host\'s grenade quest');
+  for (const id of ['gunpowder', 'drawbridge']) assert.ok(book.completed.has(id), `quest ${id} not completed`);
+  assert.ok(!game.quests.of(enemy.team).completed.has('gunpowder'), 'the other team got the host\'s gunpowder quest');
   const mateBook = messages(3, S2C.QUESTS).at(-1);
-  assert.ok(mateBook?.completed.includes('drawbridge') && mateBook.completed.includes('barrels'), 'the teammate\'s book was not updated');
+  assert.ok(mateBook?.completed.includes('drawbridge') && mateBook.completed.includes('gunpowder'), 'the teammate\'s book was not updated');
 }
 
 console.log('OK: sulfur seeds from the merchant and loot, a renewable sulfur farm run by a farmer monkey, gunpowder and grenades from a',

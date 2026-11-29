@@ -501,14 +501,13 @@ const hookEel = (owner, monkey) => {
   sent.clear();
   run(TICK_RATE + 1); game.quests.update();
   const book = game.quests.of(0);
-  for (const id of ['fishingRod', 'bait', 'waterFishing', 'voidFishing', 'reforgeRod', 'lootCrates', 'fisherman', 'bronzeRod', 'lavaFishing'])
-    assert.ok(book.completed.has(id), `quest ${id} not completed`);
-  assert.ok(book.unlocked.has('beyond') && book.completed.has('eelCatch'), 'hooking a Void Eel did not open Beyond the Island');
-  assert.ok(!game.quests.of(1).completed.has('waterFishing'), 'the other team got team 0\'s fishing');
+  for (const id of ['fishing', 'lavaFishing']) assert.ok(book.completed.has(id), `quest ${id} not completed`);
+  assert.ok(book.unlocked.has('business'), 'lava fishing did not open Monkey Business');
+  assert.ok(!game.quests.of(1).completed.has('fishing'), 'the other team got team 0\'s fishing');
   // (Changes reach teammates as they happen, quest-check shows; here, what the teammate holds now.)
   game.quests.sync(0, true);
   const mateBook = messages(3, S2C.QUESTS).at(-1);
-  assert.ok(mateBook?.completed.includes('fisherman') && mateBook.completed.includes('eelCatch'), 'the teammate was not updated');
+  assert.ok(mateBook?.completed.includes('fishing') && mateBook.completed.includes('lavaFishing'), 'the teammate was not updated');
 }
 
 console.log('OK: rods, attributes and rod modifiers (one kind each, capped conservation, tier fixed), bite timing and Fishing Speed,',

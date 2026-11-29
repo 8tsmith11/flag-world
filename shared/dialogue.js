@@ -32,25 +32,6 @@ export function emptyProgress() {
   return { obtained: new Set(), crafted: new Set(), placed: new Set(), events: new Map() };
 }
 
-// Conditions are data:
-//   { obtained: [ids] }  any of these items has been in a member's inventory
-//   { crafted: [ids] }   a member crafted any of these
-//   { placed: [ids] }    a member placed any of these (item ids, as held)
-//   { feature: name }    the world has this (context.features[name])
-//   { all: [conds] }, { any: [conds] }
-// A missing condition is always met. context: { progress, features }.
-export function conditionMet(condition, context) {
-  if (!condition) return true;
-  const { progress, features = {} } = context;
-  if (condition.all) return condition.all.every((c) => conditionMet(c, context));
-  if (condition.any) return condition.any.some((c) => conditionMet(c, context));
-  if (condition.feature) return !!features[condition.feature];
-  for (const key of ['obtained', 'crafted', 'placed']) {
-    if (condition[key]) return condition[key].some((id) => progress[key].has(id));
-  }
-  throw new Error(`Unknown dialogue condition ${JSON.stringify(condition)}`);
-}
-
 // A random variant, avoiding `last` when there is a choice.
 export function chooseLine(lines, random = Math.random, last = null) {
   const pool = lines.length > 1 ? lines.filter((line) => line !== last) : lines;
