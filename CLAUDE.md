@@ -195,7 +195,7 @@ including the host, plays by opening `http://<host-ip>:3000`.
 - Checks: `node scripts/commerce-check.js`, `node scripts/merchant-check.js`,
   `node scripts/monkey-duty-check.js`, `node scripts/monkey-work-check.js`,
   `node scripts/quest-check.js`,
-  `node scripts/explosives-check.js`, plus `npm run check`.
+  `node scripts/explosives-check.js`, `node scripts/drawbridge-check.js`, plus `npm run check`.
 
 ## Explosives and defensive infrastructure
 
@@ -218,10 +218,13 @@ including the host, plays by opening `http://<host-ip>:3000`.
   `machineAction` today; levers or plates later). Steam machines keep their
   own steam store (boiler, crusher, drawbridge). A move's steam is paid in
   full up front (store first, then `FluidSystem.draw`), then it runs to the
-  end without steam; it takes no command while moving. Sections slide
-  straight out and in (`drawbridgeSlide`). A blocked first section only jogs
-  (`drawbridgeJog`); an obstruction further out stops it there (never going
-  back, so blocking the end can't drop people off it). Sections are paid for once
+  end without steam; it takes no command while moving. A bridge is up to 32
+  rows long and 5 lanes wide: extending opens the first row to full width
+  lane by lane, then all lanes slide out together a row per step
+  (`drawbridgeSlide`); retracting runs in reverse. A blocked first section
+  only jogs (`drawbridgeJog`); an obstruction further out, in any lane, stops
+  every lane there (never going back, so blocking the end can't drop people
+  off it). Sections are paid for once
   and conserved: never add a path that creates or deletes deck sections
   without going through `stored` or dropping their planks.
 - New block shapes for these live in `public/js/render/defenseParts.js`

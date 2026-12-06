@@ -1,10 +1,10 @@
 // Steam-powered drawbridge (block BLOCK.DRAWBRIDGE, tuning in DRAWBRIDGE in
 // shared/config.js). The mechanism is a container with one slot for planks
 // and a steam input on the pipe network (server/fluids.js). Facing `dir`
-// (one of FACING_DIRS) it lays up to `length` BLOCK.BRIDGE_DECK sections in a
-// straight line at its own height, beside itself on `side` (1 right, -1
-// left; drawbridgeCell in shared/drawbridge.js), so the walkway never runs
-// over the mechanism.
+// (one of FACING_DIRS) it lays a deck `length` rows long and `width` lanes
+// wide of BLOCK.BRIDGE_DECK sections at its own height, beside itself on
+// `side` (1 right, -1 left; drawbridgeCell in shared/drawbridge.js), so the
+// walkway never runs over the mechanism.
 //
 // Materials: a section is built once from sectionPlanks planks taken from the
 // slot. Retracting a section stores it inside the mechanism (`stored`) and
@@ -16,25 +16,29 @@
 //
 // Steam: the mechanism keeps its own store (`steam`, up to steamStorage),
 // topped up from its pipes whenever it isn't full. A state change (extend or
-// retract) costs steamPerSection * length, taken all at once when it starts:
+// retract) costs steamPerSection * length * width, taken all at once when it starts:
 // from the store first, then from the connected pipes, boilers and tanks
 // (FluidSystem.draw); without that much it doesn't start ("Insufficient
 // steam"). Once started it runs to the end whatever happens to the steam
 // supply, and takes no new command while moving.
 //
-// Sliding: the bridge slides straight out and back in, one section per step
-// of sectionSeconds. Extending, the next section slides out from the end of
-// the bridge (S2C.DRAWBRIDGE_SLIDE, drawn by clients) and becomes a solid
-// deck block when it arrives. Retracting, the end section stops being solid
-// and slides back in. Each step is `step` ({ place|remove, cell, i }).
+// Sliding: one step of sectionSeconds at a time. Extending, the first row
+// opens to its full width first, a lane per step sliding sideways out of
+// the one before (lane 0 out of the mechanism); then every lane slides
+// forward together, a whole row per step (S2C.DRAWBRIDGE_SLIDE per section,
+// drawn by clients), each becoming a solid deck block when it arrives.
+// Retracting runs it backwards: whole rows slide back in, then the first
+// row closes lane by lane. Each step is `step` ({ place|remove, cells, i }).
 //
 // Obstructions: it never lays a section into a solid block or an entity and
 // never removes anything but deck. If the very first section is blocked the
 // move doesn't start; the bridge jogs (a section slides out a little and
 // back, S2C.DRAWBRIDGE_JOG) to show it tried. Blocked further out, it slides
-// as far as the obstruction and stops there ("Obstructed"), so a block put
-// at its end never pulls the bridge from under anyone on it. Running out of
-// planks also stops it where it is ("Missing construction materials").
+// as far as the obstruction and stops there ("Obstructed"); the lanes move
+// as one, so one lane blocked stops them all (none of that row is laid). A
+// block put at its end never pulls the bridge from under anyone on it.
+// Running out of planks also stops it where it is ("Missing construction
+// materials").
 //
 // Control: everything goes through command(game, node, action, value), the
 // same entry point levers, pressure plates or remote controls can use later.
@@ -59,6 +63,7 @@ export class Drawbridge {
     this.dir = 0;
     this.side = 1;
     this.length = C.defaultLength;
+    this.width = C.defaultWidth;
     this.target = 'retracted';
     this.stored = 0;
     this.progress = 0;
@@ -74,26 +79,32 @@ export class Drawbridge {
     this.state = 'Retracted';
   }
 
-  // The deck cell `i` sections out (1 = the first section; 0 = the mechanism).
-  cell(node, i) { return drawbridgeCell(node, this.dir, this.side, i); }
+  // The deck cell `i` sections out (1 = the first section; 0 = the mechanism)
+  // in `lane` (0 = nearest the mechanism).
+  cell(node, i, lane = 0) { return drawbridgeCell(node, this.dir, this.side, i, lane); }
 
   // Saved before sides existed: keep the old straight-out layout, so its
   // laid sections stay where they are.
   migrate(data) { if (data && !('side' in data)) this.side = 0; }
 
-  // Deck sections currently out within reach (any length up to maxLength).
+  // Deck sections currently out within reach (any length up to maxLength,
+  // in its lanes).
   deckCount(world, node) {
     let n = 0;
-    for (let i = 1; i <= C.maxLength; i++) {
-      const c = this.cell(node, i);
+    for (let i = 1; i <= C.maxLength; i++) for (let lane = 0; lane < this.width; lane++) {
+      const c = this.cell(node, i, lane);
       if (world.getBlock(c.x, c.y, c.z) === BLOCK.BRIDGE_DECK) n++;
     }
     return n;
   }
+  // Sections the configured bridge has.
+  sections() { return this.length * this.width; }
 
   planks() { return this.slots[0]?.item === PLANKS ? this.slots[0].count : 0; }
   // Planks still to supply for the configured length.
-  required() { return Math.max(0, this.length - this.stored - this.extended) * C.sectionPlanks; }
+  required() { return Math.max(0, this.sections() - this.stored - this.extended) * C.sectionPlanks; }
+  // Whether it has the materials for n more sections (stored first, then planks).
+  supplies(n) { return this.stored + Math.floor(this.planks() / C.sectionPlanks) >= n; }
 
   // Whether something with a box is inside the cell.
   occupied(game, c) {
@@ -110,24 +121,54 @@ export class Drawbridge {
 
   inWorld(world, c) { return c.x >= 0 && c.z >= 0 && c.x < world.sizeX && c.z < world.sizeZ && c.y >= world.minY && c.y < world.sizeY; }
 
-  // What the next section move is: { place, cell } / { remove, cell } /
-  // { done } / { blocked: status }.
+  // Whether a section can't go into cell c (not air, not buildable, or
+  // someone in it).
+  blocks(game, c) {
+    const world = game.world, id = this.inWorld(world, c) ? world.getBlock(c.x, c.y, c.z) : -1;
+    return id !== BLOCK.AIR || (game.buildable && !game.buildable(c.x, c.y, c.z)) || this.occupied(game, c);
+  }
+  isDeck(world, c) { return this.inWorld(world, c) && world.getBlock(c.x, c.y, c.z) === BLOCK.BRIDGE_DECK; }
+
+  // What the next step is: { place, cells, i } / { remove, cells, i } /
+  // { done } / { blocked: status }. cells: [{ cell, from, to }], each
+  // section's slide (from -> to).
   nextMove(game, node) {
     const world = game.world;
     if (this.target === 'extended') {
-      for (let i = 1; i <= this.length; i++) {
-        const c = this.cell(node, i), id = this.inWorld(world, c) ? world.getBlock(c.x, c.y, c.z) : -1;
-        if (id === BLOCK.BRIDGE_DECK) continue;
-        if (id !== BLOCK.AIR || (game.buildable && !game.buildable(c.x, c.y, c.z))) return { blocked: 'Obstructed' };
-        if (this.occupied(game, c)) return { blocked: 'Obstructed' };
-        if (this.stored <= 0 && this.planks() < C.sectionPlanks) return { blocked: 'Missing construction materials' };
-        return { place: true, cell: c, i };
+      // The first row opens to full width, one lane at a time.
+      for (let lane = 0; lane < this.width; lane++) {
+        const c = this.cell(node, 1, lane);
+        if (this.isDeck(world, c)) continue;
+        if (this.blocks(game, c)) return { blocked: 'Obstructed' };
+        if (!this.supplies(1)) return { blocked: 'Missing construction materials' };
+        return { place: true, i: 1, cells: [{ cell: c, from: lane ? this.cell(node, 1, lane - 1) : this.cell(node, 0), to: c }] };
+      }
+      // Then every lane forward together, a row at a time: all or nothing.
+      for (let i = 2; i <= this.length; i++) {
+        const missing = [];
+        for (let lane = 0; lane < this.width; lane++) {
+          const c = this.cell(node, i, lane);
+          if (!this.isDeck(world, c)) missing.push({ cell: c, from: this.cell(node, i - 1, lane), to: c });
+        }
+        if (!missing.length) continue;
+        if (missing.some(({ cell }) => this.blocks(game, cell))) return { blocked: 'Obstructed' };
+        if (!this.supplies(missing.length)) return { blocked: 'Missing construction materials' };
+        return { place: true, i, cells: missing };
       }
       return { done: true };
     }
-    for (let i = this.length; i >= 1; i--) {
-      const c = this.cell(node, i);
-      if (this.inWorld(world, c) && world.getBlock(c.x, c.y, c.z) === BLOCK.BRIDGE_DECK) return { remove: true, cell: c, i };
+    // Retracting: whole rows back in, then the first row closes lane by lane.
+    for (let i = this.length; i >= 2; i--) {
+      const out = [];
+      for (let lane = 0; lane < this.width; lane++) {
+        const c = this.cell(node, i, lane);
+        if (this.isDeck(world, c)) out.push({ cell: c, from: c, to: this.cell(node, i - 1, lane) });
+      }
+      if (out.length) return { remove: true, i, cells: out };
+    }
+    for (let lane = this.width - 1; lane >= 0; lane--) {
+      const c = this.cell(node, 1, lane);
+      if (this.isDeck(world, c)) return { remove: true, i: 1, cells: [{ cell: c, from: c, to: lane ? this.cell(node, 1, lane - 1) : this.cell(node, 0) }] };
     }
     return { done: true };
   }
@@ -152,8 +193,8 @@ export class Drawbridge {
     game.broadcast?.({ type: S2C.DRAWBRIDGE_JOG, x: node.x, y: node.y, z: node.z, dx: c.x - node.x, dz: c.z - node.z });
   }
 
-  // The steam a state change costs at the configured length.
-  cost() { return C.steamPerSection * this.length; }
+  // The steam a state change costs: per section of the configured bridge.
+  cost() { return C.steamPerSection * this.sections(); }
 
   // Ends a move with a state.
   stop(state) { this.moving = false; this.progress = 0; this.state = state; this.step = null; }
@@ -168,29 +209,32 @@ export class Drawbridge {
       this.stop(move.blocked);
       return false;
     }
-    const c = move.cell;
-    this.step = { place: !!move.place, cell: c, i: move.i };
-    if (move.remove) { game.world.setBlock(c.x, c.y, c.z, BLOCK.AIR); this.stored++; }
-    const from = this.cell(node, move.place ? move.i - 1 : move.i), to = this.cell(node, move.place ? move.i : move.i - 1);
-    game.broadcast?.({ type: S2C.DRAWBRIDGE_SLIDE, from, to, laying: !!move.place, seconds: C.sectionSeconds });
+    this.step = { place: !!move.place, cells: move.cells.map((m) => m.cell), i: move.i };
+    for (const { cell: c, from, to } of move.cells) {
+      if (move.remove) { game.world.setBlock(c.x, c.y, c.z, BLOCK.AIR); this.stored++; }
+      game.broadcast?.({ type: S2C.DRAWBRIDGE_SLIDE, from, to, laying: !!move.place, seconds: C.sectionSeconds });
+    }
     game.broadcast?.({ type: S2C.STEAM_PUFF, x: node.x, y: node.y, z: node.z });
     this.progress = 0;
     return true;
   }
 
-  // The sliding section arrived: a laid one becomes solid deck if its cell
-  // is still clear and paid for; otherwise the bridge stops where it is.
+  // The sliding sections arrived: laid ones become solid deck if every cell
+  // is still clear and paid for; otherwise none of them do and the bridge
+  // stops where it is (the lanes move as one).
   endStep(game) {
-    const step = this.step, c = step.cell;
+    const step = this.step;
     this.step = null;
     if (!step.place) return true;
     const world = game.world;
-    if (world.getBlock(c.x, c.y, c.z) !== BLOCK.AIR || this.occupied(game, c)) { this.stop('Obstructed'); return false; }
-    if (this.stored <= 0 && this.planks() < C.sectionPlanks) { this.stop('Missing construction materials'); return false; }
-    if (this.stored > 0) this.stored--;
-    else { this.slots[0].count -= C.sectionPlanks; if (this.slots[0].count <= 0) this.slots[0] = null; }
-    world.setBlock(c.x, c.y, c.z, BLOCK.BRIDGE_DECK);
-    this.laid++;
+    if (step.cells.some((c) => world.getBlock(c.x, c.y, c.z) !== BLOCK.AIR || this.occupied(game, c))) { this.stop('Obstructed'); return false; }
+    if (!this.supplies(step.cells.length)) { this.stop('Missing construction materials'); return false; }
+    for (const c of step.cells) {
+      if (this.stored > 0) this.stored--;
+      else { this.slots[0].count -= C.sectionPlanks; if (this.slots[0].count <= 0) this.slots[0] = null; }
+      world.setBlock(c.x, c.y, c.z, BLOCK.BRIDGE_DECK);
+      this.laid++;
+    }
     return true;
   }
   finished() { return this.target === 'extended' ? 'Extended' : 'Retracted'; }
@@ -215,10 +259,11 @@ export class Drawbridge {
   }
 
   // Controls: 'extend', 'retract', 'toggle', 'length' (value 1..maxLength),
-  // 'direction' (value 0..3) and 'side' (1 right, -1 left). Nothing is taken while it is moving. A
+  // 'width' (value 1..maxWidth), 'direction' (value 0..3) and 'side' (1
+  // right, -1 left). Nothing is taken while it is moving. A
   // move starts only if there is something to do, its first section isn't
   // blocked (an obstruction makes it jog instead) and its whole steam cost
-  // can be paid now. Length and direction only change while fully
+  // can be paid now. Length, width, side and direction only change while fully
   // retracted. Returns null, or why it was refused.
   command(game, node, action, value) {
     if (this.moving) return 'The drawbridge is already moving';
@@ -247,11 +292,14 @@ export class Drawbridge {
       this.dirty = true;
       return null;
     }
-    if (action !== 'length' && action !== 'direction' && action !== 'side') return 'Unknown control';
+    if (action !== 'length' && action !== 'width' && action !== 'direction' && action !== 'side') return 'Unknown control';
     if (this.deckCount(game.world, node) > 0) return 'Retract the bridge fully first';
     if (action === 'length') {
       if (!Number.isInteger(value) || value < 1 || value > C.maxLength) return 'Invalid length';
       this.length = value;
+    } else if (action === 'width') {
+      if (!Number.isInteger(value) || value < 1 || value > C.maxWidth) return 'Invalid width';
+      this.width = value;
     } else if (action === 'side') {
       if (value !== 1 && value !== -1) return 'Invalid side';
       this.side = value;
@@ -268,7 +316,7 @@ export class Drawbridge {
   insert(stack) { return this.rules[0].accepts(stack.item) && mergeInto(this.slots, 0, stack); }
 
   view() {
-    return { kind: this.kind, slots: this.slots, team: this.team, dir: this.dir, side: this.side, length: this.length, target: this.target, stored: this.stored,
+    return { kind: this.kind, slots: this.slots, team: this.team, dir: this.dir, side: this.side, length: this.length, width: this.width, target: this.target, stored: this.stored,
       extended: this.extended, progress: this.progress, moving: this.moving, steamAvailable: this.available, steamCost: this.cost(),
       steamStored: this.steam, steamStorage: C.steamStorage,
       planks: this.planks(), required: this.required(), status: this.state };

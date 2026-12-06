@@ -1418,6 +1418,7 @@ export class Game {
     if (player.dead) return;
     const { slot, button } = msg;
     if ((button !== 'left' && button !== 'right') || !Number.isInteger(slot)) return;
+    if (msg.outside) { this.throwCursor(player, button === 'right' ? 1 : Infinity); return; }
     const container = this.viewedContainer(player);
     const inv = player.inventory;
     if (msg.armor || msg.accessory) {
@@ -1621,6 +1622,19 @@ export class Game {
 
   // Throws one item from `slot` the way the player is looking (a modded item
   // keeps its modifiers).
+  // A click outside the inventory panel: throws up to `count` of the cursor
+  // stack the way the player looks (the whole stack for a left click).
+  throwCursor(player, count) {
+    const cursor = player.inventory.cursor;
+    if (!cursor) return;
+    const n = Math.min(count, cursor.count), s = player.state, dir = lookDirection(s.yaw, s.pitch), v = ITEM_THROW_SPEED;
+    this.spawnItem(cursor.item, n, s.x, s.y + eyeHeight(s) - 0.3, s.z,
+      dir.x * v, dir.y * v + 1.5, dir.z * v, ITEM_THROW_PICKUP_DELAY, cursor.mods ?? null);
+    cursor.count -= n;
+    if (cursor.count <= 0) player.inventory.cursor = null;
+    player.inventoryDirty = true;
+  }
+
   stepDrop(player, slot) {
     const mods = player.inventory.get(slot)?.mods ?? null;
     const item = player.inventory.takeOne(slot);

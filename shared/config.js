@@ -896,19 +896,19 @@ export const SPIKES = { hardness: 3, breakTime: 3, blastResistance: 2, contactDa
   craftIron: 3, craftCount: 2 };
 
 // Steam-powered drawbridges (server/drawbridge.js). A mechanism block lays
-// bridge deck sections out from its front, one at a time, up to maxLength.
+// bridge deck sections out from its front, up to maxLength rows of up to maxWidth lanes.
 // Each section is built once from sectionPlanks planks put in the
 // mechanism, then kept: retracted sections are stored inside it and laid
 // again for free; broken sections drop their planks and must be paid for
 // again. Steam is paid once per state change: starting to extend or retract
-// takes steamPerSection * length all at once, first from the mechanism's own
+// takes steamPerSection per section (length * width) all at once, first from the mechanism's own
 // steam store (steamStorage, filled from its pipes at up to fillPerSecond
 // whenever it isn't full) and then from the connected pipes, boilers and
 // tanks; without that much the move doesn't start. After that the bridge
-// moves one section every sectionSeconds whatever happens to the steam.
-// Sections slide straight out and in. An obstructed first section makes it
+// moves one step every sectionSeconds whatever happens to the steam: the
+// first row opens lane by lane, then all lanes slide out a row at a time. An obstructed first section makes it
 // jog (jogSeconds); an obstruction further out stops it there.
-export const DRAWBRIDGE = { maxLength: 16, defaultLength: 6, sectionPlanks: 3, steamPerSection: 4, sectionSeconds: 0.4,
+export const DRAWBRIDGE = { maxLength: 32, defaultLength: 6, maxWidth: 5, defaultWidth: 1, sectionPlanks: 3, steamPerSection: 4, sectionSeconds: 0.4,
   steamStorage: 96, fillPerSecond: 20, jogSeconds: 0.7,
   hardness: 3, breakTime: 2, deckHardness: 1, deckBreakTime: 1.2, craftBronze: 4, craftIron: 2, craftPipe: 1 };
 

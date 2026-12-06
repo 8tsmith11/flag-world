@@ -380,6 +380,7 @@ gets the stack and the second finds the slot empty.
 
 | Field    | Type   | Notes |
 |----------|--------|-------|
+| `outside` | bool? | true: a click outside the inventory panel. It throws the cursor stack the way you look: all of it for `"left"`, one for `"right"` (`slot` is ignored but must be an integer) |
 | `container` | bool? | true: a slot of the container you opened (it must still exist and be in reach). Otherwise your inventory |
 | `armor` | bool? | true: the single armor slot. It accepts only armor; shift-click removes worn armor to inventory |
 | `accessory` | bool? | true: the single accessory slot. It accepts only accessories; shift-click removes it to inventory |
@@ -677,7 +678,8 @@ placed one may use them. The reply is a fresh `container` view, with
 | Action | Value | Behavior |
 |--------|-------|----------|
 | `extend` / `retract` / `toggle` | — | Starts a move if it isn't moving, has something to do and the whole steam cost can be paid now (then it finishes on its own); refused otherwise |
-| `length` | int 1..16 | Bridge length; refused unless fully retracted |
+| `length` | int 1..32 | Bridge length (rows); refused unless fully retracted |
+| `width` | int 1..5 | Bridge width (lanes side by side); refused unless fully retracted |
 | `direction` | int 0..3 | North, east, south, west (`FACING_DIRS`); refused unless fully retracted |
 | `side` | 1 or -1 | The bridge runs beside the mechanism on its right (1) or left (-1) side; refused unless fully retracted |
 
@@ -1282,14 +1284,18 @@ and a puff of steam.
 
 A drawbridge section is sliding (to every match player): `{from, to,
 laying, seconds}`: the section's start and end blocks (`{x, y, z}`) over
-`seconds`, `laying` when going out. Extending, section `i` slides from cell
-`i - 1` (the mechanism itself for the first) to cell `i` and its solid deck
-block arrives as a block change when it gets there; retracting, the deck
-block at `i` goes at once and the section slides back. Cells come from
-`drawbridgeCell` (`shared/drawbridge.js`): the first section sits beside the
-mechanism on its `side`, the rest run straight out in its direction, so the
-walkway never crosses the mechanism (drawbridges saved before sides existed
-keep `side: 0`, straight out of the front).
+`seconds`, `laying` when going out. Extending, the first row opens to full
+width first, one lane per step (lane 0 slides out of the mechanism, each
+further lane out of the one before); then every lane slides forward together,
+one message per section per step, row `i - 1` to row `i`. Each solid deck block
+arrives as a block change when its section gets there. Retracting runs it in
+reverse (whole rows back, then the first row lane by lane); the deck blocks
+go at once and the sections slide back. Cells come from `drawbridgeCell`
+(`shared/drawbridge.js`): the first section sits beside the mechanism on its
+`side`, the rest run straight out in its direction, so the walkway never
+crosses the mechanism, and further lanes lie one block further out to that
+side (drawbridges saved before sides existed keep `side: 0`, straight out of
+the front, lanes to its right).
 
 ### `quests`
 
@@ -2032,20 +2038,21 @@ to the same successful world and record the resolved seed as `world.seed`.
   add 0.2 block damage per hit (crossbow bolts 0.4).
 - **Drawbridges** (`server/drawbridge.js`, `DRAWBRIDGE`): a container
   (`kind: "drawbridge"`) on the steam network, owned by the placing team and
-  facing the way they looked. Its view adds `team, dir, side, length, target
+  facing the way they looked. Its view adds `team, dir, side, length, width, target
   ("extended"/"retracted"), stored, extended, progress, moving,
   steamStored, steamStorage, steamAvailable, steamCost, planks, required,
   status` and `message` (a refusal). It keeps its own steam store (up to
   96), filled from its pipes at up to 20 a second. Each extend or retract
-  costs `steamCost` (4 per block of length), taken at once when the command
+  costs `steamCost` (4 per section: length × width), taken at once when the command
   arrives, from the store first and then the connected pipes, boilers and
-  tanks; without enough the move doesn't start. Once moving it slides one
-  `BLOCK.BRIDGE_DECK` section (solid; broken ones drop 3 planks) out or in
-  every 0.4 s (`drawbridgeSlide`) to the end whatever happens to the steam,
+  tanks; without enough the move doesn't start. Once moving it slides
+  `BLOCK.BRIDGE_DECK` sections (solid; broken ones drop 3 planks) out or in
+  every 0.4 s (`drawbridgeSlide`: the first row lane by lane, then a whole
+  row at a time) to the end whatever happens to the steam,
   and refuses commands until it stops. An obstructed first section means no
   move, only a `drawbridgeJog`; an obstruction further out stops it just
   short of the obstruction (it never goes back), and so does running out of
-  planks. Sections are built once from 3 planks in its slot and
+  planks. The lanes move as one: an obstruction in any lane stops them all. Sections are built once from 3 planks in its slot and
   stored when retracted; breaking it drops its planks and stored sections'
   planks.
   Statuses: Extended, Retracted, Extending, Retracting, Insufficient steam,

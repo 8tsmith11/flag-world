@@ -242,10 +242,14 @@ export class MachineView {
     this.lengthValue = el('span', 'drawbridge-length', '');
     this.lengthDown = button('−', () => this.sendAction('length', Math.max(1, (this.view?.length ?? 1) - 1)));
     this.lengthUp = button('+', () => this.sendAction('length', Math.min(DRAWBRIDGE.maxLength, (this.view?.length ?? 1) + 1)));
+    this.widthValue = el('span', 'drawbridge-length', '');
+    this.widthDown = button('−', () => this.sendAction('width', Math.max(1, (this.view?.width ?? 1) - 1)));
+    this.widthUp = button('+', () => this.sendAction('width', Math.min(DRAWBRIDGE.maxWidth, (this.view?.width ?? 1) + 1)));
     const settings = el('div', 'drawbridge-row drawbridge-settings');
     settings.title = 'Change these while the bridge is retracted. The outline in the world shows where it will go.';
     settings.append(...this.dirButtons, el('span', 'drawbridge-gap'), ...this.sideButtons, el('span', 'drawbridge-gap'),
-      this.lengthDown, this.lengthValue, this.lengthUp);
+      el('span', '', 'Length'), this.lengthDown, this.lengthValue, this.lengthUp, el('span', 'drawbridge-gap'),
+      el('span', '', 'Width'), this.widthDown, this.widthValue, this.widthUp);
     this.root.append(settings);
     const controls = el('div', 'drawbridge-row');
     this.extendButton = button('Extend', () => this.sendAction('extend'), 'drawbridge-go');
@@ -254,11 +258,11 @@ export class MachineView {
     this.root.append(controls);
     this.arrow = el('div', 'machine-progress drawbridge-progress'); this.arrow.append(el('div', 'fill'));
     this.gauges = el('div', 'machine-gauges');
-    this.gauges.title = `Kept in its own store (up to ${DRAWBRIDGE.steamStorage}) and drawn from its pipes. A move costs ${DRAWBRIDGE.steamPerSection} per section of length, paid up front; then it finishes on its own.`;
+    this.gauges.title = `Kept in its own store (up to ${DRAWBRIDGE.steamStorage}) and drawn from its pipes. A move costs ${DRAWBRIDGE.steamPerSection} per section (length × width), paid up front; then it finishes on its own.`;
     this.message = el('p', 'quest-message', '');
     this.root.append(this.arrow, this.gauges, this.message);
     this.extra = null; this.flame = null;
-    this.setView({ slots: [null], dir: 0, side: 1, length: DRAWBRIDGE.defaultLength, extended: 0, stored: 0, progress: 0, moving: false,
+    this.setView({ slots: [null], dir: 0, side: 1, length: DRAWBRIDGE.defaultLength, width: DRAWBRIDGE.defaultWidth, extended: 0, stored: 0, progress: 0, moving: false,
       steamAvailable: 0, steamStored: 0, steamStorage: DRAWBRIDGE.steamStorage, steamCost: DRAWBRIDGE.steamPerSection * DRAWBRIDGE.defaultLength,
       planks: 0, required: 0, target: 'retracted', status: '' });
   }
@@ -272,7 +276,11 @@ export class MachineView {
     this.lengthValue.textContent = `${view.length}`;
     this.lengthValue.title = `Length: ${view.length} section${view.length === 1 ? '' : 's'}`;
     this.lengthDown.disabled = out || view.length <= 1; this.lengthUp.disabled = out || view.length >= DRAWBRIDGE.maxLength;
-    for (const b of [...this.dirButtons, ...this.sideButtons, this.lengthDown, this.lengthUp]) if (why) b.title = why;
+    const width = view.width ?? 1;
+    this.widthValue.textContent = `${width}`;
+    this.widthValue.title = `Width: ${width} lane${width === 1 ? '' : 's'}`;
+    this.widthDown.disabled = out || width <= 1; this.widthUp.disabled = out || width >= DRAWBRIDGE.maxWidth;
+    for (const b of [...this.dirButtons, ...this.sideButtons, this.lengthDown, this.lengthUp, this.widthDown, this.widthUp]) if (why) b.title = why;
     const short = Math.max(0, view.required - view.planks);
     this.materials.replaceChildren(el('div', short ? 'drawbridge-short' : 'drawbridge-ok',
       short ? `Needs ${short} more planks` : `Planks: enough (${view.stored} stored)`));
@@ -285,9 +293,10 @@ export class MachineView {
       b.disabled = moving;
       b.title = moving ? 'Moving: wait for it to stop' : enough ? '' : `Not enough steam (${Math.floor(view.steamAvailable)} available)`;
     }
-    const fraction = Math.min(1, (view.extended + (moving ? (view.target === 'extended' ? 1 : -1) * view.progress : 0)) / Math.max(1, view.length));
+    const total = Math.max(1, view.length * width);
+    const fraction = Math.min(1, view.extended / total);
     this.arrow.firstChild.style.width = `${fraction * 100}%`;
-    this.arrow.title = `${view.extended} of ${view.length} sections out`;
+    this.arrow.title = `${view.extended} of ${total} sections out`;
     const g = el('div', 'machine-gauge'), bar = el('div', 'machine-gauge-bar'), fill = el('div', 'fill');
     fill.style.width = `${Math.min(100, view.steamAvailable / Math.max(1, view.steamCost) * 100)}%`;
     fill.style.background = enough ? '#d8dde2' : '#ffb37a';

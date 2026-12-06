@@ -102,6 +102,13 @@ export class InventoryScreen {
     this.anvilStack = null;
 
     document.getElementById('inventory').addEventListener('contextmenu', (e) => e.preventDefault());
+    // Clicking outside the panel with a stack on the cursor throws it, like
+    // Minecraft: left click the whole stack, right click one.
+    document.getElementById('inventory').addEventListener('mousedown', (e) => {
+      if (!this.open || !this.inventory.cursor || e.target.closest('.panel, button, input, select')) return;
+      e.preventDefault();
+      this.conn.send({ type: C2S.INVENTORY_CLICK, outside: true, slot: 0, button: e.button === 2 ? 'right' : 'left' });
+    });
     document.addEventListener('mousemove', (e) => {
       this.cursorEl.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
     });

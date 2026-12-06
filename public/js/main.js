@@ -773,7 +773,7 @@ conn.on(S2C.SPEAK, (msg) => {
 });
 conn.on(S2C.CONTAINER, (msg) => {
   const at = inventoryScreen.at;
-  if (msg.kind === 'drawbridge') openBridge = { x: msg.x, y: msg.y, z: msg.z, dir: msg.dir, side: msg.side ?? 0, length: msg.length };
+  if (msg.kind === 'drawbridge') openBridge = { x: msg.x, y: msg.y, z: msg.z, dir: msg.dir, side: msg.side ?? 0, length: msg.length, width: msg.width ?? 1 };
   if (inventoryScreen.open && inventoryScreen.mode === msg.kind && at.x === msg.x && at.y === msg.y && at.z === msg.z) {
     inventoryScreen.setContainer(msg);
   }
@@ -993,14 +993,14 @@ function updateDrawbridgePreview(playing) {
     const place = placeTarget();
     if (place) {
       const look = lookDirection(player.state.yaw, 0);
-      at = { ...place, dir: Math.abs(look.x) > Math.abs(look.z) ? (look.x > 0 ? 1 : 3) : (look.z > 0 ? 2 : 0), side: 1, length: DRAWBRIDGE.defaultLength };
+      at = { ...place, dir: Math.abs(look.x) > Math.abs(look.z) ? (look.x > 0 ? 1 : 3) : (look.z > 0 ? 2 : 0), side: 1, length: DRAWBRIDGE.defaultLength, width: DRAWBRIDGE.defaultWidth };
     }
   } else openBridge = null;
   if (!at) { if (bridgePreviewKey) { bridgePreviewKey = null; bridgePreview.update(null); } return; }
   bridgePreviewKey = true;
   const list = [];
-  for (let i = 1; i <= at.length; i++) {
-    const pos = drawbridgeCell(at, at.dir, at.side, i), id = world.getBlock(pos.x, pos.y, pos.z);
+  for (let i = 1; i <= at.length; i++) for (let lane = 0; lane < (at.width ?? 1); lane++) {
+    const pos = drawbridgeCell(at, at.dir, at.side, i, lane), id = world.getBlock(pos.x, pos.y, pos.z);
     list.push({ pos, color: id === BLOCK.AIR || id === BLOCK.BRIDGE_DECK ? 0x30d158 : 0xff453a });
   }
   bridgePreview.update(list);
