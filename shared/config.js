@@ -786,11 +786,10 @@ export const COMMERCE_IDS = {
 
 // Reinforced walls: 1 iron ingot + 10 stone bricks make 10. Stone bricks need
 // an iron hammer (hardness 5) and take 1.5 s by hand speed; reinforced walls
-// need the same hammer and take four times as long. blastResistance is how
-// many times harder an explosion has to hit it than plain stone (1); see
-// EXPLOSIVES for how explosions use it.
-export const REINFORCED_WALL = { hardness: 5, breakTime: 6, blastResistance: 6, craftCount: 10,
-  craftBricks: 10, craftIron: 1, stoneBrickBlastResistance: 3 };
+// need the same hammer and take four times as long. blastArmor multiplies how
+// hard an explosion has to hit them (stone bricks too); see EXPLOSIVES.
+export const REINFORCED_WALL = { hardness: 5, breakTime: 6, blastArmor: 6, craftCount: 10,
+  craftBricks: 10, craftIron: 1, stoneBrickBlastArmor: 3 };
 
 // Spyglass: hold right click to look through it. fov is the zoomed field of
 // view (degrees), viewScale how much farther fog and the far plane reach,
@@ -852,9 +851,10 @@ export const EXPLOSIVES_IDS = {
 //   damage, damageRadius: entity damage at the center, falling linearly to 0;
 //     through solid blocks it is scaled by `cover`.
 //   knockback: push away from the center (1 = a sword hit).
-// A block's resistance is blastResistance * max(0.5, hardness / 2): dirt,
-// wood and plants 0.5, stone 1, stone bricks 7.5, reinforced walls 15,
-// spike barricades 3; unbreakable blocks never break.
+// A block's resistance comes from its hardness: max(0.5, hardness / 2)
+// (dirt, wood and plants 0.5, stone 1), times blastArmor for the three
+// blocks built to take blasts (stone bricks 7.5, reinforced walls 15, spike
+// barricades 3); unbreakable blocks (infinite hardness) never break.
 // Grenades: thrown (throwSpeed along the look, plus lift), bounce off blocks
 // (bounce keeps that share of speed, friction on landing), go off after
 // fuseSeconds. Grenades never damage spike barricades.
@@ -891,7 +891,7 @@ export const EXPLOSIVES = {
 // breakInterval seconds of breaking). Arrows chip them (arrowDamage of a
 // whole block per hit, crossbow bolts boltDamage); explosions treat them as
 // resistance 3 (grenades never touch them).
-export const SPIKES = { hardness: 3, breakTime: 3, blastResistance: 2, contactDamage: 3, contactCooldown: 0.75,
+export const SPIKES = { hardness: 3, breakTime: 3, blastArmor: 2, contactDamage: 3, contactCooldown: 0.75,
   knockback: 1.1, touchMargin: 0.12, breakDamage: 2, breakInterval: 0.75, arrowDamage: 0.2, boltDamage: 0.4,
   craftIron: 3, craftCount: 2 };
 
@@ -942,4 +942,41 @@ export const FISHING = {
   bite: { min: 6, max: 24, samples: 3 }, window: 1.1, monkeySlowdown: 10, maxConservation: 0.5,
   monkeyCastSpeed: 3, reelCooldown: 0.3,
   craft: { woodRodWood: 2, woodRodSilk: 2, bronzeRodBronze: 3 },
+};
+
+// ---- Ancient Monkeys: duels, claiming, defense and raids ----
+// (shared/ancients.js has the per-element data, server/ancients.js the
+// system, server/ancientBoss.js the fighting.)
+//   Duels: talking to an unclaimed Ancient offers a duel; accepting puts the
+//   player alone in that Ancient's arena (a round platform far out in the
+//   void, arenaRadius blocks, at arenaY), countdownSeconds after arriving.
+//   Arenas sit arenaSpacing apart along x, arenaGap past the world's +z edge.
+//   kneelSeconds: how long a beaten Ancient kneels, waiting to be claimed.
+//   Fights: hp; phases at phaseAt fractions of it; breakStrength is the
+//   hardest block its impacts break in the open world (hardness); out of a
+//   fight it heals healPerSecond. Claimed: guardRadius around its patrol or
+//   turret spot, sightRange to spot enemies. Raids: warningSeconds to the
+//   target team, raidSeconds over their island, retreat at retreatAt of its
+//   hp, cooldownSeconds per Ancient.
+export const ANCIENT = {
+  countdownSeconds: 3, kneelSeconds: 180,
+  arenaRadius: 30, arenaThickness: 3, arenaY: 48, arenaSpacing: 640, arenaGap: 480, arenaFirstX: 96, arenaMargin: 12,
+  hp: 320, phaseAt: [0.66, 0.33], breakStrength: 4, healPerSecond: 80, healDelay: 2,
+  forgetSeconds: 12, leashRadius: 64, guardRadius: 28, sightRange: 36,
+  speed: 9, dashSpeed: 22, flySpeed: 11, hoverHeight: 8, maxFlyHeight: 22,
+  raid: { warningSeconds: 10, raidSeconds: 60, retreatAt: 0.25, cooldownSeconds: 600, hoverHeight: 16, cruiseHeight: 30 },
+  // Common attacks (seconds, blocks, damage).
+  melee: { windup: 0.35, reach: 3.2, damage: 6, knockback: 1.2, cooldown: 0.9 },
+  throw: { windup: 0.5, reach: 3.4, hold: 0.6, distance: 16, lift: 13, volley: 3, volleyDamage: 3, volleySpeed: 26 },
+  orb: { rise: 1, grow: 2.5, lock: 1, radius: 5, damage: 10, knockback: 2, power: 6 },
+  shockwave: { windup: 0.8, speed: 12, reach: 14, width: 0.9, damage: 6, knockback: 2.2 },
+  dash: { seconds: 0.6, damage: 5, knockback: 1.6 },
+  telegraph: 1,
+  // Element abilities.
+  fire: { novaCharge: 2.5, novaRadius: 6, novaDamage: 14, novaKnockback: 2.5, novaPower: 9, burnSeconds: 6, burnDamage: 2 },
+  lightning: { strikeRadius: 1.8, strikeDamage: 7, chainRange: 6, teleportDistance: 4, teleportDelay: 0.3, lineStrikes: 7 },
+  ice: { illusions: [2, 3, 4], illusionSeconds: 12, breathRange: 9, breathAngle: 0.55, breathSeconds: 2, breathDamage: 1.5,
+    frostTicks: 40, wallSeconds: 8, wallLength: 7, wallHeight: 3, hail: 8, hailRadius: 1.6, hailDamage: 4 },
+  water: { waveWidth: 14, waveHeight: 3, waveSpeed: 8, waveDamage: 3, wavePush: 1.8, poolRadius: 9, poolPull: 5, poolSeconds: 2,
+    poolDamage: 9, bubbleSpeed: 11, bubbleHp: 6, bubbleRise: 1.5, bubbleSeconds: 6 },
 };

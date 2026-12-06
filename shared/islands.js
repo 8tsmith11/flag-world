@@ -23,6 +23,7 @@ import { CENTRAL_TERRAIN, GOBLIN_GEN } from './config.js';
 import { ELEMENTAL } from './config.js';
 import { generateElementalIsland, placeAncientIceMonkey } from './elementalIslands.js';
 import { generateFireTemple, generateDragonArena } from './fireTempleArena.js';
+import { generateAncientArenas } from './ancients.js';
 import { ISLAND_SHAPE as S, BIOME_SETTINGS, ORE_SETTINGS } from './config.js';
 
 const EDGE_SHELL = 3;
@@ -754,6 +755,7 @@ export function generateIslandWorld(seed, teamCount, config, { createNoise2D, cr
   recomputeOutskirts(world);
   delete world.naturalLog;
   generateDragonArena(world);
+  generateAncientArenas(world);
   // The goblins build their village during the match: keep the full plan as
   // targets, and leave only the Totem Hall standing.
   unbuildGoblinVillage(world);

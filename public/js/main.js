@@ -28,6 +28,10 @@ import { FreeCamera } from './spectator.js';
 import { InventoryScreen, CONTAINERS } from './inventoryScreen.js';
 import { MonkeyScreen } from './monkeyScreen.js';
 import { MerchantScreen } from './merchantScreen.js';
+import { AncientScreen } from './ancientScreen.js';
+import { AncientEffects } from './render/ancientEffects.js';
+import { AncientMusic } from './ancientMusic.js';
+import { ANCIENTS, inAncientArena } from '/shared/ancients.js';
 import { QuestScreen } from './questScreen.js';
 import { DepotRenderer } from './render/depotRenderer.js';
 import { checkDepotSite, DOCK, DOCK_DIRS } from '/shared/merchant.js';
@@ -167,6 +171,9 @@ const monkeyScreen = new MonkeyScreen(conn);
 monkeyScreen.blockAt = (p) => world?.getBlock(p.x, p.y, p.z) ?? 0;
 const merchantScreen = new MerchantScreen(conn);
 const questScreen = new QuestScreen(conn);
+const ancientScreen = new AncientScreen(conn);
+const ancientEffects = new AncientEffects(scene);
+const ancientMusic = new AncientMusic(audioSettings);
 // A "!" over your Wise Monkey while his book has something new for you.
 questScreen.onNews = on => entities.setWiseAlert(self?.team ?? null, on);
 const depotRenderer = new DepotRenderer(scene);
@@ -174,11 +181,16 @@ const depotRenderer = new DepotRenderer(scene);
 const depotPreview = new SelectionOutlines(scene);
 const bridgePreview = new SelectionOutlines(scene);
 const pickHint = document.getElementById('pick-hint');
-for (const menu of [merchantScreen, questScreen]) {
+for (const menu of [merchantScreen, questScreen, ancientScreen]) {
   menu.onOpen = () => { pickHint.hidden = true; closeInventory(false); if (monkeyScreen.open) monkeyScreen.close(false);
-    showScreen(menu === merchantScreen ? 'merchant' : 'quests'); document.exitPointerLock(); input.release(); };
-  menu.onClose = () => { showScreen(null); };
+    showScreen(menu === merchantScreen ? 'merchant' : menu === ancientScreen ? 'ancient' : 'quests'); document.exitPointerLock(); input.release(); };
+  menu.onClose = () => { pickHint.hidden = true; showScreen(null); };
 }
+ancientScreen.onClose = (relock) => { pickHint.hidden = true; showScreen(null); if (relock && lockable()) input.requestLock(); };
+ancientScreen.onToast = (text) => toast.show(text);
+// Picking a claimed Ancient's patrol/turret points works like a monkey's.
+ancientScreen.onPick = prompt => { showScreen(null); pickHint.textContent = prompt; pickHint.hidden = false; input.requestLock(); };
+ancientScreen.onPickChanged = prompt => { pickHint.textContent = prompt; };
 merchantScreen.onToast = (text) => toast.show(text);
 monkeyScreen.onOpen = () => { pickHint.hidden = true; closeInventory(false); showScreen('monkey'); document.exitPointerLock(); input.release(); };
 monkeyScreen.onClose = relock => { pickHint.hidden = true; showScreen(null); if (relock && lockable()) input.requestLock(); };
@@ -299,7 +311,8 @@ function showScreen(id) {
 // flag left set behind another screen (a server update reopening a closed
 // menu, a death) must never make "click to resume" ignore clicks.
 function menuShowing() {
-  return currentScreen === 'inventory' || currentScreen === 'monkey' || currentScreen === 'merchant' || currentScreen === 'quests';
+  return currentScreen === 'inventory' || currentScreen === 'monkey' || currentScreen === 'merchant' || currentScreen === 'quests'
+    || currentScreen === 'ancient';
 }
 function lockable() {
   return player && connected && !menuShowing() && (mode === MODE.PLAY || mode === MODE.SPECTATE);
@@ -309,7 +322,7 @@ function resume() {
   if (!lockable() || loading || fullscreen.paused) return;
   if (inventoryScreen.open) { inventoryScreen.hide(true); }
   if (monkeyScreen.open || monkeyScreen.worldGame) monkeyScreen.close(false);
-  merchantScreen.close(); questScreen.close();
+  merchantScreen.close(); questScreen.close(); if (ancientScreen.open) ancientScreen.close(false);
   showScreen(null);
   // Back into fullscreen if it was left (this click is the gesture it needs).
   if (fullscreen.wanted) enterFullscreen().finally(() => { if (lockable()) input.requestLock(); });
@@ -330,6 +343,7 @@ const pipeModeHint = document.getElementById('pipe-mode-hint');
 input.onLockChange = (locked) => {
   // Losing the mouse while selecting blocks (Esc) ends the selection.
   if (!locked && monkeyScreen.picking) { monkeyScreen.finishPick(); return; }
+  if (!locked && ancientScreen.picking) { ancientScreen.finishPick(); return; }
   if (lockable() && !loading) showScreen(locked ? null : 'overlay');
 };
 
@@ -340,7 +354,7 @@ input.onLockChange = (locked) => {
 // in the hotbar, else the server swaps it in from the inventory or hands out
 // a stack, into an empty hotbar slot if there is one.
 input.onMiddleClick = () => {
-  if (!inventoryScreen.creative || !target || mode !== MODE.PLAY || monkeyScreen.picking) return;
+  if (!inventoryScreen.creative || !target || mode !== MODE.PLAY || monkeyScreen.picking || ancientScreen.picking) return;
   const item = itemForBlock(target.id);
   if (item === null) return;
   const hotbarSlots = inventory.slots.slice(0, HOTBAR_SIZE);
@@ -351,7 +365,7 @@ input.onMiddleClick = () => {
   conn.send({ type: C2S.CREATIVE_ACTION, action: 'pickBlock', value: { item, slot: input.slot } });
 };
 input.onKey = (code) => {
-  if (code === 'KeyE' && mode === MODE.PLAY && !monkeyScreen.picking) openInventory('inventory', null);
+  if (code === 'KeyE' && mode === MODE.PLAY && !monkeyScreen.picking && !ancientScreen.picking) openInventory('inventory', null);
 };
 window.addEventListener('keydown', e => {
   // With Keyboard Lock (localhost/HTTPS fullscreen) a quick Esc reaches the
@@ -360,7 +374,8 @@ window.addEventListener('keydown', e => {
   // Selecting blocks for a monkey: E or Enter moves on to the next empty
   // field (or back to the panel); Esc goes straight back (in LAN fullscreen
   // it also leaves fullscreen).
-  if ((e.code === 'KeyE' || e.code === 'Enter') && monkeyScreen.picking && !e.repeat) { e.preventDefault(); monkeyScreen.nextPick(); }
+  if ((e.code === 'KeyE' || e.code === 'Enter' || e.code === 'Escape') && ancientScreen.picking && !e.repeat) { e.preventDefault(); ancientScreen.finishPick(); }
+  else if ((e.code === 'KeyE' || e.code === 'Enter') && monkeyScreen.picking && !e.repeat) { e.preventDefault(); monkeyScreen.nextPick(); }
   else if (e.code === 'Escape' && monkeyScreen.picking && !e.repeat) { e.preventDefault(); monkeyScreen.finishPick(); }
   else if (e.code === 'Escape' && monkeyScreen.worldGame) monkeyScreen.close(false);
 });
@@ -398,7 +413,7 @@ window.addEventListener('keydown', (e) => {
 // screen: 'inventory', 'workbench', 'furnace' or 'chest'; at: that block.
 function openInventory(screen, at) {
   if (monkeyScreen.open || monkeyScreen.picking || monkeyScreen.worldGame) monkeyScreen.close(false);
-  merchantScreen.close(); questScreen.close();
+  merchantScreen.close(); questScreen.close(); ancientScreen.close(false);
   // Visible first: the preview sizes itself from its canvas.
   showScreen('inventory');
   inventoryScreen.show(player.color, screen, at);
@@ -501,7 +516,7 @@ function enterDeath(msg, isEliminated) {
   // The server has already dropped everything, cursor stack included.
   closeInventory(false, false);
   monkeyScreen.close(false);
-  merchantScreen.close(false); questScreen.close(false);
+  merchantScreen.close(false); questScreen.close(false); ancientScreen.close(false);
   mode = MODE.DEAD;
   drawTicks = 0;
   stepCrossbow(false, false, false);
@@ -548,7 +563,7 @@ function startSpectating() {
 function endMatch(winnerId, winnerTeam, members = []) {
   closeInventory(false);
   monkeyScreen.close(false);
-  merchantScreen.close(false); questScreen.close(false);
+  merchantScreen.close(false); questScreen.close(false); ancientScreen.close(false); ancientEffects.clear();
   mode = MODE.ENDED;
   fullscreen.stop();
   document.body.classList.remove('dead');
@@ -783,6 +798,8 @@ conn.on(S2C.CONTAINER_CLOSE, () => {
 });
 conn.on(S2C.MONKEY, msg => { if (mode === MODE.PLAY) monkeyScreen.receive(msg); });
 conn.on(S2C.MERCHANT, msg => { if (mode === MODE.PLAY || !msg.open) merchantScreen.receive(msg); });
+conn.on(S2C.ANCIENT, msg => { if (mode === MODE.PLAY) ancientScreen.receive(msg); });
+conn.on(S2C.ANCIENT_FIGHT, msg => ancientEffects.receive(msg.fight));
 conn.on(S2C.QUESTS, msg => { if (mode === MODE.PLAY) questScreen.receive(msg); });
 conn.on(S2C.MERCHANTS, msg => depotRenderer.set(msg.merchants));
 // Private or team-only messages: lookout reports, the merchant, monkeys.
@@ -854,7 +871,7 @@ conn.onClose((event) => {
     : 'Disconnected from server. Refresh to reconnect.';
   connected = false;
   monkeyScreen.close(false, false);
-  fullscreen.stop();music.fadeOut();battleMusic.stop();audioMixer.stop();dialogue.stop();chunks?.dispose();fluidRenderer?.dispose();
+  fullscreen.stop();music.fadeOut();battleMusic.stop();ancientMusic.stop();ancientEffects.clear();audioMixer.stop();dialogue.stop();chunks?.dispose();fluidRenderer?.dispose();
   showScreen('overlay');
   document.exitPointerLock();
 });
@@ -1056,10 +1073,11 @@ function frame(now) {
     const controls = input.sample();
     localTick++;
     // Selecting blocks for a monkey: left click selects, right click removes.
-    const picking = !!monkeyScreen.picking;
+    const picking = !!monkeyScreen.picking || ancientScreen.picking;
     if (picking) {
-      if (controls.attack && target) monkeyScreen.choose(target);
-      else if (controls.place && target) monkeyScreen.unchoose(target);
+      const picker = ancientScreen.picking ? ancientScreen : monkeyScreen;
+      if (controls.attack && target) picker.choose(target);
+      else if (controls.place && target) picker.unchoose(target);
       controls.place = controls.attack = controls.drop = false;
       input.primaryDown = input.secondaryDown = false;
     }
@@ -1174,7 +1192,8 @@ function frame(now) {
   const pipeFace=pipeFaces ? chosenPipeFace(world,target.x,target.y,target.z,dir,fluidKind) : -1;
   const pipeMode=pipeFace>=0 ? pipeFaces[pipeFace] : undefined;
   // While selecting blocks, and while a Fisherman's screen is open (its cast arrow).
-  selectionOutlines.update(monkeyScreen.picking || (monkeyScreen.open && monkeyScreen.draft?.role === 'fisherman') ? monkeyScreen.outlines() : null);
+  selectionOutlines.update(ancientScreen.picking ? ancientScreen.outlines()
+    : monkeyScreen.picking || (monkeyScreen.open && monkeyScreen.draft?.role === 'fisherman') ? monkeyScreen.outlines() : null);
   pipeModeHint.hidden=!(playing&&pipeMode!==undefined);
   if(!pipeModeHint.hidden)pipeModeHint.textContent=`${getBlockDef(world.getBlock(target.x+FLUID_FACES[pipeFace][0],target.y+FLUID_FACES[pipeFace][1],target.z+FLUID_FACES[pipeFace][2])).name.toUpperCase()} CONNECTION: ${pipeMode===1?'INPUT':pipeMode===2?'OUTPUT':'AUTOMATIC'} · Shift + Right-click`;
   // Looking away (or the block breaking) resets progress, as on the server.
@@ -1231,8 +1250,11 @@ function frame(now) {
     const time = dayClock.frozen ? dayClock.baseTime : (dayClock.baseTime + ticks / (DAY_LENGTH * TICK_RATE)) % 1;
     audioDayTime = time;
     const inArena = !!world && inDragonArena(world, camera.position.x, camera.position.z);
-    sky.update(time, camera, inArena);
-    if (clouds) clouds.visible = !inArena;
+    // In an Ancient Monkey's duel arena: its element's sky, fog and song.
+    const ancientKind = world ? inAncientArena(world, camera.position.x, camera.position.z) : null;
+    sky.update(time, camera, inArena, ancientKind ? ANCIENTS[ancientKind] : null);
+    ancientMusic.setArena(ancientKind);
+    if (clouds) clouds.visible = !inArena && !ancientKind;
     bossRenderer.setArena(inArena);
     battleMusic.setActive(inArena && bossRenderer.state?.status === 'active');
     chunks.daylight.value=LIGHTING.nightSky+(LIGHTING.daySky-LIGHTING.nightSky)*sky.daylight;
@@ -1251,6 +1273,8 @@ function frame(now) {
   if (world?.dragonArena) bossRenderer.update(dt, camera, world,
     dayClock ? dayClock.tick + (now - dayClock.at) / 1000 * TICK_RATE : 0);
   battleMusic.update(dt);
+  ancientMusic.update(dt);
+  ancientEffects.update(dt, camera, player?.state ?? null);
   entities.update(dt, world, chunks.daylight, camera);
   fishingEffects.update(dt, entities, self?.id ?? null, viewModel, camera);
   turretRenderer.update(dt,world,chunks.daylight);

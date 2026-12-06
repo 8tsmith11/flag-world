@@ -25,7 +25,7 @@
 // An explosion hurts entities by distance (less through solid blocks), never
 // anyone on the same team as whoever set it off (the game's usual friendly
 // fire rule), and damages blocks by distance divided by their resistance
-// (blastResistance * max(0.5, hardness / 2)). Damage adds up in `damage`
+// (from hardness: max(0.5, hardness / 2), times blastArmor). Damage adds up in `damage`
 // until a block reaches 1 and breaks like any broken block (drops, container
 // contents, attachments), so reinforced walls take several barrels.
 // Grenades never damage spike barricades.
@@ -40,11 +40,12 @@ import { itemToughness } from '../shared/items.js';
 const key = (x, y, z) => `${x},${y},${z}`;
 const ticks = (seconds) => Math.max(1, Math.round(seconds * TICK_RATE));
 
-// How hard a block is to blow up (Infinity: never).
+// How hard a block is to blow up (Infinity: never), from its hardness (the
+// one strength stat) and, for blocks built to take blasts, blastArmor.
 export function blastResistance(id) {
   const def = getBlockDef(id);
-  if (!def.breakable || def.hardness === Infinity || def.blastResistance === Infinity) return Infinity;
-  return def.blastResistance * Math.max(0.5, def.hardness / 2);
+  if (!def.breakable || def.hardness === Infinity) return Infinity;
+  return (def.blastArmor ?? 1) * Math.max(0.5, def.hardness / 2);
 }
 
 // What lighting each kind of ignitable block (its def's `ignite`) does.
@@ -276,7 +277,15 @@ export class Explosives {
       if (d >= k.damageRadius) continue;
       const v = fling(dx, dy, dz, d); b.push(v.x, v.y, v.z);
     }
-    // Blocks.
+    this.blastBlocks(x, y, z, k, kind, source);
+  }
+
+  // The block half of an explosion: every block within k.blastRadius takes
+  // power * (1 - d / blastRadius) / its resistance (by hardness), breaking
+  // when the damage adds up to 1; barrels in it light. Ancient Monkeys'
+  // explosive attacks use this on its own (k: { power, blastRadius, dropChance }).
+  blastBlocks(x, y, z, k, kind = null, source = null) {
+    const world = this.world;
     const reach = Math.ceil(k.blastRadius), cx = Math.floor(x), cy = Math.floor(y), cz = Math.floor(z);
     let budget = X.maxBlocks;
     for (let bx = cx - reach; bx <= cx + reach && budget > 0; bx++)

@@ -193,13 +193,18 @@ including the host, plays by opening `http://<host-ip>:3000`.
 - Checks: `node scripts/commerce-check.js`, `node scripts/merchant-check.js`,
   `node scripts/monkey-duty-check.js`, `node scripts/monkey-work-check.js`,
   `node scripts/quest-check.js`,
-  `node scripts/explosives-check.js`, `node scripts/drawbridge-check.js`, plus `npm run check`.
+  `node scripts/explosives-check.js`, `node scripts/drawbridge-check.js`,
+  `node scripts/ancient-check.js`, plus `npm run check`.
+- Ancient Monkeys: per-element data in `shared/ancients.js` (one duel arena
+  each, `world.ancientArenas`); system in `server/ancients.js`, fighting in
+  `server/ancientBoss.js`, tuning in `ANCIENT`. Rules in PROTOCOL.md.
 
 ## Explosives and defensive infrastructure
 
 - Explosions go through `server/explosives.js` (`Explosives.explode`), which
   hurts entities with the game's friendly-fire rule and damages blocks by
-  resistance (`blastResistance(id)`); anything new that blows up should use
+  resistance (`blastResistance(id)`, from hardness, the one strength stat,
+  times `blastArmor` on the three blast-proofed blocks); anything new that blows up should use
   it. Barrels are lit only through `Explosives.ignite(x, y, z, { source,
   seconds })`, the single trigger entry point for later pressure plates or
   remote detonators. Players light things only with the lighter: a block
@@ -369,6 +374,8 @@ server/
   spatialHash.js             Shared server targeting, push, sensor and interest index
   entityInterest.js          Changed-only mob replication at distance cadence
   provocation.js             Shared grudge (provoked target) and line-of-sight test
+  ancients.js                Ancient Monkeys: duels, kneeling, claiming, defense (turret/patrol), raids, saves
+  ancientBoss.js             How an Ancient fights: flight, moveset, element abilities, telegraphs
   npcs.js                    NPC entities (Wise/Ancient Monkeys): head turns, sit/stand/stroll, what they say
   teamProgress.js            Per-team items obtained, crafted and placed, for Wise Monkey hints
   flag.js                    A player's flag: home / carried / dropped / captured
@@ -421,6 +428,9 @@ public/
     inventoryScreen.js       Inventory / workbench / furnace / chest screen: slots, cursor, recipes, preview
     hud.js                   Health bar, kill feed, flag grab bar, notifications
     merchantScreen.js        Sky Merchant trade screen
+    ancientScreen.js         Ancient Monkey duel offer, countdown, claimed controls and point picking
+    ancientMusic.js          Each Ancient's duel song while in its arena
+    render/ancientEffects.js Ancient fights: telegraphs, orbs, projectiles, waves, bursts, health bar
     questScreen.js           Wise Monkey quest book: chapters, graph, details
     challengeEmblems.js      Drawn emblems for quest book challenges
     machinePanels.js         Shared machine/depot screen layout (slots, gauges, recipes, status)

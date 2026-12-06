@@ -62,9 +62,12 @@ export class Sky {
     this.tint = new THREE.Color(1, 1, 1);
   }
 
-  // time: 0..1 time of day. camera: the sky is centered on it.
-  update(time, camera, inArena = false) {
+  // time: 0..1 time of day. camera: the sky is centered on it. inArena: in
+  // the Dragon Lord's arena; ancient: an Ancient Monkey's data
+  // (shared/ancients.js) while in its duel arena (its sky, fog and light).
+  update(time, camera, inArena = false, ancient = null) {
     this.arena = inArena;
+    this.ancient = ancient;
     const angle = time * Math.PI * 2;
     // Rises in the east (+X), highest at noon, sets in the west.
     const sunDir = new THREE.Vector3(Math.cos(angle), Math.sin(angle), TILT).normalize();
@@ -113,10 +116,25 @@ export class Sky {
       this.daylight = A.ambientIntensity;
       this.tint.setHex(A.hazeColor);
     }
+    if (ancient) {
+      this.color.setHex(ancient.sky);
+      this.scene.background = this.color;
+      this.scene.fog.color.setHex(ancient.fog);
+      this.sun.visible = this.moon.visible = false;
+      this.stars.visible = ancient.element === 'lightning' || ancient.element === 'water';
+      this.stars.material.opacity = 0.6;
+      this.ambient.color.setHex(ancient.ambient);
+      this.ambient.intensity = AMBIENT.day * 0.85;
+      this.light.color.setHex(ancient.sun);
+      this.light.intensity = SUN.day * 0.8;
+      this.light.position.set(0.3, 0.8, 0.2);
+      this.daylight = 0.85;
+      this.tint.setHex(ancient.haze);
+    }
   }
 
   // Fog distance scale for the time of day: 1 by day, NIGHT_FOG at night.
   get fogScale() {
-    return this.arena ? A.fogScale : NIGHT_FOG + (1 - NIGHT_FOG) * this.daylight;
+    return this.ancient ? 0.7 : this.arena ? A.fogScale : NIGHT_FOG + (1 - NIGHT_FOG) * this.daylight;
   }
 }

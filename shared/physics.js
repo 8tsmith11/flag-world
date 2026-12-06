@@ -47,6 +47,9 @@ export function createPlayerState(x, y, z) {
     glideBlockedTicks: 0,
     accessory: null, springCharge: 0, springBouncing: false,
     slowTicks: 0, grapple: null, hookCooldown: 0, moveScale: 1, creativeSpeed: 1,
+    // Held by an Ancient Monkey (grabbed, or in its water bubble): it can't
+    // move or fall; the server places it.
+    pinned: false,
   };
 }
 
@@ -207,6 +210,7 @@ function feetInWater(state, world) {
 export function stepPlayer(state, input, world) {
   state.yaw = input.yaw;
   state.pitch = input.pitch;
+  if (state.pinned) { state.vx = state.vy = state.vz = state.ix = state.iz = state.kx = state.kz = 0; state.onGround = false; return; }
   if (state.glideBlockedTicks > 0) state.glideBlockedTicks--;
 
   // Crouch while asked; standing back up needs room for the full height.

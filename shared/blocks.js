@@ -16,7 +16,10 @@
 //                   'drawbridge', 'bridgeDeck')
 //   dropCount    - how many of `drops` it drops (default 1)
 //   ignite       - what a lighter does to it ('barrel'; see Explosives.light)
-//   blastResistance - see EXPLOSIVES in config.js
+//   blastArmor   - explosions only: a multiplier on how hard they must hit
+//                  it (default 1). Hardness is the one strength stat;
+//                  only stone bricks, reinforced walls and spike barricades
+//                  have this (see EXPLOSIVES in config.js)
 //
 // Ladders and doors keep their state in the block id:
 //   ladder: LADDER + facing, where facing is the side of the cell it hangs on
@@ -265,8 +268,6 @@ function define(id, name, props) {
     support: null,
     emission: 0,
     blocksAttack: true,
-    // How many times harder than plain stone an explosion must hit it.
-    blastResistance: 1,
     lightOpaque: props.solid !== false && !props.transparent,
     ...props,
   };
@@ -333,15 +334,15 @@ define(BLOCK.STONE, 'stone', { color: 0x8a8a8a, hardness: 2, breakTime: 1.5 });
 // poison shooter is disguised as one, so it's just as tough. Creative "break
 // anything" still removes them.
 define(BLOCK.GOBLIN_BRICKS, 'goblin bricks', { color: 0x657258, breakable: false, hardness: Infinity,
-  breakTime: GOBLIN_GEN.brickBreakTime, blastResistance: Infinity });
+  breakTime: GOBLIN_GEN.brickBreakTime });
 for (const id of FACED[BLOCK.POISON_TRAP]) define(id, 'hidden poison shooter', { color: 0x657258, breakable: false, hardness: Infinity,
-  breakTime: GOBLIN_GEN.brickBreakTime, blastResistance: Infinity, drops: BLOCK.GOBLIN_BRICKS });
+  breakTime: GOBLIN_GEN.brickBreakTime, drops: BLOCK.GOBLIN_BRICKS });
 define(BLOCK.QUARRY_STONE, 'quarry stone', { color: 0x343b42, hardness: 8, breakTime: 4 });
 define(BLOCK.STONE_BRICKS, 'stone bricks', { color: 0x92918d, hardness: METALS.hardness.ironTierBlocks, breakTime: 1.5,
-  blastResistance: REINFORCED_WALL.stoneBrickBlastResistance });
+  blastArmor: REINFORCED_WALL.stoneBrickBlastArmor });
 // Stone bricks bound with iron straps: same hammer, four times the work.
 define(BLOCK.REINFORCED_WALL, 'reinforced wall', { color: 0x6f7378, hardness: REINFORCED_WALL.hardness,
-  breakTime: REINFORCED_WALL.breakTime, blastResistance: REINFORCED_WALL.blastResistance });
+  breakTime: REINFORCED_WALL.breakTime, blastArmor: REINFORCED_WALL.blastArmor });
 // Wise Monkey thrones, so he can't be dug out from under.
 // Explosive barrel: lit with a lighter (BLOCK.LIT_BARREL while the fuse
 // burns, server/explosives.js). Unlit barrels break and drop normally.
@@ -353,7 +354,7 @@ define(BLOCK.LIT_BARREL, 'lit explosive barrel', { color: 0xd8502e, transparent:
 // Iron caltrop: four spikes along the cube's body diagonals (shared/spikeGeometry.js).
 // Solid; hurts hostile things that touch it (server/spikes.js).
 define(BLOCK.SPIKE_BARRICADE, 'iron spike barricade', { color: 0x7d8288, hardness: SPIKES.hardness, breakTime: SPIKES.breakTime,
-  blastResistance: SPIKES.blastResistance, transparent: true, lightOpaque: false, shape: 'spikes',
+  blastArmor: SPIKES.blastArmor, transparent: true, lightOpaque: false, shape: 'spikes',
   icon: '/textures/spike-barricade.svg' });
 // Steam-powered drawbridge mechanism (a container: server/drawbridge.js) and
 // the deck sections it lays. A broken deck section drops the planks it was
@@ -366,8 +367,7 @@ define(BLOCK.BRIDGE_DECK, 'bridge deck', { color: 0x9a6f3c, transparent: true, h
 // (server/fluids.js). Not craftable; only in the creative inventory.
 define(BLOCK.STEAM_SOURCE, 'creative steam source', { color: 0xb46ad8, hardness: 1, breakTime: 0.3,
   icon: '/textures/steam-source.svg' });
-define(BLOCK.SHRINE_BRICKS, 'shrine bricks', { color: 0x9a8f78, breakable: false, hardness: Infinity, drops: null,
-  blastResistance: Infinity });
+define(BLOCK.SHRINE_BRICKS, 'shrine bricks', { color: 0x9a8f78, breakable: false, hardness: Infinity, drops: null });
 // Where the Sky Merchant's airship docks (one per team). A container: items
 // put in its selling slots are sold while he's docked; coins come out of
 // the coin slots (server/containers.js, server/merchants.js).

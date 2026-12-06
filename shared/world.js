@@ -97,8 +97,16 @@ export class World {
   inBounds(x, y, z) {
     if (y < this.minY || y >= this.sizeY) return false;
     if (x >= 0 && z >= 0 && x < this.sizeX && z < this.sizeZ) return true;
+    return this.inExtraRegion(x, z);
+  }
+
+  // Regions out past the map that still hold blocks: the Dragon Lord's arena
+  // and the Ancient Monkeys' duel arenas (extraRegions, boxes in x/z).
+  inExtraRegion(x, z) {
     const box = this.dragonArena?.bounds;
-    return !!box && x >= box.x0 && x <= box.x1 && z >= box.z0 && z <= box.z1;
+    if (box && x >= box.x0 && x <= box.x1 && z >= box.z0 && z <= box.z1) return true;
+    for (const b of this.extraRegions ?? []) if (x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1) return true;
+    return false;
   }
 
   recordNaturalTerrain(x, z, bottom, top) {
@@ -176,11 +184,8 @@ export class World {
   // Highest solid block's y in a column, or -1 if none.
   getSurfaceY(x, z, isSolid) {
     const airMatches = isSolid(BLOCK.AIR);
-    if (x < 0 || z < 0 || x >= this.sizeX || z >= this.sizeZ) {
-      if (!this.dragonArena || x < this.dragonArena.bounds.x0 || x > this.dragonArena.bounds.x1
-        || z < this.dragonArena.bounds.z0 || z > this.dragonArena.bounds.z1)
-        return airMatches ? this.sizeY - 1 : -1;
-    }
+    if ((x < 0 || z < 0 || x >= this.sizeX || z >= this.sizeZ) && !this.inExtraRegion(x, z))
+      return airMatches ? this.sizeY - 1 : -1;
     const cx = Math.floor(x / CHUNK_SIZE), cz = Math.floor(z / CHUNK_SIZE);
     const offset = x % CHUNK_SIZE + CHUNK_SIZE * (z % CHUNK_SIZE);
     for (let cy = Math.floor((this.sizeY - 1) / CHUNK_SIZE); cy >= Math.floor(this.minY / CHUNK_SIZE); cy--) {

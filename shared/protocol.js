@@ -25,6 +25,7 @@ export const C2S = {
   QUEST_ACTION: 'questAction', // {action,quest?,chapter?}: claim a reward, request a depot, mark a chapter seen, close
   MACHINE_ACTION: 'machineAction', // {action,value?}: controls of the machine screen you have open (drawbridge)
   FISHING_BAIT: 'fishingBait', // {item}: the bait your fishing rods use
+  ANCIENT_ACTION: 'ancientAction', // {id,action,...}: accept a duel; a claimed Ancient's mode, points, block toggle, raid, close
 };
 
 // Server -> client
@@ -71,6 +72,8 @@ export const S2C = {
   EXPLOSION: 'explosion', // {x,y,z,radius,kind}: a grenade or barrel went off
   DRAWBRIDGE_JOG: 'drawbridgeJog', // {x,y,z,dx,dz}: an obstructed drawbridge tried to move
   DRAWBRIDGE_SLIDE: 'drawbridgeSlide', // {from,to,laying,seconds}: a deck section sliding out or in
+  ANCIENT: 'ancient', // {view,...}: private Ancient Monkey screens: duel offer, duel start/end, a claimed one's controls
+  ANCIENT_FIGHT: 'ancientFight', // {fight}: a fighting Ancient's HP, phase, action, telegraphs, projectiles and effects
 };
 
 // Where a flag is, in FlagState.

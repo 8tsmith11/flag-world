@@ -19,7 +19,7 @@ import {
   createCrawlerModel, createEelModel, animatePlayer, animateCow, animateDragon, animateCrawler, animateEel, swingPlayer, poseHeldTool,
 } from './models.js';
 import { GrappleLine } from './grappleLine.js';
-import { createNpcModel, animateMonkey, updateMonkeyTeam, setMonkeyHeld, setMonkeyArmor } from './monkeyModels.js';
+import { createNpcModel, animateMonkey, updateMonkeyTeam, setMonkeyHeld, setMonkeyArmor, setAncientMist } from './monkeyModels.js';
 import { getItemDef } from '/shared/items.js';
 import { createMerchantModel, animateMerchant, createAirshipModel, animateAirship } from './merchantModels.js';
 import { MONKEY_DUTY } from '/shared/config.js';
@@ -302,6 +302,7 @@ export class EntityRenderer {
       thrust: snap.thrust ?? 0, pilot: !!snap.pilot, baby: !!snap.baby, fuse: snap.fuse ?? null,
       bite: !!snap.bite, where: snap.where ?? null,
       team: snap.team ?? null, name: snap.name ?? entity.info.name,
+      ancient: snap.ancient ?? null,
       vx: snap.vx, vy: snap.vy, vz: snap.vz, dead,
     });
     if (entity.snapshots.length > MAX_SNAPSHOTS) entity.snapshots.shift();
@@ -479,6 +480,12 @@ export class EntityRenderer {
         setMonkeyArmor(object, b.armor ?? null, item => getItemDef(item).color);
         animateMonkey(object, dt, { pose: b.pose ?? 'sit', look: b.look, speed,
           talking: now < (entity.talkUntil ?? 0) });
+        // Ancient Monkeys: hidden mid-teleport; the real Ice Monkey breathes
+        // mist while its illusions are about (the tell).
+        if (b.ancient) {
+          object.visible = object.visible && !b.ancient.hidden;
+          setAncientMist(object, !!b.ancient.mist, dt);
+        }
       }
       if (object.userData.merchant) animateMerchant(object, dt, { speed, look: b.look, pose: b.pose,
         talking: now < (entity.talkUntil ?? 0) });

@@ -116,3 +116,17 @@ are mono effects normalized like the other effects. Regenerate only these with
 
 The Wise Monkeys' voices are the browser's built-in speech synthesis (Web
 Speech API); no voice recordings are shipped.
+
+## Ancient Monkey duel music
+
+One song per Ancient Monkey, played while you are in its duel arena
+(`public/js/ancientMusic.js`; paths in `shared/ancients.js`). Each source page's
+license field reads CC0 1.0 (checked when downloaded). The files are the
+uploads as published, not re-encoded.
+
+| File | Source page and download | Author | License |
+| --- | --- | --- | --- |
+| `public/audio/ancient-fire.mp3` | [JRPG Epic Rock Battle Theme #1](https://opengameart.org/content/jrpg-epic-rock-battle-theme-1), [download (loop)](https://opengameart.org/sites/default/files/jrpg_battle_loop.mp3) | HydroGene | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| `public/audio/ancient-ice.ogg` | [Boss Battle Theme](https://opengameart.org/content/boss-battle-theme), [download (variation)](https://opengameart.org/sites/default/files/CleytonRX%20-%20Battle%20RPG%20Theme%20Var_0.ogg) | Cleyton Kauffman (CleytonKauffman) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| `public/audio/ancient-lightning.ogg` | [Trance Boss Battle](https://opengameart.org/content/trance-boss-battle), [download](https://opengameart.org/sites/default/files/trance_boss_battle_bpm150_0.ogg) | MintoDog | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| `public/audio/ancient-water.ogg` | [Mid-Boss Battle](https://opengameart.org/content/mid-boss-battle), [download](https://opengameart.org/sites/default/files/boss-theme.ogg) | Jarewills | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |

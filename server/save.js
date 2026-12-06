@@ -44,8 +44,10 @@ export function serializeGame(game) {
     turrets: [...game.turretController.turrets.values()].map(t => [t.x, t.y, t.z, t.id, t.team]),
     players: players.map(p => ({
       name: p.name, color: p.color, team: p.team, eliminated: p.eliminated,
-      x: p.state.x, y: p.state.y, z: p.state.z, yaw: p.state.yaw, pitch: p.state.pitch,
-      hp: p.hp, dead: p.dead, carrying: p.carrying ? p.carrying.team : null,
+      // Mid-duel, where they came from (a duel isn't saved).
+      ...(p.duel ? { x: p.duel.origin.x, y: p.duel.origin.y, z: p.duel.origin.z, hp: p.duel.hp }
+        : { x: p.state.x, y: p.state.y, z: p.state.z, hp: p.hp }),
+      yaw: p.state.yaw, pitch: p.state.pitch, dead: p.dead, carrying: p.carrying ? p.carrying.team : null,
       inventory: { slots: p.inventory.slots.map(stack), armor: stack(p.inventory.armor),
         accessory: stack(p.inventory.accessory), cursor: stack(p.inventory.cursor), bait: p.inventory.bait ?? null },
       questSeen: saveSeen(p),
@@ -58,7 +60,9 @@ export function serializeGame(game) {
       ...(m.baby ? { baby: true, growTicks: Math.max(0, m.growAt - game.tick) } : {}),
       ...(m.team === null && m.tameGame ? { tameGame: m.tameGame } : {}) })),
     // Sky Merchants arrive afresh by airship; only each team's depot, buys and stock are kept.
-    npcs: [...game.npcs.values()].filter(n => n.npc !== 'workMonkey' && n.npc !== 'skyMerchant').map(n => ({
+    // Ancient Monkeys: claimed, kneeling or seated, their settings and cooldowns.
+    ancients: game.ancients?.save() ?? [],
+    npcs: [...game.npcs.values()].filter(n => n.npc !== 'workMonkey' && n.npc !== 'skyMerchant' && !n.illusion).map(n => ({
       npc: n.npc, team: n.team, x: n.state.x, y: n.state.y, z: n.state.z, hp: n.hp, home: n.home })),
     npcKinds: [...new Set([...game.npcs.values()].map(n => n.npc))],
     cows: [...game.cows.values()].map(c => ({ x: c.state.x, y: c.state.y, z: c.state.z, hp: c.hp, herd: c.herd.id })),

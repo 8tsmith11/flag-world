@@ -54,6 +54,22 @@ const POSES = {
   work: { hip: 1, pitch: -0.25, thigh: 0.1, knee: -0.2, shoulder: 0.6, elbow: 0.2, spread: 0.1 },
   // Fishing: standing, arms held out in front, still (the rod in the right hand).
   fish: { hip: 1, pitch: -0.12, thigh: 0.05, knee: -0.1, shoulder: 0.85, elbow: 0.35, spread: 0.05 },
+  // Ancient Monkeys fighting (server/ancientBoss.js).
+  // Beaten: down on one knee, head bowed, knuckles on the ground.
+  kneel: { hip: 0.5, pitch: -0.7, thigh: 1.4, knee: -1.9, shoulder: 0.55, elbow: -0.1, spread: 0.25 },
+  // Flying: leaning into it, legs trailing, arms swept back and out.
+  fly: { hip: 1, pitch: -0.7, thigh: -0.45, knee: -0.7, shoulder: -0.6, elbow: 0.35, spread: 0.55 },
+  // A big overhand swing (the right arm sweeps through in animateMonkey).
+  swipe: { hip: 0.95, pitch: -0.45, thigh: 0.25, knee: -0.3, shoulder: 1.6, elbow: 0.3, spread: 0.3 },
+  // Reaching out to grab, then holding someone up overhead.
+  grab: { hip: 0.95, pitch: -0.35, thigh: 0.25, knee: -0.3, shoulder: 1.4, elbow: 0.1, spread: -0.2 },
+  hold: { hip: 1, pitch: 0.05, thigh: 0.05, knee: -0.1, shoulder: 2.9, elbow: 0.25, spread: 0.1 },
+  // Both arms raised, holding an orb (or casting) above its head.
+  cast: { hip: 1, pitch: 0.1, thigh: 0.05, knee: -0.1, shoulder: 3, elbow: 0.15, spread: 0.35 },
+  // Fists high, about to pound the ground.
+  slam: { hip: 0.75, pitch: -0.55, thigh: 0.7, knee: -1, shoulder: 2.6, elbow: 0.2, spread: 0.2 },
+  // Breathing frost: leaning in, head forward, arms back.
+  breath: { hip: 0.95, pitch: -0.5, thigh: 0.25, knee: -0.3, shoulder: -0.3, elbow: 0.2, spread: 0.5 },
 };
 
 // Water: blue-green; lightning: pale violet-white.
@@ -277,9 +293,9 @@ export function animateMonkey(model, dt, { pose = 'sit', look = 0, speed = 0, ta
     m.lastPose = pose;
   }
   for (const joint of Object.keys(target)) m.pose[joint] = approach(m.pose[joint], target[joint],
-    ['ready','crouch','jump','climb','work','fish'].includes(pose) ? 12 : d.poseRate, dt);
+    ['ready','crouch','jump','climb','work','fish','fly','swipe','grab','hold','cast','slam','breath'].includes(pose) ? 12 : d.poseRate, dt);
   if (pose === 'climb') m.phase += dt * 6;
-  if (pose === 'work') m.workPhase = (m.workPhase ?? 0) + dt * 7;
+  if (pose === 'work' || pose === 'swipe') m.workPhase = (m.workPhase ?? 0) + dt * (pose === 'swipe' ? 14 : 7);
   const p = m.pose, legLength = d.thigh + d.shin;
   const walking = pose === 'walk' ? Math.min(1, speed / 0.6) : 0;
   if (walking) m.phase += dt * (2.5 + speed * 2);
@@ -312,11 +328,13 @@ export function animateMonkey(model, dt, { pose = 'sit', look = 0, speed = 0, ta
     const beat = beating * Math.max(0, Math.sin(m.time * 14 + (side > 0 ? 0 : Math.PI))) * 0.5;
     // Climbing pulls hand over hand; working swings the right arm.
     const climb = pose === 'climb' ? Math.sin(m.phase + (side > 0 ? 0 : Math.PI)) * 0.5 : 0;
-    const strike = pose === 'work' && side > 0 ? (1 + Math.sin(m.workPhase)) * 0.9 : 0;
+    const strike = (pose === 'work' || pose === 'swipe') && side > 0 ? (1 + Math.sin(m.workPhase)) * 0.9 : 0;
+    // Flying: slow wingbeat-like sweeps of the spread arms.
+    const flap = pose === 'fly' ? Math.sin(m.time * 5) * 0.12 : 0;
     // A beat pulls the fist back against the chest.
     shoulder.rotation.x = p.shoulder - side * swing * 1.2 - beat + climb + strike;
     // Positive spread swings the arm out to its side, negative across the chest.
-    shoulder.rotation.z = side * p.spread;
+    shoulder.rotation.z = side * (p.spread + flap);
     elbow.rotation.x = p.elbow;
     if (side > 0 && scratch) {
       // Right hand up to the chin, fingers working.
@@ -333,4 +351,30 @@ export function animateMonkey(model, dt, { pose = 'sit', look = 0, speed = 0, ta
   m.head.rotation.y = m.look;
   m.neck.rotation.x = -p.pitch * 0.85 + (scratch ? 0.25 * scratch : Math.sin(m.time * 0.5) * 0.04);
   m.jaw.rotation.x = talking ? Math.max(0, Math.sin(m.time * 11)) * 0.35 : approach(m.jaw.rotation.x, 0, 8, dt);
+}
+
+// The real Ancient Ice Monkey's tell while its illusions are about: wisps of
+// frosty breath drifting from its mouth. on: show them; dt: seconds.
+export function setAncientMist(model, on, dt) {
+  const m = model.userData.monkey;
+  if (!m) return;
+  if (!m.mist) {
+    if (!on) return;
+    m.mist = Array.from({ length: 6 }, (_, i) => {
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(0.12, 6, 4),
+        new THREE.MeshBasicMaterial({ color: 0xeefaff, transparent: true, opacity: 0.55, depthWrite: false }));
+      puff.userData.phase = i / 6;
+      m.head.add(puff);
+      return puff;
+    });
+  }
+  for (const puff of m.mist) {
+    puff.visible = on;
+    if (!on) continue;
+    puff.userData.phase = (puff.userData.phase + dt * 0.7) % 1;
+    const t = puff.userData.phase;
+    puff.position.set(Math.sin(t * 9) * 0.08, -0.1 + t * 0.25, -0.45 - t * 0.9);
+    puff.scale.setScalar(0.6 + t * 1.8);
+    puff.material.opacity = 0.55 * (1 - t);
+  }
 }

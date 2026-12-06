@@ -46,12 +46,22 @@ export class Npc {
     this.lastLines = new Map();
   }
 
-  // LATER UPDATE: Ancient Monkeys have hp: null and cannot be damaged yet.
   get damageable() {
     return this.hp !== null;
   }
 
+  // An Ancient Monkey's (or illusion's) fight state for its snapshot.
+  ancientFields() {
+    if (this.illusion) return { ancient: { status: 'illusion' } };
+    const rec = this.ancient, boss = rec.boss;
+    return { ancient: { status: rec.status, team: rec.team, hidden: boss.hidden, flying: boss.flying,
+      mist: boss.illusions.length > 0, hp: Math.ceil(this.hp), maxHp: this.maxHp } };
+  }
+
   step(world, players, tick) {
+    // Ancient Monkeys out of their seat (dueling, kneeling, claimed) and ice
+    // illusions are moved by server/ancients.js.
+    if (this.illusion || (this.ancient && this.ancient.status !== 'seated')) return;
     if (this.def.gravity) this.fall(world);
     this.lookAtNearest(players);
     if (this.def.behavior === 'restless') this.stepRestless(world, tick);
@@ -177,7 +187,8 @@ export class Npc {
   snapshot() {
     const s = this.state;
     return { id: this.id, type: this.type, npc: this.npc, name: this.name, team: this.team,
-      x: s.x, y: s.y, z: s.z, yaw: s.yaw, pose: this.pose, look: this.look };
+      x: s.x, y: s.y, z: s.z, yaw: s.yaw, pose: this.pose, look: this.look,
+      ...(this.ancient || this.illusion ? this.ancientFields() : {}) };
   }
 }
 

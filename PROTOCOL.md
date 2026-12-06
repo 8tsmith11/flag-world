@@ -66,6 +66,7 @@ unique within the lobby (ignoring case).
 | `flying` | bool | Creative flight active; part of predicted movement state |
 | `draw`     | number  | How far they've drawn a bow, 0..1 (0 when not drawing); drawn as the arm raising the bow and the string pulling back. With a crossbow in hand: how far it's loaded, 1 while loaded (the bolt shows on it) |
 | `slowTicks` | int    | Ticks of Ice Sword frost slow left (40 on a hit); movement is 40% slower while above 0 and frost flakes are drawn around them. Part of predicted movement state |
+| `pinned` | bool | Held by an Ancient Monkey (grabbed before a throw, or in a water bubble): the shared physics doesn't move it and the server places it. Part of predicted movement state |
 | `grapple`  | object \| null | While a grappling hook pulls: `{ hx, hy, hz }` where the hook caught and `{ x, y, z }` where their feet are headed; drawn as a rope to the hook. Part of predicted movement state |
 | `hookCooldown` | int | Ticks until their grappling hook can fire again (60 after each shot). Part of predicted movement state |
 | `moveScale` | number | Walking speed multiplier from the worn armor's Light and accessory's Fleet modifiers (1 without). Part of predicted movement state |
@@ -239,7 +240,8 @@ snapshots at distance cadence.
 | `team` | int \| null | A Wise or tamed working monkey's team (`TEAMS` index; its fur color), else `null` |
 | `x`,`y`,`z` | number | Feet (seat) position; box from `NPC_DEFS[npc].box` |
 | `yaw` | number | Body facing (0 looks toward -Z) |
-| `pose` | string | `"sit"`, `"stand"` (chest beat), `"walk"`, `"look"`, or worker `"ready"`, `"crouch"`, `"jump"` |
+| `pose` | string | `"sit"`, `"stand"` (chest beat), `"walk"`, `"look"`, or worker `"ready"`, `"crouch"`, `"jump"`; a fighting Ancient Monkey also `"fly"`, `"swipe"`, `"grab"`, `"hold"`, `"cast"`, `"slam"`, `"breath"`, and `"kneel"` when beaten |
+| `ancient` | object? | Ancient Monkeys only: `{status ("seated"/"dueling"/"kneeling"/"claimed"), team, hidden (mid-teleport: don't draw it), flying, mist (the real Ice Monkey while its illusions are about), hp, maxHp}`; an ice illusion is `{status: "illusion"}` |
 | `look` | number | Head turn toward the nearest player, relative to `yaw` (radians) |
 
 **GrenadeSnapshot** — a thrown grenade (entity type `"grenade"`): `{id, type,
@@ -668,6 +670,17 @@ Match players only, `{action, quest?, chapter?}`.
 | `requestDepot` | — | Gives you a Merchant Depot unless your team has one placed (depot items carried, stored or dropped don't matter: only one can be placed at a time); within 12 blocks of your Wise Monkey |
 | `close` | — | Closes the book |
 
+### `ancientAction`
+
+`{id, action, value?}` about the Ancient Monkey NPC `id` (see **Ancient
+Monkeys**). `"duel"` accepts a duel offer (within 12 blocks; refused like the
+offer). For your team's claimed Ancient: `"mode"` (`"turret"` or `"patrol"`),
+`"points"` (up to 8 BlockPos: turret stands on the first, patrol visits them in
+order; `[]` clears), `"destroy"` (bool: break blocks while defending),
+`"raid"` (an enemy team index; refused while you carry a flag, during its
+cooldown or a raid), `"refresh"`. Each reply is a fresh `ancient` controls
+view (with `message` when refused).
+
 ### `machineAction`
 
 Match players only, `{action, value?}`: a control on the machine screen you
@@ -1056,6 +1069,38 @@ The Fire Temple and arena exit portals are permanent worldgen features in
 `portalSpawn` or `portalDespawn`. Contact with a portal teleports the player;
 flag carriers cannot enter the temple portal. The client's next player
 snapshot reconciles the teleport.
+
+### `ancient`
+
+Private Ancient Monkey screens, `{view, ...}`:
+- `"offer"` `{id, kind, name, element, countdown}`: talking to an unclaimed
+  Ancient offers a duel (accept with `ancientAction` `"duel"`).
+- `"duel"` `{id, kind, name, element, fightAt, tick}`: you're in its arena;
+  the fight starts at server tick `fightAt` (the client counts down).
+- `"duelEnd"` `{id, won, name}`.
+- `"controls"` `{id, kind, name, element, hp, maxHp, mode, points, destroy,
+  teams (enemy team indices), raid ({team, phase} or null), cooldown
+  (seconds), message?}`: your team's claimed Ancient.
+Refusals and remarks come as `speak` lines.
+
+### `ancientFight`
+
+`{fight}` for a fighting Ancient Monkey, about 10 times a second, to its
+duelist only in a duel, else to players within 96 blocks: `{id, kind,
+element, hp, maxHp, phase, flying, hidden, tick, team, duel, raid, action
+({kind, start} or null), orb ({x,y,z,size,element} while it holds one
+overhead), marks (telegraphs: {id, kind ("strike", "hail", "orb", "nova",
+"shock"), x,y,z, r, start, at}: a ring of radius r landing at tick at),
+projectiles ({id, kind ("fireball", "bolt", "shard", "jet", "bubble",
+"orb"), x,y,z, vx,vy,vz, size}), waves ({id, kind ("ring": a shockwave
+expanding at ANCIENT.shockwave.speed; "tide": a wall {dx,dz,width,height,
+travel} rolling at ANCIENT.water.waveSpeed), x,y,z, start}), pools
+(whirlpools {id,x,y,z,r,start,burst}), bubbles ({id, playerId, x,y,z, hp}),
+burns (burning ground {id,x,y,z,r,until}), fx (short effects: {id, kind,
+x,y,z, start, until, ...}: "flash", "bolt", "nova", "orbImpact", "swipe",
+"shatter", "frostPuff", "splash", "arc", "warp" and "<projectile>Hit")}`.
+`{fight: {id, over: true}}` ends it; `{fight: {id, warp: true, element, fx}}`
+is a lone burst (an Ancient reappearing where it was going).
 
 ### `bossState`, `bossVictory`
 
@@ -1931,8 +1976,8 @@ to the same successful world and record the resolved seed as `world.seed`.
   Sky Merchants. Turrets switch target when one dies or leaves range.
 - **Reinforced walls** (block 160): 1 iron ingot + 10 stone bricks → 10 at a
   workbench; hardness 5 (iron hammer), 6 s break time (4× stone bricks),
-  `blastResistance` 6 (stone bricks 3, stone 1) for explosions that break
-  blocks (none do yet).
+  `blastArmor` 6 (stone bricks 3, everything else 1): explosions must hit
+  them that many times harder than their hardness alone needs.
 - **Spyglass** (item 331): 2 bronze + 1 glass. Held with right click: zoom,
   1.6× fog and far plane (chunks mesh that far for 20 s after), a lens
   vignette, and the name of the player nearest the crosshair within 260
@@ -2008,7 +2053,7 @@ to the same successful world and record the resolved seed as `world.seed`.
   entities falls linearly with distance and is scaled by 0.4 through solid
   blocks; nobody on the same team as whoever set it off is hurt. Blocks take
   `power * (1 - d / blastRadius) / resistance`, where resistance is
-  `blastResistance * max(0.5, hardness / 2)` (dirt and wood 0.5, stone 1,
+  `max(0.5, hardness / 2) * blastArmor` (dirt and wood 0.5, stone 1,
   stone bricks 7.5, reinforced walls 15, spike barricades 3, unbreakable
   blocks never); damage adds up across explosions and a block breaks at 1.
   A block broken by an explosion drops only `dropChance` of the time
@@ -2079,3 +2124,54 @@ to the same successful world and record the resolved seed as `world.seed`.
   player who hooked it; one hooked by a monkey hovers within 4 blocks of
   where it landed for 2 minutes (only going for players near that spot),
   then follows the line back down to the void.
+
+
+## Ancient Monkeys: duels, claiming, defense and raids
+
+Data per element in `shared/ancients.js`, the system in `server/ancients.js`,
+fighting in `server/ancientBoss.js`, tuning in `ANCIENT` (`shared/config.js`).
+Rivals: Fire and Ice, Water and Lightning; a team holds at most one of each pair.
+
+- **Unclaimed** Ancients sit at their seats and can't be hurt. Talking offers
+  a duel (`ancient` `"offer"`), refused while your team holds its rival ("I
+  will not join one who works with the Ancient [Rival] Monkey."), while you
+  carry a flag, or while it is dueling.
+- **Duels** happen alone in its arena: a round floating platform
+  (`ANCIENT.arenaRadius`) far past the world's +z edge, one per Ancient so
+  several duels can run at once, generated from the seed on both sides
+  (`world.ancientArenas`, also in `world.extraRegions`). Same layout for all;
+  floor block, sky, fog and song per element. No building, breaking or Rift
+  Orbs there. The player starts opposite the Ancient and the fight begins
+  `countdownSeconds` (3) after arriving. Losing (0 HP, falling off, leaving)
+  is not a death: the player returns where they started with the HP they
+  had. Winning returns both; it kneels at its seat and only the winner's team
+  can claim it (right click) within `kneelSeconds`, else it gets up unclaimed
+  and healed. Only claims are announced (`announce`).
+- **Fighting**: very fast on the ground and in the air; it flies and hovers
+  freely. Common attacks: melee, a throw (a dodgeable grab, then the player is
+  hurled across the platform and shot at in the air), a dash, a jumpable
+  shockwave, and a growing orb held overhead then slammed down at a ring that
+  follows its target until it locks. Element attacks: fire's charged nova and
+  burning ground; lightning strikes (marked 1 s ahead), teleports and storm
+  lines; ice illusions (shatter on a hit; the real one breathes mist), frost
+  breath, ice walls and hail; water's tidal wave, whirlpool and a bubble that
+  traps a player (pinned, rising) until they break out by attacking. Phases at
+  66% and 33% HP add attacks and speed. In the open world its impacts break
+  blocks of hardness up to `breakStrength` (4) in their way; its explosive
+  attacks damage blocks through the explosion system; keeps never break.
+- **Claimed** Ancients fight their team's enemies (and are enemies to other
+  teams' turrets and guards). Turret stands at its first point (or by the
+  keep) using ranged attacks, melee when an enemy is in melee reach; patrol
+  flies between its points. "Destroy blocks while defending" is off by
+  default. Out of a fight it heals quickly; shut in on the way, it reappears
+  where it's going. Enemies beat it in the open; at 0 HP it kneels and any
+  enemy team not holding its rival may claim it, else it returns to its seat
+  unclaimed.
+- **Raids**: the target team is warned 10 s ahead; it flies by the central
+  island to their island, hovers and bombards it, attacks their players and
+  monkeys near the keep, strikes their walls when nobody is about, and comes
+  home after 60 s or at 25% HP. Each Ancient has its own cooldown. Not while
+  the sender carries a flag.
+- Claimed and kneeling state, modes, points, cooldowns are saved
+  (`ancients` in the save); a duel isn't (the player is saved where they
+  came from).

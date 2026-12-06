@@ -188,6 +188,7 @@ export class Player {
         ? (this.loaded ? 1 : Math.min(1, this.loadTicks / this.rangedStats().loadTicks))
         : Math.min(1, this.drawTicks / this.rangedStats().fullDrawTicks),
       slowTicks: s.slowTicks,
+      pinned: !!s.pinned,
       grapple: s.grapple,
       hookCooldown: s.hookCooldown,
       moveScale: s.moveScale,

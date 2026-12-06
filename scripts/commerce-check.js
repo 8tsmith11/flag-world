@@ -51,7 +51,7 @@ import { MERCHANT } from '../shared/config.js';
   assert.ok(!canBreak(BLOCK.REINFORCED_WALL, HAMMERS[ITEM.BRONZE_HAMMER].strength), 'bronze hammer breaks reinforced walls');
   assert.ok(canBreak(BLOCK.REINFORCED_WALL, HAMMERS[ITEM.IRON_HAMMER].strength), 'iron hammer cannot break reinforced walls');
   assert.equal(breakTicks(BLOCK.REINFORCED_WALL, 2), breakTicks(BLOCK.STONE_BRICKS, 2) * 4);
-  assert.ok(wall.blastResistance > bricks.blastResistance && bricks.blastResistance > getBlockDef(BLOCK.STONE).blastResistance);
+  assert.ok(wall.blastArmor > bricks.blastArmor && bricks.blastArmor > (getBlockDef(BLOCK.STONE).blastArmor ?? 1));
   assert.equal(getRecipe('spyglass').inputs.map(i => i.item).join(), [ITEM.BRONZE_INGOT, BLOCK.GLASS].join());
   assert.equal(getItemDef(ITEM.GOLD_COIN).maxStack, 64);
 }

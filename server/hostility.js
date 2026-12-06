@@ -7,6 +7,7 @@
 //   - tamed working monkeys of another team (wild monkeys are left alone)
 //   - goblins (every goblin unit, including the Totem)
 //   - Crawlers, Void Eels and dragons
+//   - another team's claimed Ancient Monkey (not while it kneels)
 // Never hostile: the team's own players and monkeys, cows, wild monkeys,
 // Wise and Ancient Monkeys, and Sky Merchants.
 import { huntable } from './provocation.js';
@@ -26,6 +27,7 @@ export function hostileKind(team, target) {
   if (target.type === 'player') return target.team !== team ? 'player' : null;
   if (isGoblin(target)) return 'goblin';
   if (HOSTILE_MOBS.has(target.type)) return 'creature';
+  if (target.ancient) return target.ancient.status === 'claimed' && target.ancient.team !== team ? 'ancient' : null;
   if (isWorkMonkey(target)) {
     // Babies never fight, so nothing fights them either.
     if (target.team === null || target.team === undefined || target.baby) return null;
@@ -46,6 +48,7 @@ export function* hostileCandidates(game) {
   if (game.mobs) yield* active(game.mobs);
   if (game.dragons) yield* active(game.dragons);
   if (game.npcs) for (const npc of active(game.npcs)) if (isWorkMonkey(npc) && npc.team !== null) yield npc;
+  if (game.ancients) for (const rec of game.ancients.records.values()) if (rec.status === 'claimed') yield rec.npc;
 }
 
 // What an arrow from `shooter` may hit, from the candidate lists: a team

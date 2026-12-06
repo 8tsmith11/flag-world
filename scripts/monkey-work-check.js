@@ -15,7 +15,8 @@ import { defaultMonkeyConfig } from '../shared/monkeys.js';
 import { WorkMonkey } from '../server/monkeyWorkers.js';
 import { Chest } from '../server/containers.js';
 
-const game = new Game(); game.worldSize = 'small'; game.hostId = 1; game.nextId = 3;
+const game = new Game(); game.save = () => null; // no save files from checks
+game.worldSize = 'small'; game.hostId = 1; game.nextId = 3;
 const socket = { readyState: 1, send: () => {} };
 game.members.set(1, { id: 1, name: 'Test 1', team: 0, color: TEAMS[0].color, ready: true,
   session: { socket, creative: false, localHost: true } });

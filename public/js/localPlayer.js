@@ -45,6 +45,7 @@ export class LocalPlayer {
     s.springCharge = snapshot.springCharge ?? 0;
     s.springBouncing = !!snapshot.springBouncing;
     s.slowTicks = snapshot.slowTicks ?? 0;
+    s.pinned = !!snapshot.pinned;
     s.grapple = snapshot.grapple ? { ...snapshot.grapple } : null;
     s.hookCooldown = snapshot.hookCooldown ?? 0;
     s.moveScale = snapshot.moveScale ?? 1;

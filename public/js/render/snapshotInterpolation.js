@@ -1,6 +1,8 @@
 // Delay matches server distance cadence. Flight is never a distance teleport.
 export function resetSnapshots(previous,snapshot,type) {
-  return !!previous && (previous.dead!==!!snapshot.dead || type==='player'
+  // Players and NPCs (Ancient Monkeys going to and from their duel arenas,
+  // lightning teleports) jump rather than slide across big moves.
+  return !!previous && (previous.dead!==!!snapshot.dead || (type==='player' || type==='npc')
     && Math.hypot(previous.x-snapshot.x,previous.y-snapshot.y,previous.z-snapshot.z)>8);
 }
 export function sampleSnapshots(snapshots,now) {

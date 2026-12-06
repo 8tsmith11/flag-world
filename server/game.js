@@ -87,6 +87,8 @@ import { NPC_KIND, NPC_DEFS } from '../shared/npcs.js';
 import { inDragonArena, inFireSanctum } from '../shared/fireTempleArena.js';
 import { FIRE_TEMPLE, DRAGON_ARENA } from '../shared/config.js';
 import { DragonLord } from './dragonLord.js';
+import { AncientSystem } from './ancients.js';
+import { inAncientArena } from '../shared/ancients.js';
 import { appendFileSync } from 'node:fs';
 import { MONKEY_GAMES } from '../shared/monkeys.js';
 
@@ -207,6 +209,8 @@ export class Game {
     // Wise and Ancient Monkeys by entity id; what each team has done, for hints.
     this.npcs = this.chunkLoading.entityMap();
     this.boss = null;
+    // Ancient Monkeys: duels, claiming, defense and raids (server/ancients.js).
+    this.ancients = null;
     this.teamProgress = new TeamProgress();
     this.portals = new Map();
     // Sessions on the "match in progress" screen.
@@ -302,6 +306,9 @@ export class Game {
         break;
       case C2S.CREATIVE_ACTION:
         this.creativeAction(session, msg.action, msg.value);
+        break;
+      case C2S.ANCIENT_ACTION:
+        if (session.player) this.ancients?.action(session.player, msg);
         break;
       case C2S.TALK:
         if (session.player) this.talk(session.player, msg.id);
@@ -625,6 +632,9 @@ export class Game {
       this.spawnNpcs();
       this.monkeys.spawn();
     }
+    this.ancients = new AncientSystem(this);
+    this.ancients.adopt();
+    if (save) this.ancients.load(save.ancients);
     if (save?.eels) for (const e of save.eels) {
       const eel = new VoidEel(this.nextId++, this.eelBand(), { x: e.x, y: e.y, z: e.z });
       eel.hp = e.hp; this.mobs.set(eel.id, eel);
@@ -948,6 +958,7 @@ export class Game {
 
   stepRift(player) {
     if (inDragonArena(this.world, player.state.x, player.state.z)) return;
+    if (inAncientArena(this.world, player.state.x, player.state.z)) return;
     if (player.held() !== ITEM.RIFT_ORB) return;
     const state = player.state;
     const direction = lookDirection(state.yaw, state.pitch);
@@ -1048,7 +1059,8 @@ export class Game {
   // One tick of holding the break button. Progress only accumulates while the
   // same breakable block stays targeted and in reach; anything else resets it.
   stepBreaking(player, pos) {
-    if (inDragonArena(this.world, player.state.x, player.state.z)
+    if ((inAncientArena(this.world, player.state.x, player.state.z) && !(player.creative && player.breakAny))
+      || inDragonArena(this.world, player.state.x, player.state.z)
       || (pos && (inDragonArena(this.world, pos.x, pos.z)
         || inFireSanctum(this.world, pos.x, pos.y, pos.z)))) {
       player.breaking = null; return;
@@ -1211,6 +1223,7 @@ export class Game {
   stepPlace(player, pos, slot) {
     if (inDragonArena(this.world, player.state.x, player.state.z)
       || (pos && inDragonArena(this.world, pos.x, pos.z))) return;
+    if (inAncientArena(this.world, player.state.x, player.state.z)) return;
     const stack = player.inventory.get(slot);
     if (!pos || !stack || !this.inReach(player, pos)) return;
     const def = getItemDef(stack.item);
@@ -2191,7 +2204,8 @@ export class Game {
   // Damage to an NPC that can be hurt: working monkeys and Sky Merchants
   // (Wise and Ancient Monkeys can't be).
   hurtNpc(npc, amount, attacker) {
-    // LATER UPDATE: Ancient Monkeys are not damageable yet (see shared/npcs.js).
+    // Ancient Monkeys (and ice illusions) take damage only in duels or once claimed.
+    if (npc.ancient || npc.illusion) { this.ancients?.hurt(npc, amount, attacker); return; }
     if (npc.dead || !npc.damageable) return;
     if (npc instanceof WorkMonkey) {
       // A team's own players and monkeys can't hurt its monkeys; armor softens hits.
@@ -2227,8 +2241,11 @@ export class Game {
     player.nextTalkTick = this.tick + Math.round(NPC.talkCooldown * TICK_RATE);
     if(npc instanceof WorkMonkey){this.monkeys.open(player,npc);return;}
     if (npc instanceof SkyMerchant) { this.merchants.talk(player, npc); return; }
+    if (npc.illusion) return;
     // Meeting someone counts for the quest book (Wise and Ancient Monkeys).
     if (npc.team === undefined || npc.team === null || npc.team === player.team) this.teamProgress.event(player.team, `meet:${npc.npc}`);
+    // Ancient Monkeys: a duel offer, claiming one that kneels, or its controls.
+    if (npc.ancient && this.ancients?.talk(player, npc)) return;
     // A team's own Wise Monkey opens its quest book as well as speaking.
     if (npc.npc === NPC_KIND.WISE_MONKEY && npc.team === player.team) this.quests.open(player);
     const line = npcLine(npc, player);
@@ -2268,6 +2285,8 @@ export class Game {
     const weapon = player.attackStats();
     player.nextAttackTick = this.tick + ticks(weapon.cooldown);
     this.swing(player);
+    // Trapped in an Ancient's water bubble: the hit goes into the bubble.
+    if (player.state.pinned && this.ancients?.trappedAttack(player, weapon.damage)) return;
     const s = player.state;
     const eye = { x: s.x, y: s.y + eyeHeight(s), z: s.z };
     const dir = lookDirection(s.yaw, s.pitch);
@@ -2313,6 +2332,8 @@ export class Game {
       && cause !== DEATH_CAUSE.LAVA && cause !== DEATH_CAUSE.MAGMA) {
       amount = amount * 10 / (10 + target.armorPoints());
     }
+    // A dueling player can't die: dropping to 0 just loses the duel.
+    if (target.duel && this.ancients?.duelDamage(target, amount)) return;
     const hp = Math.max(0, target.hp - amount);
     target.lastDamageTick = this.tick;
     if (attacker) target.lastAttacker = { id: attacker.id, tick: this.tick };
@@ -2726,6 +2747,7 @@ export class Game {
     this.updatePortals();
     this.boss?.step();
     this.updateNpcs();
+    this.ancients?.tick();
     this.merchants.update();
     if (this.tick % TICK_RATE === 0) { this.merchants.checkViewers(); this.noteDiscoveries(); this.quests.update(); }
     this.fluids.tick(this.tick);
