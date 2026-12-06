@@ -111,13 +111,13 @@ export class AncientSystem {
       return;
     }
     if (rec.status !== 'claimed' || rec.team !== player.team) return;
-    if (msg.action === 'mode' && ['turret', 'patrol'].includes(msg.value)) { rec.mode = msg.value; rec.patrolIndex = 0; }
+    if (msg.action === 'mode' && ['turret', 'patrol'].includes(msg.value)) { rec.mode = msg.value; rec.patrolIndex = 0; rec.waitUntil = 0; }
     else if (msg.action === 'destroy') rec.destroy = msg.value === true;
     else if (msg.action === 'points' && Array.isArray(msg.value) && msg.value.length <= MAX_POINTS) {
       const pts = msg.value.filter((p) => p && ['x', 'y', 'z'].every((k) => Number.isInteger(p[k])) && this.game.world.inBounds(p.x, p.y, p.z));
       const far = pts.filter((p) => !this.inZone(rec, { x: p.x + 0.5, z: p.z + 0.5 }));
       rec.points = pts.filter((p) => !far.includes(p)).map(({ x, y, z }) => ({ x, y, z })); rec.patrolIndex = 0; rec.route = null;
-      if (far.length) { this.view(player, { ...this.controls(rec), message: '“I keep to our island. Those posts are too far.”' }); return; }
+      if (far.length) { this.view(player, { ...this.controls(rec), message: 'Points too far from your island were left out.' }); return; }
     } else if (msg.action === 'raid') {
       const error = this.startRaid(player, rec, msg.value);
       if (error) { this.view(player, { ...this.controls(rec), message: error }); return; }
@@ -209,6 +209,9 @@ export class AncientSystem {
     rec.status = 'claimed'; rec.claimTeam = null;
     rec.npc.hp = rec.npc.maxHp; rec.mode = 'turret'; rec.points = []; rec.destroy = false; rec.raid = null;
     rec.post = this.defaultPost(player.team); rec.zone = this.zone(player.team); rec.route = null;
+    // It doesn't make the trip: a few seconds after it's claimed it vanishes
+    // and reappears at its post.
+    rec.homecoming = this.game.tick + ticks(C.homecomingSeconds);
     this.game.broadcast({ type: S2C.ANNOUNCE, text: before !== null && before !== player.team
       ? `The ${TEAMS[player.team]?.name ?? ''} team took the ${a.name} from the ${TEAMS[before]?.name ?? ''} team!`
       : `The ${TEAMS[player.team]?.name ?? ''} team claimed the ${a.name}!` });
@@ -307,6 +310,13 @@ export class AncientSystem {
   // Defending (turret or patrol) or raiding; heals quickly out of a fight.
   tickClaimed(rec) {
     const tick = this.game.tick, npc = rec.npc;
+    if (rec.homecoming) {
+      npc.pose = 'stand';
+      if (tick < rec.homecoming) return;
+      rec.homecoming = 0;
+      this.warp(rec, this.homeSpot(rec));
+      return;
+    }
     if (rec.raid) { this.tickRaid(rec); return; }
     const home = this.homeSpot(rec), around = rec.mode === 'patrol' ? npc.state : home;
     const enemies = this.enemiesNear(rec, around, C.guardRadius);
@@ -334,9 +344,17 @@ export class AncientSystem {
     }
     return rec.post ?? rec.seat;
   }
+  // The post it's patrolling to; at each it waits patrolWait seconds, then moves on.
   patrolGoal(rec) {
     const p = rec.points[rec.patrolIndex % rec.points.length], goal = { x: p.x + 0.5, y: p.y + 1, z: p.z + 0.5 };
-    if (flat(rec.npc.state, goal) < 1.5 && Math.abs(rec.npc.state.y - goal.y) < 2) rec.patrolIndex = (rec.patrolIndex + 1) % rec.points.length;
+    const there = flat(rec.npc.state, goal) < 1.5 && Math.abs(rec.npc.state.y - goal.y) < 2;
+    if (there && !rec.waitUntil) rec.waitUntil = this.game.tick + ticks(C.patrolWait);
+    if (rec.waitUntil && this.game.tick >= rec.waitUntil) {
+      rec.waitUntil = 0;
+      rec.patrolIndex = (rec.patrolIndex + 1) % rec.points.length;
+      const q = rec.points[rec.patrolIndex];
+      return { x: q.x + 0.5, y: q.y + 1, z: q.z + 0.5 };
+    }
     return goal;
   }
   // Getting somewhere out of a fight. It flies there, and when it stops
@@ -353,12 +371,17 @@ export class AncientSystem {
     return this.game.tick - rec.bestTick > ticks(2.5);
   }
   reroute(rec, goal) {
-    const boss = rec.boss, s = rec.npc.state;
+    const boss = rec.boss;
     rec.bestDistance = Infinity;
     // After a couple of routes that went nowhere, it stops trying and warps.
     const path = (rec.routeFails ?? 0) < 2 ? boss.flightPath(goal) : null;
     if (path?.length) { rec.route = path; return; }
     rec.routeFails = 0;
+    this.warp(rec, goal);
+  }
+  // Vanishes in a burst and reappears at `goal` (or just above it).
+  warp(rec, goal) {
+    const boss = rec.boss, s = rec.npc.state;
     for (let up = 0; up <= 12; up++) if (boss.fits(goal.x, goal.y + up, goal.z)) {
       boss.effect('warp', { x: s.x, y: s.y + 1.8, z: s.z }, 0.6);
       Object.assign(s, { x: goal.x, y: goal.y + up, z: goal.z });
@@ -433,12 +456,12 @@ export class AncientSystem {
   // ---- Raids ----
 
   startRaid(player, rec, team) {
-    if (player.carrying) return '“Not while you carry a flag.”';
-    if (!this.game.occupiedTeams.includes(team) || team === rec.team) return '“Name an enemy.”';
-    if (this.game.tick < rec.cooldownUntil) return '“I need rest.”';
+    if (player.carrying) return 'You can\'t send a raid while carrying a flag.';
+    if (!this.game.occupiedTeams.includes(team) || team === rec.team) return 'Pick an enemy team.';
+    if (this.game.tick < rec.cooldownUntil) return `Resting: it can raid again in ${Math.ceil((rec.cooldownUntil - this.game.tick) / TICK_RATE / 60)} min.`;
     const keep = this.game.world.keeps?.[this.game.occupiedTeams.indexOf(team)];
     const center = this.game.world.islands?.find((i) => i.kind === 'center');
-    if (!keep) return '“They have no keep.”';
+    if (!keep) return 'That team has no keep.';
     const over = { x: keep.cx + 0.5, y: keep.floorY + 1, z: keep.cz + 0.5 };
     rec.raid = { team, phase: 'warning', start: this.game.tick, over, keep,
       via: center ? { x: center.x + 0.5, y: center.topY ?? over.y, z: center.z + 0.5 } : null };
@@ -463,7 +486,9 @@ export class AncientSystem {
       // No defenders in reach: it strikes their walls and buildings.
       r.wall = this.raidTargets(rec).length ? null : this.wallTarget(r);
       if (!this.raidTargets(rec).length && r.wall && !boss.action) {
-        boss.action = { kind: 'orb', start: tick, t: 0, target: { state: r.wall, dead: false, id: -1 } };
+        // The Lightning Monkey calls strikes down on them; the others drop orbs.
+        const kind = ANCIENTS[rec.kind].element === 'lightning' ? 'strikes' : 'orb';
+        boss.action = { kind, start: tick, t: 0, target: { state: r.wall, dead: false, id: -1 } };
       }
       boss.step();
       if (tick >= r.attackEnd || rec.npc.hp <= rec.npc.maxHp * C.raid.retreatAt) { r.phase = 'home'; boss.stop(); }

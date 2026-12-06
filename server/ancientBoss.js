@@ -262,17 +262,29 @@ export class AncientBoss {
     const d = flat(this.body, t.state), gap = this.gap(t), p = this.phase, turret = this.ctx.turret && !this.ctx.raid;
     const raid = !!this.ctx.raid, options = [];
     const add = (kind, weight, cooldown) => { if (weight > 0 && (this.cooldowns.get(kind) ?? 0) <= this.tick) options.push({ kind, weight, cooldown }); };
-    if (gap <= C.melee.reach) { add('melee', 6, C.melee.cooldown); add('throw', 3, 9); }
+    // (The Lightning Monkey would rather strike than brawl.)
+    const brawl = this.element === 'lightning' ? 0.4 : 1;
+    if (gap <= C.melee.reach) { add('melee', 6 * brawl, C.melee.cooldown); add('throw', 3, 9); }
     if (!turret) {
       if (d > 6 && d < 24 && !raid) add('dash', 2, 5);
       if (d > C.melee.reach + 2) add('chase', raid ? 0 : 3, 0);
       add('reposition', raid ? 3 : 1.5, 2.5);
     }
-    if (d < C.shockwave.reach && !raid) add('shockwave', 2, 7);
-    add('orb', raid ? 5 : p >= 2 ? 3 : 2, raid ? 5 : 10);
-    const e = this.element;
+    const e = this.element, lightning = e === 'lightning';
+    // A target well above it (flying, on a ledge): shockwaves can't reach,
+    // so it shoots instead.
+    const above = t.state.y - this.body.y > 3;
+    if (d < C.shockwave.reach && !raid && !above) add('shockwave', 2 * brawl, 7);
+    if (above) add('volley', 4, 3);
+    // The Lightning Monkey leans on its strikes instead of the orb.
+    add('orb', (raid ? 5 : p >= 2 ? 3 : 2) * (lightning ? 0.3 : 1), raid ? 5 : 10);
     if (e === 'fire') { if (d < C.fire.novaRadius + 4) add('nova', p >= 2 ? 3 : 1.5, 12); add('volley', 2, 6); }
-    if (e === 'lightning') { add('strikes', 3, 7); if (!turret) add('teleport', p >= 2 ? 3 : 1.5, 8); if (p >= 3) add('stormLine', 3, 10); }
+    if (lightning) {
+      add('strikes', raid ? 9 : 7, raid ? 2.5 : 2.5);
+      if (p >= 2 || raid) add('stormLine', raid ? 5 : 4, raid ? 5 : 8);
+      if (!turret && !raid) add('teleport', p >= 2 ? 3 : 1.5, 8);
+      add('volley', 1.5, 6);
+    }
     if (e === 'ice') { if (p >= 2 && this.illusions.length === 0) add('illusions', 4, 25); if (d < C.ice.breathRange) add('breath', 2, 8); add('walls', p >= 2 ? 2 : 1, 14); add('hail', raid ? 4 : 2, 8); }
     if (e === 'water') { add('wave', 2.5, 12); if (d < C.water.poolRadius + 2) add('whirlpool', 2, 13); add('bubble', p >= 2 ? 2.5 : 1.5, 15); add('volley', 1.5, 6); }
     if (raid) add('volley', 3, 4);
@@ -520,7 +532,7 @@ export class AncientBoss {
       a.done = true;
       const L = C.lightning, victims = this.ctx.targets().filter((e) => !e.dead);
       for (const e of victims) this.mark('strike', { x: e.state.x, y: e.state.y, z: e.state.z }, L.strikeRadius, C.telegraph);
-      const extra = this.phase === 1 ? 2 : this.phase === 2 ? 4 : 6;
+      const extra = this.ctx.raid ? 6 : this.phase === 1 ? 2 : this.phase === 2 ? 4 : 6;
       for (let i = 0; i < extra && t; i++) {
         const angle = Math.random() * Math.PI * 2, r = rand(2, 7), p = { x: t.state.x + Math.cos(angle) * r, z: t.state.z + Math.sin(angle) * r };
         p.y = (this.groundBelow(p.x, p.z, t.state.y + 3) ?? t.state.y);
@@ -784,6 +796,7 @@ export class AncientBoss {
         }
         this.effect('bolt', m, 0.35);
         this.crater(m.x, m.y - 0.5, m.z, 1.2);
+        if (this.ctx?.raid) this.blast(m.x, m.y, m.z, 4, 2);
       } else if (m.kind === 'hail') {
         for (const e of this.around({ x: m.x, y: m.y + 0.8, z: m.z }, m.r)) { this.hit(e, C.ice.hailDamage, m, 0.3); e.state.slowTicks = Math.max(e.state.slowTicks ?? 0, 20); }
         this.effect('shardHit', m, 0.4);

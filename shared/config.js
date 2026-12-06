@@ -964,7 +964,9 @@ export const ANCIENT = {
   countdownSeconds: 3, kneelSeconds: 180,
   arenaRadius: 30, arenaThickness: 3, arenaY: 48, arenaSpacing: 640, arenaGap: 480, arenaFirstX: 96, arenaMargin: 12,
   hp: 320, phaseAt: [0.66, 0.33], breakStrength: 4, healPerSecond: 80, healDelay: 2,
-  forgetSeconds: 12, leashRadius: 64, guardRadius: 28, sightRange: 36,
+  // patrolWait: seconds a patrolling Ancient stays at each post;
+  // homecomingSeconds: after being claimed it waits this long, then reappears at its post.
+  forgetSeconds: 12, leashRadius: 64, guardRadius: 28, sightRange: 36, patrolWait: 15, homecomingSeconds: 5,
   speed: 9, dashSpeed: 22, flySpeed: 11, hoverHeight: 8, maxFlyHeight: 22,
   raid: { warningSeconds: 10, raidSeconds: 60, retreatAt: 0.25, cooldownSeconds: 600, hoverHeight: 16, cruiseHeight: 30 },
   // Common attacks (seconds, blocks, damage).

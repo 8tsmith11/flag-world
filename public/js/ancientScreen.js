@@ -75,27 +75,27 @@ export class AncientScreen {
     this.panel.replaceChildren();
     const title = el('h1', '', d.name); title.style.color = hex(a.color);
     const hp = el('div', 'ancient-hp'); const fill = el('i'); fill.style.width = `${d.hp / d.maxHp * 100}%`; fill.style.background = hex(a.color); hp.append(fill);
-    const said = d.message ?? (d.raid ? `“I am raiding the ${TEAMS[d.raid.team]?.name ?? ''} team.”` : '');
+    const said = d.message ?? (d.raid ? `Raiding the ${TEAMS[d.raid.team]?.name ?? ''} team.` : '');
     this.panel.append(title, hp, el('p', 'ancient-message', said));
     const modes = el('div', 'ancient-row');
-    for (const [mode, label] of [['turret', 'Hold my post'], ['patrol', 'Walk my rounds']]) {
+    for (const [mode, label] of [['turret', 'Turret'], ['patrol', 'Patrol']]) {
       const b = button(label, () => this.send('mode', mode)); b.classList.toggle('selected', d.mode === mode); modes.append(b);
     }
-    this.panel.append(el('h2', '', 'How should I guard?'), modes);
+    this.panel.append(el('h2', '', 'Defense'), modes);
     const pts = el('div', 'ancient-row');
-    pts.append(el('span', 'ancient-note', d.points.length ? `${d.points.length} post${d.points.length === 1 ? '' : 's'}` : 'By your keep'),
-      button(d.points.length ? 'Move my posts' : 'Choose my posts', () => this.pick()),
+    pts.append(el('span', 'ancient-note', d.points.length ? `${d.points.length} point${d.points.length === 1 ? '' : 's'}` : 'No points (guards your keep)'),
+      button(d.points.length ? 'Edit points' : 'Pick points', () => this.pick()),
       button('Clear', () => this.send('points', [])));
     this.panel.append(pts);
     const toggle = el('label', 'ancient-toggle');
     const box = el('input'); box.type = 'checkbox'; box.checked = d.destroy; box.onchange = () => this.send('destroy', box.checked);
-    toggle.append(box, document.createTextNode(' Break through walls when I guard'));
+    toggle.append(box, document.createTextNode(' Break blocks while defending'));
     this.panel.append(toggle);
-    this.panel.append(el('h2', '', 'Whom shall I raid?'));
+    this.panel.append(el('h2', '', 'Raid'));
     const raids = el('div', 'ancient-row');
-    if (d.cooldown > 0) raids.append(el('span', 'ancient-note', `“I need rest.” (${Math.ceil(d.cooldown / 60)} min)`));
+    if (d.cooldown > 0) raids.append(el('span', 'ancient-note', `Resting: ${Math.ceil(d.cooldown / 60)} min`));
     for (const team of d.teams) {
-      const b = button(TEAMS[team]?.name ?? 'Team', () => this.send('raid', team));
+      const b = button(`Raid ${TEAMS[team]?.name ?? 'team'}`, () => this.send('raid', team));
       b.disabled = d.cooldown > 0 || !!d.raid;
       b.style.borderColor = hex(TEAMS[team]?.color ?? 0xffffff);
       raids.append(b);
@@ -124,7 +124,7 @@ export class AncientScreen {
     this.picking = true; this.open = false;
     this.onPick?.(this.prompt());
   }
-  prompt() { return `Posts for the ${this.data?.name ?? 'Ancient'} (${this.points.length}/${MAX_POINTS}): left click to add · right click to remove · E when done`; }
+  prompt() { return `Points for the ${this.data?.name ?? 'Ancient'} (${this.points.length}/${MAX_POINTS}): left click to add · right click to remove · E when done`; }
   choose(p) {
     if (this.points.length >= MAX_POINTS || this.points.some((q) => same(q, p))) return;
     this.points.push({ x: p.x, y: p.y, z: p.z }); this.onPickChanged?.(this.prompt());

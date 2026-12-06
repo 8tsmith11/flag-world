@@ -124,7 +124,11 @@ a.immortal = false; b.immortal = false;
 
 // ---- Claimed: defends its post; enemies beat it and take it ----
 {
-  run(TICK_RATE * 20); // flies to its post by the keep
+  // It stays put for homecomingSeconds, then reappears at its post by the keep.
+  const seat = { x: fire.npc.state.x, z: fire.npc.state.z };
+  run(TICK_RATE * (C.homecomingSeconds - 1));
+  assert.ok(Math.hypot(fire.npc.state.x - seat.x, fire.npc.state.z - seat.z) < 0.5, 'it left before its homecoming');
+  run(TICK_RATE * 3);
   const post = fire.post;
   assert.ok(Math.hypot(fire.npc.state.x - post.x, fire.npc.state.z - post.z) < 3, 'the claimed Ancient did not go to its post');
   Object.assign(b.state, { x: post.x + 6, y: post.y, z: post.z, vx: 0, vy: 0, vz: 0 });
@@ -188,8 +192,8 @@ a.immortal = false; b.immortal = false;
     // The other player duels the next Ancient at the same time.
     const other = rec(kinds[(i + 1) % kinds.length]), q = p === a ? b : a;
     if (other.status === 'seated') { game.ancients.returnHome(other); near(q, other); run(1); q.hp = q.maxHp(); act(q, other, 'duel'); }
-    const used = new Set(), choose = r.boss.choose.bind(r.boss);
-    r.boss.choose = (t) => { const k = choose(t); if (k) used.add(k); return k; };
+    const used = new Set(), counts = new Map(), choose = r.boss.choose.bind(r.boss);
+    r.boss.choose = (t) => { const k = choose(t); if (k) { used.add(k); counts.set(k, (counts.get(k) ?? 0) + 1); } return k; };
     run(TICK_RATE * 60, () => { p.hp = Math.max(p.hp, 15); q.hp = Math.max(q.hp, 15);
       if (r.npc.hp > C.hp * 0.2 && game.tick % 40 === 0) game.hurt(r.npc, 6, p); return r.status !== 'dueling'; });
     r.boss.choose = choose;
@@ -197,6 +201,12 @@ a.immortal = false; b.immortal = false;
     const element = ANCIENTS[kind].element;
     const unique = { fire: ['nova'], lightning: ['strikes', 'teleport'], ice: ['illusions', 'breath', 'walls', 'hail'], water: ['wave', 'whirlpool', 'bubble'] }[element];
     assert.ok(unique.some((k) => used.has(k)), `${kind} never used its own abilities (${[...used]})`);
+    // The Lightning Monkey is strike-focused: its most common attack.
+    if (element === 'lightning') {
+      const strikes = (counts.get('strikes') ?? 0) + (counts.get('stormLine') ?? 0);
+      const attacks = [...counts].filter(([k]) => !['chase', 'reposition'].includes(k));
+      assert.ok(attacks.every(([k, n]) => ['strikes', 'stormLine'].includes(k) || n <= strikes), `lightning strikes aren't its main attack (${JSON.stringify([...counts])})`);
+    }
     if (r.status === 'dueling') game.ancients.endDuel(r, false);
     if (other.status === 'dueling') game.ancients.endDuel(other, false);
     assert.ok(!p.dead && !q.dead, 'a duelist died');
@@ -245,7 +255,14 @@ a.immortal = false; b.immortal = false;
   let highest = 0;
   const visited = new Set();
   const top = Math.max(...pts.map((p) => p.y));
-  run(TICK_RATE * 40, () => { highest = Math.max(highest, water.npc.state.y - top); visited.add(water.patrolIndex); return false; });
+  let arrived = null, waited = null, index = water.patrolIndex;
+  run(TICK_RATE * 60, () => {
+    highest = Math.max(highest, water.npc.state.y - top); visited.add(water.patrolIndex);
+    if (water.waitUntil && arrived === null) arrived = game.tick;
+    if (water.patrolIndex !== index) { if (arrived !== null && waited === null) waited = (game.tick - arrived) / TICK_RATE; index = water.patrolIndex; }
+    return false;
+  });
+  assert.ok(waited !== null && waited >= C.patrolWait - 0.5, `it waited ${waited} s at a post (wanted ${C.patrolWait})`);
   assert.ok(highest < C.maxFlyHeight + 4, `it flew ${highest.toFixed(1)} blocks above its patrol`);
   assert.ok(visited.size >= 2, `it never moved on along its patrol (status ${water.npc.pose}, at ${['x','y','z'].map((k) => water.npc.state[k].toFixed(1))})`);
 }
@@ -309,4 +326,4 @@ a.immortal = false; b.immortal = false;
   assert.equal(water.status, 'claimed'); assert.equal(water.team, a.team); assert.equal(water.mode, 'patrol');
 }
 
-console.log('OK: unclaimed Ancients (no damage, offers, rival/flag refusals), duels (arena sides, countdown, losing and falling return you unharmed, no arena damage), kneeling and claiming (winner only, announced), defending, enemies taking a claimed Ancient, getting up at the seat, raids (flag refusal, warning, route, cooldown), every element\'s moveset with two duels at once, dragons and Crawlers fighting back, a raider and a defender fighting each other, patrol points kept to its island and no flying off, the creative Taming Rod, saves');
+console.log('OK: unclaimed Ancients (no damage, offers, rival/flag refusals), duels (arena sides, countdown, losing and falling return you unharmed, no arena damage), kneeling and claiming (winner only, announced), defending, enemies taking a claimed Ancient, getting up at the seat, raids (flag refusal, warning, route, cooldown), every element\'s moveset with two duels at once, dragons and Crawlers fighting back, a raider and a defender fighting each other, patrol points kept to its island, waiting at each and no flying off, the creative Taming Rod, saves');

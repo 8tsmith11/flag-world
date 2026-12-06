@@ -2156,7 +2156,8 @@ Rivals: Fire and Ice, Water and Lightning; a team holds at most one of each pair
   target was when it locked (no ground marker; the Fire Monkey's orb and blast
   are `orb.fireScale` (1.5x) bigger). Element attacks: fire's charged nova and
   burning ground; lightning strikes (marked 1 s ahead), teleports and storm
-  lines; ice illusions (shatter on a hit; the real one breathes mist), frost
+  lines (strikes are the Lightning Monkey's main attack, raids included,
+  where it also calls them down on walls); ice illusions (shatter on a hit; the real one breathes mist), frost
   breath, ice walls and hail; water's tidal wave, whirlpool and a bubble that
   traps a player (pinned, rising) until they break out by attacking. Phases at
   66% and 33% HP add attacks and speed. In the open world its impacts break
@@ -2168,9 +2169,11 @@ Rivals: Fire and Ice, Water and Lightning; a team holds at most one of each pair
   zone: its team island plus half the gap to the central island all round
   (never the central island); in a fight it may chase past that. Claiming
   resets its mode, posts and block toggle, so nothing carries over between
-  teams. It flies to its post on its own, finding a way out of enclosed
-  places (`AncientBoss.flightPath`), and reappears there only if it finds
-  none; it never flies more than `maxFlyHeight` above where it's going.
+  teams. Once claimed it waits `homecomingSeconds` (5) and then reappears at
+  its post by the keep. On patrol it waits `patrolWait` (15 s) at each post;
+  stuck on the way it finds a way round (`AncientBoss.flightPath`) and
+  reappears where it's going only if there is none; it never flies more than
+  `maxFlyHeight` above where it's going.
 - **Taming Rod** (item 344, creative inventory only, no recipe or loot):
   right click a wild working monkey to tame it, or an Ancient to claim it
   (rival rule still applies). Outside creative mode it does nothing. Turret stands at its first point (or by the

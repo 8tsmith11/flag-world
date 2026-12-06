@@ -2254,7 +2254,7 @@ export class Game {
     player.nextTalkTick = this.tick + Math.round(NPC.talkCooldown * TICK_RATE);
     // Creative Taming Rod (does nothing outside creative): tames a wild monkey
     // or claims an Ancient for the player's team.
-    if (player.held() === ITEM.TAMING_ROD && player.creative) {
+    if (player.held?.() === ITEM.TAMING_ROD && player.creative) {
       if (npc instanceof WorkMonkey) { this.monkeys.tameNow(player, npc); this.monkeys.open(player, npc); return; }
       if (npc.ancient) { this.ancients?.forceClaim(player, npc.ancient); return; }
     }
