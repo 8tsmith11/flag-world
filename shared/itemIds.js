@@ -68,6 +68,7 @@ export const ITEM = {
   TIN_DUST: FLUID.itemIds.tinDust,
   LAVA_BUCKET: ELEMENTAL.itemIds.lavaBucket,
   ANCIENT_FIRE_MONKEY_EGG: ELEMENTAL.itemIds.ancientFireMonkeyEgg,
+  ANCIENT_ICE_MONKEY_EGG: ELEMENTAL.itemIds.ancientIceMonkeyEgg,
   DRAGON_CROWN: ELEMENTAL.itemIds.dragonCrown,
   DRAGON_HEART: ELEMENTAL.itemIds.dragonHeart,
   // Farming (FARMING in config.js).

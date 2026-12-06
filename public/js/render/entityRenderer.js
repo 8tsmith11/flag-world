@@ -16,7 +16,7 @@ import { ITEM_SIZE, COW_WIDTH, COW_HEIGHT, CRAWLER_WIDTH, CRAWLER_HEIGHT, LIGHTI
 import { ENTITY_TYPE } from '/shared/protocol.js';
 import {
   createPlayerModel, createItemModel, createArrowModel, createCowModel, createDragonModel,
-  createCrawlerModel, createEelModel, animatePlayer, animateCow, animateDragon, animateCrawler, animateEel, swingPlayer,
+  createCrawlerModel, createEelModel, animatePlayer, animateCow, animateDragon, animateCrawler, animateEel, swingPlayer, poseHeldTool,
 } from './models.js';
 import { GrappleLine } from './grappleLine.js';
 import { createNpcModel, animateMonkey, updateMonkeyTeam, setMonkeyHeld, setMonkeyArmor } from './monkeyModels.js';
@@ -456,7 +456,7 @@ export class EntityRenderer {
       } else if (object.userData.eel) {
         // The body trails in world space; the head turns on its own.
         animateEel(object, dt, lerpAngle(a.yaw, b.yaw, t), a.pitch + (b.pitch - a.pitch) * t,
-          !!b.coiling, !!b.night);
+          !!b.coiling, !!b.night, entity.flashing ? FLASH_COLOR : null);
       } else if (spin) {
         object.rotation.y = now * ITEM_SPIN_SPEED + spin.phase;
         spin.inner.position.y = ITEM_BOB_HEIGHT * (1 + Math.sin(now * ITEM_BOB_SPEED + spin.phase));
@@ -475,7 +475,7 @@ export class EntityRenderer {
       if (object.userData.cow) { animateCow(object, dt, speed); this.updateHearts(entity, dt, !!b.love && object.visible); }
       if (object.userData.crawler) animateCrawler(object, dt, speed, b.climbing);
       if (object.userData.monkey) {
-        setMonkeyHeld(object, b.tool ?? null, createItemModel);
+        setMonkeyHeld(object, b.tool ?? null, createItemModel, poseHeldTool);
         setMonkeyArmor(object, b.armor ?? null, item => getItemDef(item).color);
         animateMonkey(object, dt, { pose: b.pose ?? 'sit', look: b.look, speed,
           talking: now < (entity.talkUntil ?? 0) });

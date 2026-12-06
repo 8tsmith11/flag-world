@@ -55,7 +55,8 @@ export function serializeGame(game) {
     monkeys: [...game.npcs.values()].filter(n => n.npc === 'workMonkey').map(m => ({
       name: m.name, team: m.team, x: m.state.x, y: m.state.y, z: m.state.z, hp: m.hp,
       config: m.config, revision: m.revision, slots: m.inventory.slots.map(stack), gear: m.gear.map(stack),
-      ...(m.baby ? { baby: true, growTicks: Math.max(0, m.growAt - game.tick) } : {}) })),
+      ...(m.baby ? { baby: true, growTicks: Math.max(0, m.growAt - game.tick) } : {}),
+      ...(m.team === null && m.tameGame ? { tameGame: m.tameGame } : {}) })),
     // Sky Merchants arrive afresh by airship; only each team's depot, buys and stock are kept.
     npcs: [...game.npcs.values()].filter(n => n.npc !== 'workMonkey' && n.npc !== 'skyMerchant').map(n => ({
       npc: n.npc, team: n.team, x: n.state.x, y: n.state.y, z: n.state.z, hp: n.hp, home: n.home })),

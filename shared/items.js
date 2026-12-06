@@ -17,7 +17,7 @@
 //   texture       - armor: 'scales' draws the pieces with a scaled texture
 
 import { MAX_STACK, METALS, ELEMENTAL, EXPLOSIVES } from './config.js';
-import { BLOCK, getBlockDef, registeredBlockIds, ladderBlock, doorBlock, blockBase, isLadder, isDoor, doorState, isWater, isLava, isCrop } from './blocks.js';
+import { BLOCK, getBlockDef, registeredBlockIds, ladderBlock, doorBlock, blockBase, isLadder, isDoor, doorState, isWater, isLava, isCrop, cropAt } from './blocks.js';
 import { ITEM } from './itemIds.js';
 import { ACCESSORIES, RIFT_ORB } from './accessories.js';
 import { MOB_EGGS } from './mobEggs.js';
@@ -187,18 +187,25 @@ export function registeredItemIds() { return [...registeredBlockIds(), ...tools.
 // Encoded orientations, door halves/open states and flowing water are runtime
 // blocks, not separate choices in the creative inventory.
 export function creativeItemIds() {
-  const ids = registeredItemIds().map(id => {
-    if (id === BLOCK.AIR) return null;
-    if (id === BLOCK.SAPLING) return ITEM.TREE_SEED;
-    if (isLadder(id)) return ITEM.LADDER;
-    if (isDoor(id)) return doorState(id).reinforced ? ITEM.REINFORCED_DOOR : ITEM.DOOR;
-    if (isWater(id)) return BLOCK.WATER;
-    if (isLava(id)) return BLOCK.LAVA;
-    if (id === BLOCK.FIRE_PORTAL || id === BLOCK.BRANCH) return null;
-    if (isCrop(id)) return null;
-    return id < 256 ? blockBase(id).base : id;
-  });
+  const ids = registeredItemIds().map(id => id < 256 && isCrop(id) ? null : itemForBlock(id));
   return [...new Set(ids.filter(id => id !== null))];
+}
+
+// The item that places a block id (any runtime form: a facing, an open door,
+// flowing water...), or null for air and blocks no item places. Creative pick
+// block uses it; crops give their seed.
+export function itemForBlock(id) {
+  if (id >= 256) return id;
+  if (id === BLOCK.AIR) return null;
+  if (id === BLOCK.SAPLING) return ITEM.TREE_SEED;
+  if (isLadder(id)) return ITEM.LADDER;
+  if (isDoor(id)) return doorState(id).reinforced ? ITEM.REINFORCED_DOOR : ITEM.DOOR;
+  if (isWater(id)) return BLOCK.WATER;
+  if (isLava(id)) return BLOCK.LAVA;
+  if (id === BLOCK.FIRE_PORTAL) return null;
+  if (id === BLOCK.BRANCH) return BLOCK.WOOD;
+  if (isCrop(id)) return cropAt(id).crop.seed;
+  return blockBase(id).base;
 }
 
 // ---- Toughness of dropped items ----

@@ -39,6 +39,15 @@ including the host, plays by opening `http://<host-ip>:3000`.
   paths carving round tubes) carved into each island's buffer (`carveCaves`)
   before structure placement. Use
   `world.sizeX`/`sizeY`/`sizeZ`, not constants.
+- The fire and ice islands (`shared/elementalIslands.js`) shape their
+  surfaces from the world's smooth noise (`iceTerrain`, `fireTerrain` in
+  `ELEMENTAL`): rolling snowfields, and jagged but continuous fire ridges with
+  surface blocks in patches. Lava pools and the frozen lake are level; lava
+  falls are flowing lava fed by a source on the edge. The Ancient Ice Monkey
+  sits in the glacier's hidden cavity (`placeAncientIceMonkey`). The fire
+  temple (`shared/fireTempleArena.js`) has a stepped roof, a framed front
+  doorway and a doorway behind the throne to the portal room. Goblin bricks
+  (and the hidden poison shooters) can't be broken or blown up for now.
 - Structures claim space in order (keeps, the goblin village, monkey
   shrines and NPC sites, then houses, towers, dungeons) and record a box in
   `world.structures`. `prepareSurface` reshapes and clears the ground
@@ -92,6 +101,12 @@ including the host, plays by opening `http://<host-ip>:3000`.
   All three share `server/provocation.js`: player damage makes them hunt the
   attacker until they lose sight of them for `PROVOKE_FORGET_TIME`. Worldgen
   picks Crawler spawn points (`world.mobSpawns`) and roosts (`world.roosts`).
+  Wandering Void Eels stay below the main islands' undersides (the lurk
+  ceiling in `server/eel.js`), and one caught over an island (a pit on top)
+  finds its way back to the void (`escapeRoute`).
+- There is one world clock (`Game.clock()`): the sky, night behaviour and the
+  Sky Merchant's days all read it, and creative "Freeze time" holds it
+  (`frozenClock`; `dayTime` carries `frozen`).
 - Day/night is visual only: the server sends `dayTime` in `welcome`, clients
   run the clock from `state` ticks and `render/sky.js` lights the scene.
 - Breaking a block needs the held item's tool strength (bare hands are
@@ -136,13 +151,24 @@ including the host, plays by opening `http://<host-ip>:3000`.
   is an NPC (`skyMerchant`). Prices are fixed lists; any change to them,
   recipes, smelting, crushing or alloying must keep
   `node scripts/commerce-check.js` (no-arbitrage check) passing. Requested
-  goods come from the seed (`merchantRequests`).
+  goods come from the seed (`merchantRequests`). No buying past a tech
+  step: offers with `requires` (copper, tin, iron ingots) stay locked until
+  the team has found one of those items itself, and loot-only gear (`rare`
+  offers) is a small daily rotation, one of each (`offersFor`, `rareOffers`).
+  Starter (team) island chests hold no iron (`noIron` in `shared/loot.js`).
 - Monkeys: roles in `shared/monkeys.js`; guard and lookout logic in
-  `server/monkeyGuard.js`; craftsman, Collect drops (`config.collect`) and
-  destination slots (`config.destSlots`, `SLOT_OPTIONS`) in
-  `server/monkeyWorkers.js`. New config fields must default when a saved
-  config lacks them (`parseConfig`). Babies (`m.baby`, `growAt`) start wild
-  (tamed by their game) and take no job but Idle until grown.
+  `server/monkeyGuard.js`; craftsman, Collect drops (`config.collect`),
+  Seeds/Saplings Deliver or Discard (`config.surplus`), destination slots
+  (`config.destSlots`, `SLOT_OPTIONS`) and courier/collector destination item
+  lists (`config.destFilters`, `routes`) in `server/monkeyWorkers.js`. New
+  config fields must default when a saved config lacks them (`parseConfig`).
+  Babies (`m.baby`, `growAt`) start wild (tamed by their game, which each wild
+  monkey picks once: `m.tameGame`) and take no job but Idle until grown.
+  Monkeys work from close by (`spotsNear`, `workReach`), swing an arm when
+  they use things (`gesture`), and back off from targets they couldn't get to
+  (`m.failed`, `failBackoff`; a nearby block change clears it) instead of
+  walking back and forth. Items a monkey drops at a ground destination are
+  marked (`monkeyDrop`) so it doesn't gather them again.
 - Quests: data in `shared/quests.js`, team books in `server/quests.js`;
   follow "Quest book design rules" below. A short book of key technologies
   and findings. Chapters open on their `unlock` goal (`unlockGoal`; a
@@ -165,7 +191,8 @@ including the host, plays by opening `http://<host-ip>:3000`.
 - `TeamProgress`, quest books, depots, baby purchases and merchant stock are
   saved (`server/save.js`); ships and merchants are not (they fly in again).
 - Checks: `node scripts/commerce-check.js`, `node scripts/merchant-check.js`,
-  `node scripts/monkey-duty-check.js`, `node scripts/quest-check.js`,
+  `node scripts/monkey-duty-check.js`, `node scripts/monkey-work-check.js`,
+  `node scripts/quest-check.js`,
   `node scripts/explosives-check.js`, plus `npm run check`.
 
 ## Explosives and defensive infrastructure
@@ -222,12 +249,12 @@ book work. `node scripts/quest-check.js` enforces what it can.
 
 Current chapters: **A Brand New Adventure** (open from the start; the welcome,
 the first tools, farming, fishing, gunpowder, iron, monkeys, the Sky
-Merchant, dragons and Void Eels, plus the challenges), **Monkey Business**
+Merchant and dragons, plus the challenges), **Monkey Business**
 (opens on a team's first bronze ingot; only what genuinely needs bronze:
 waterworks, steam power, the drawbridge, lava fishing) and **Beyond the
 Island** (discovery chapter; opens on first setting foot on the central
 island or any of its quests' goals or reveals: the fire island and the
-Dragon Lord, the frozen island, the Ancient Monkeys).
+Dragon Lord, the frozen island, Void Eels, the Ancient Monkeys).
 
 ### A short book
 
@@ -387,6 +414,7 @@ public/
     input.js                 Keyboard, pointer-lock mouse look, mouse buttons, hotbar selection, key hook
     hotbar.js                Hotbar HUD
     itemIcon.js              DOM item icons for the hotbar and inventory
+    hoverTips.js             One floating popup for every [data-tip] hover description
     inventoryScreen.js       Inventory / workbench / furnace / chest screen: slots, cursor, recipes, preview
     hud.js                   Health bar, kill feed, flag grab bar, notifications
     merchantScreen.js        Sky Merchant trade screen

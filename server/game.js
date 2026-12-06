@@ -27,7 +27,7 @@ import {
   ladderBlock, isLadder, ladderFacing, doorBlock, isDoor, doorState,
   isCrop, isMatureCrop, cropAt, blockDrops, CROPS,
 } from '../shared/blocks.js';
-import { getItemDef, ITEM, itemToughness, HAZARD } from '../shared/items.js';
+import { getItemDef, ITEM, itemToughness, HAZARD, creativeItemIds } from '../shared/items.js';
 import { accessoryDef } from '../shared/accessories.js';
 import { eggForItem } from '../shared/mobEggs.js';
 import { RIFT_ORB } from '../shared/accessories.js';
@@ -88,6 +88,7 @@ import { inDragonArena, inFireSanctum } from '../shared/fireTempleArena.js';
 import { FIRE_TEMPLE, DRAGON_ARENA } from '../shared/config.js';
 import { DragonLord } from './dragonLord.js';
 import { appendFileSync } from 'node:fs';
+import { MONKEY_GAMES } from '../shared/monkeys.js';
 
 // Runs fn, logging instead of throwing, so one error can't crash the server.
 function guard(label, fn) {
@@ -107,6 +108,8 @@ const MAX_SEED_LENGTH = 64;
 
 const ticks = (seconds) => Math.round(seconds * TICK_RATE);
 const EAT_TICKS = ticks(EAT_TIME);
+// Everything the creative inventory offers (pick block may hand out any of them).
+const CREATIVE_ITEMS = new Set(creativeItemIds());
 const RESPAWN_DELAY_TICKS = ticks(RESPAWN_DELAY);
 const KILL_CREDIT_TICKS = ticks(KILL_CREDIT_TIME);
 const BOW_COOLDOWN_TICKS = ticks(BOW_COOLDOWN);
@@ -167,6 +170,8 @@ export class Game {
     this.nextId = 1;
     this.tick = 0;
     this.dayOffset = 0;
+    // The world clock while creative "Freeze time" holds it (see clock()), else null.
+    this.frozenClock = null;
 
     // Lobby phase: id -> { id, session, name, color, ready }, in join order.
     this.members = new Map();
@@ -379,6 +384,7 @@ export class Game {
     else if (action === 'toggleBreakAny') player.breakAny = !player.breakAny;
     else if (action === 'toggleInfinite') player.infiniteItems = !player.infiniteItems;
     else if (action === 'maxGoblinFortress') { this.garrison?.construction?.completeAll(); return; }
+    else if (action === 'pickBlock') { this.pickBlock(player, value); return; }
     else if (action === 'setSpeed') {
       if (!Number.isFinite(value)) return;
       player.state.creativeSpeed = Math.min(CREATIVE_SPEED.max, Math.max(CREATIVE_SPEED.min,
@@ -386,14 +392,36 @@ export class Game {
     }
     else if (action === 'setDay' || action === 'setNight') {
       // Forward to the next noon or midnight, so the day count (merchant
-      // visits and stock) keeps running forward.
-      const now = DAY_START + this.dayOffset + this.tick / (DAY_LENGTH * TICK_RATE);
+      // visits and stock) keeps running forward. Frozen, it stays there.
+      const now = this.clock();
       let target = Math.floor(now) + (action === 'setDay' ? 0.25 : 0.75);
       if (target <= now) target++;
-      this.dayOffset = target - DAY_START - this.tick / (DAY_LENGTH * TICK_RATE);
-      this.broadcast({ type: S2C.DAY_TIME, dayTime: this.dayTime(), tick: this.tick });
+      this.setClock(target);
+    } else if (action === 'toggleFreezeTime') {
+      // Holds the one world clock (sky, night behaviour, merchant days) for
+      // the whole match; unfrozen, it carries on from where it was held.
+      const now = this.clock();
+      this.frozenClock = this.frozenClock === null ? now : null;
+      this.setClock(now);
     } else return;
     this.sendCreativeState(session);
+  }
+
+  // Creative middle click (like Minecraft): `value` is { item, slot }, the
+  // block's item (itemForBlock) and the hotbar slot it goes to. The client
+  // already switched to it if it was in the hotbar; otherwise one from the
+  // rest of the inventory is swapped into that slot, or a full stack of it
+  // replaces what's there.
+  pickBlock(player, value) {
+    const item = value?.item, slot = value?.slot;
+    if (!Number.isInteger(slot) || slot < 0 || slot >= HOTBAR_SIZE || !CREATIVE_ITEMS.has(item)) return;
+    const slots = player.inventory.slots;
+    if (slots[slot]?.item !== item) {
+      const from = slots.findIndex((s, i) => i >= HOTBAR_SIZE && s?.item === item && !s.mods?.length);
+      if (from >= 0) [slots[slot], slots[from]] = [slots[from], slots[slot]];
+      else slots[slot] = { item, count: getItemDef(item).maxStack };
+      player.inventoryDirty = true;
+    }
   }
 
   // ---- Lobby ----
@@ -763,6 +791,7 @@ export class Game {
       if (config) { m.config = config; m.revision = data.revision; }
       m.inventory.slots = data.slots.map(restore); m.gear = data.gear.map(restore);
       m.status = m.team === null ? 'Wild' : 'Ready';
+      if (m.team === null && MONKEY_GAMES.includes(data.tameGame)) m.tameGame = data.tameGame;
       if (data.baby) { m.baby = true; m.growAt = this.tick + (data.growTicks ?? 0); m.status = 'Growing up'; }
       this.npcs.set(m.id, m);
     }
@@ -827,6 +856,7 @@ export class Game {
       worldSize: this.worldSize,
       tick: this.tick,
       dayTime: this.dayTime(),
+      dayFrozen: this.frozenClock !== null,
       creative: player.creative,
       immortal: player.immortal,
       flying: player.state.flying,
@@ -2124,7 +2154,7 @@ export class Game {
       this.npcs.set(npc.id, npc);
       if (site.fallback) console.log(`${npc.name}: no gorge cave, so it sits in the gorge river`);
     }
-    for (const kind of ['ancientWaterMonkey', 'ancientLightningMonkey', 'ancientFireMonkey']) {
+    for (const kind of ['ancientWaterMonkey', 'ancientLightningMonkey', 'ancientFireMonkey', 'ancientIceMonkey']) {
       if (![...this.npcs.values()].some((npc) => npc.npc === kind)) console.log(`No site for ${kind} in this world`);
     }
   }
@@ -2583,7 +2613,19 @@ export class Game {
   // Time of day, 0..1 (0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight),
   // from the match clock. Clients keep it from `welcome` and the ticks in `state`.
   dayTime() {
-    return ((DAY_START + this.dayOffset + this.tick / (DAY_LENGTH * TICK_RATE)) % 1 + 1) % 1;
+    return (this.clock() % 1 + 1) % 1;
+  }
+  // The world clock in days since the match began (the whole part counts
+  // days: merchant visits and stock). Everything that tells the time reads
+  // this; creative "Freeze time" holds it (frozenClock).
+  clock() {
+    return this.frozenClock ?? DAY_START + this.dayOffset + this.tick / (DAY_LENGTH * TICK_RATE);
+  }
+  // Moves the clock to `value` (held there if frozen) and tells everyone.
+  setClock(value) {
+    if (this.frozenClock !== null) this.frozenClock = value;
+    else this.dayOffset = value - DAY_START - this.tick / (DAY_LENGTH * TICK_RATE);
+    this.broadcast({ type: S2C.DAY_TIME, dayTime: this.dayTime(), tick: this.tick, frozen: this.frozenClock !== null });
   }
 
   inReach(player, pos) {

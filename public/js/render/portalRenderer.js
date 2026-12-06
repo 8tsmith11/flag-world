@@ -20,10 +20,17 @@ export class PortalRenderer {
       if (!portal) continue;
       const group = new THREE.Group();
       group.position.set(portal.x, portal.y + portal.height / 2, portal.z);
+      // Fogged like the terrain, so it fades out with the island around it
+      // instead of glowing alone in the sky past the view distance.
       const material = new THREE.ShaderMaterial({ transparent: true, side: THREE.DoubleSide,
-        depthWrite: false, uniforms: { time: { value: 0 } },
-        vertexShader: 'varying vec2 vUv; void main(){vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+        depthWrite: false, fog: true, uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { time: { value: 0 } }]),
+        vertexShader: `varying vec2 vUv;
+          #include <fog_pars_vertex>
+          void main(){ vUv=uv; vec4 mvPosition=modelViewMatrix*vec4(position,1.0); gl_Position=projectionMatrix*mvPosition;
+          #include <fog_vertex>
+          }`,
         fragmentShader: `varying vec2 vUv; uniform float time;
+          #include <fog_pars_fragment>
           void main(){ vec2 p=vUv-0.5; float r=length(p); float a=atan(p.y,p.x);
           float swirl=sin(a*4.0-r*17.0+time*2.4)*0.5+0.5;
           float veins=sin(p.y*30.0+p.x*14.0-time*4.0+swirl*3.0)*0.5+0.5;
@@ -31,7 +38,9 @@ export class PortalRenderer {
           vec3 color=mix(dark,fire,swirl*0.72+veins*0.22);
           color=mix(color,hot,pow(veins*swirl,3.0)*0.75);
           float edge=smoothstep(0.0,0.09,min(min(vUv.x,1.0-vUv.x),min(vUv.y,1.0-vUv.y)));
-          gl_FragColor=vec4(color,0.84*edge); }`,
+          gl_FragColor=vec4(color,0.84*edge);
+          #include <fog_fragment>
+          }`,
       });
       const membrane = new THREE.Mesh(new THREE.PlaneGeometry(portal.width, portal.height), material);
       group.add(membrane);
@@ -81,8 +90,11 @@ export class PortalRenderer {
 
   update(dt, camera) {
     const time = performance.now() / 1000;
+    // Drawn only where the terrain is (inside the fog's end, the view
+    // distance), so it can't give away an island that isn't showing yet.
+    const far = this.scene.fog?.far ?? camera.far;
     for (const portal of this.firePortals) {
-      portal.group.visible = portal.group.position.distanceTo(camera.position) < camera.far;
+      portal.group.visible = portal.group.position.distanceTo(camera.position) < far;
       portal.material.uniforms.time.value = time;
     }
     for (const portal of this.portals.values()) {

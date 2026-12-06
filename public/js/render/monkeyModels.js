@@ -61,6 +61,7 @@ const ELEMENTS = {
   water: { tint: 0x3d8f8a, glow: 0x7fe8dc, moss: 0x4e6b45 },
   lightning: { tint: 0xd8cff5, glow: 0xe6ddff, moss: 0x8c86a3 },
   fire: { tint: 0x27272a, glow: 0xff711b, moss: 0xc84918 },
+  ice: { tint: 0x9fd4ee, glow: 0xd8f6ff, moss: 0xe9f6fb },
 };
 
 function ape(kind, colors) {
@@ -232,7 +233,9 @@ export function updateMonkeyTeam(model, team) {
 // Per frame. pose: the server's ('sit', 'stand', 'walk', 'look'); look: head
 // turn toward a player; speed: blocks/s; talking: the jaw moves.
 // The item a working monkey holds in its right hand (an item id or null).
-export function setMonkeyHeld(model, item, createItemModel) {
+// createItemModel and poseHeldTool come from models.js (passed in, so this
+// module doesn't import the item models).
+export function setMonkeyHeld(model, item, createItemModel, poseHeldTool) {
   const m = model.userData.monkey;
   if (!m || m.heldItem === item) return;
   m.heldItem = item;
@@ -241,8 +244,9 @@ export function setMonkeyHeld(model, item, createItemModel) {
   for (const child of [...hand.children]) hand.remove(child);
   if (item === null || item === undefined) return;
   const held = createItemModel(item, 0.25);
-  // Tools are modeled along +Y; point them forward out of the fist.
-  held.rotation.x = -Math.PI / 2;
+  // Hammers and blades turn like in a player's hand; other tools (modeled
+  // along +Y) just point forward out of the fist.
+  if (!poseHeldTool(held, item)) held.rotation.x = -Math.PI / 2;
   held.scale.setScalar(1.6);
   hand.add(held);
 }

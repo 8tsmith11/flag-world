@@ -257,7 +257,7 @@ export function stepPlayer(state, input, world) {
   const spring = accessory?.visual === 'spring' ? accessory : null;
   if (!spring) { state.springCharge = 0; state.springBouncing = false; }
   if (inWater || onLadder) { state.springCharge = 0; state.springBouncing = false; }
-  state.gliding = !!input.glide && !state.onGround && !inWater && !onLadder
+  state.gliding = !!input.glide && !state.carrying && !state.onGround && !inWater && !onLadder
     && !(state.glideBlockedTicks > 0);
 
   // Horizontal movement is direct (no acceleration) for responsive controls.

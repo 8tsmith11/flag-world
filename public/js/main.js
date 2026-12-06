@@ -4,16 +4,17 @@
 
 import {
   TICK_DT, TICK_RATE, PLAYER_EYE_HEIGHT, REACH_DISTANCE, RESPAWN_DELAY,
-  BOW_COOLDOWN, DAY_LENGTH,
+  BOW_COOLDOWN, DAY_LENGTH, HOTBAR_SIZE,
   VIEW_DISTANCE, VIEW_DISTANCE_MIN, VIEW_DISTANCE_MAX, LIGHTING, LOBBY_MEDIA, DRAGON_LORD,
 } from '/shared/config.js';
 import { C2S, S2C, DEATH_CAUSE, FLAG_EVENT, TEAMS, ENTITY_TYPE } from '/shared/protocol.js';
 import { generateClientWorld } from './worldGeneration.js';
+import './hoverTips.js';
 import {
   BLOCK, blocksAttack, canBreak, breakTicks, getBlockDef, isTargetable, isLava, isLiquid, isDoor, doorState, isMatureCrop, isFurnace, isChest, isAnvil, isFlowingWater, fluidKind,
 } from '/shared/blocks.js';
 import { breakingStats, rangedStats } from '/shared/tools.js';
-import { getItemDef, ITEM } from '/shared/items.js';
+import { getItemDef, ITEM, itemForBlock } from '/shared/items.js';
 import { lookDirection, raycastBlock, raycastPlayers } from '/shared/raycast.js';
 import { playerBoxOf, eyeHeight } from '/shared/physics.js';
 import { Connection } from './net.js';
@@ -335,6 +336,20 @@ input.onLockChange = (locked) => {
 // E opens the inventory (freeing the mouse); E closes it and goes back to
 // playing. Esc closes it too, back to the game rather than the pause overlay,
 // but browsers don't let Esc recapture the mouse, so it waits for a click.
+// Creative middle click picks the targeted block, like Minecraft: switch to it
+// in the hotbar, else the server swaps it in from the inventory or hands out
+// a stack, into an empty hotbar slot if there is one.
+input.onMiddleClick = () => {
+  if (!inventoryScreen.creative || !target || mode !== MODE.PLAY || monkeyScreen.picking) return;
+  const item = itemForBlock(target.id);
+  if (item === null) return;
+  const hotbarSlots = inventory.slots.slice(0, HOTBAR_SIZE);
+  const have = hotbarSlots.findIndex((s) => s?.item === item);
+  if (have >= 0) { input.slot = have; return; }
+  const empty = hotbarSlots.findIndex((s) => !s);
+  input.slot = empty >= 0 ? empty : input.slot;
+  conn.send({ type: C2S.CREATIVE_ACTION, action: 'pickBlock', value: { item, slot: input.slot } });
+};
 input.onKey = (code) => {
   if (code === 'KeyE' && mode === MODE.PLAY && !monkeyScreen.picking) openInventory('inventory', null);
 };
@@ -342,9 +357,11 @@ window.addEventListener('keydown', e => {
   // With Keyboard Lock (localhost/HTTPS fullscreen) a quick Esc reaches the
   // page instead of releasing the mouse: release it here, which opens the menu.
   if (e.code === 'Escape' && input.locked && !e.repeat) document.exitPointerLock();
-  // Done selecting blocks for a monkey: E or Enter (Esc too, though in LAN
-  // fullscreen it also leaves fullscreen).
-  if ((e.code === 'Escape' || e.code === 'KeyE' || e.code === 'Enter') && monkeyScreen.picking && !e.repeat) { e.preventDefault(); monkeyScreen.finishPick(); }
+  // Selecting blocks for a monkey: E or Enter moves on to the next empty
+  // field (or back to the panel); Esc goes straight back (in LAN fullscreen
+  // it also leaves fullscreen).
+  if ((e.code === 'KeyE' || e.code === 'Enter') && monkeyScreen.picking && !e.repeat) { e.preventDefault(); monkeyScreen.nextPick(); }
+  else if (e.code === 'Escape' && monkeyScreen.picking && !e.repeat) { e.preventDefault(); monkeyScreen.finishPick(); }
   else if (e.code === 'Escape' && monkeyScreen.worldGame) monkeyScreen.close(false);
 });
 
@@ -596,7 +613,8 @@ function startGame(msg, generated) {
   input.yaw = msg.players.find(p => p.id === msg.id)?.yaw ?? 0;
   input.pitch = msg.players.find(p => p.id === msg.id)?.pitch ?? 0;
   seed = msg.seed;
-  dayClock = { baseTime: msg.dayTime, baseTick: msg.tick, tick: msg.tick, at: performance.now() };
+  dayClock = { baseTime: msg.dayTime, baseTick: msg.tick, tick: msg.tick, at: performance.now(), frozen: !!msg.dayFrozen };
+  inventoryScreen.setCreativeState({ frozenTime: !!msg.dayFrozen });
   world = generated;
   for (const b of msg.blocks) world.setBlock(b.x, b.y, b.z, b.id);
   for (const { key, team } of msg.doorTeams ?? []) world.doorTeams.set(key, team);
@@ -741,7 +759,8 @@ conn.on(S2C.CREATIVE, (msg) => {
 });
 conn.on(S2C.CAPTURE_LOBBY,()=>downloadLobbyView(renderer,scene,camera).catch(error=>toast.show(error.message)));
 conn.on(S2C.DAY_TIME, (msg) => {
-  dayClock = { baseTime: msg.dayTime, baseTick: msg.tick, tick: msg.tick, at: performance.now() };
+  dayClock = { baseTime: msg.dayTime, baseTick: msg.tick, tick: msg.tick, at: performance.now(), frozen: !!msg.frozen };
+  inventoryScreen.setCreativeState({ frozenTime: !!msg.frozen });
 });
 conn.on(S2C.INVENTORY, (msg) => setInventory({ slots: msg.slots, cursor: msg.cursor,
   armor: msg.armor, accessory: msg.accessory }));
@@ -1208,7 +1227,8 @@ function frame(now) {
   let audioDayTime = 0;
   if (dayClock) {
     const ticks = dayClock.tick - dayClock.baseTick + Math.min(1, (now - dayClock.at) / 1000 * TICK_RATE);
-    const time = (dayClock.baseTime + ticks / (DAY_LENGTH * TICK_RATE)) % 1;
+    // Held by creative "Freeze time": the clock stays where the server put it.
+    const time = dayClock.frozen ? dayClock.baseTime : (dayClock.baseTime + ticks / (DAY_LENGTH * TICK_RATE)) % 1;
     audioDayTime = time;
     const inArena = !!world && inDragonArena(world, camera.position.x, camera.position.z);
     sky.update(time, camera, inArena);

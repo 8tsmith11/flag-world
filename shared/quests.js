@@ -115,7 +115,7 @@ export const QUESTS = [
   { id: 'dragons', chapter: 'adventure', x: 3, y: 2, icon: ITEM.DRAGON_SCALE, title: 'Dragons',
     goal: { any: [event('kill:dragon'), obtained(ITEM.DRAGON_SCALE)] }, reward: items(ITEM.LOOT_CRATE, 1),
     text: ['Dragons guard the central island and their roosts. Hurt one and it hunts you, burning through trees and wood, so fight from behind stone. Eight of their scales make armor fire can\'t touch.'] },
-  { id: 'eels', chapter: 'adventure', x: 4, y: 2, icon: ITEM.RIFT_ORB, title: 'Void Eels',
+  { id: 'eels', chapter: 'beyond', x: 0, y: 2, icon: ITEM.RIFT_ORB, title: 'Void Eels',
     goal: event('kill:eel'), reward: items(ITEM.IRONBOUND_CRATE, 1),
     text: ['Something moves in the void below the islands, mostly after dark, and it doesn\'t like you hanging over the edge. Kill one.'] },
 
@@ -165,7 +165,8 @@ export const QUESTS = [
     goal: event('visit:ice'), reward: items(ITEM.LOOT_CRATE, 1),
     text: ['Somewhere among the outer islands floats one of snow and ice. Its glacier, they say, is not solid all the way through.'] },
   { id: 'ancients', chapter: 'beyond', x: 1, y: 1, hidden: true, icon: ITEM.ANCIENT_WATER_MONKEY_EGG, title: 'Ancient Monkeys',
-    reveal: { any: [event('meet:ancientWaterMonkey'), event('meet:ancientLightningMonkey'), event('meet:ancientFireMonkey')] },
+    reveal: { any: [event('meet:ancientWaterMonkey'), event('meet:ancientLightningMonkey'), event('meet:ancientFireMonkey'),
+      event('meet:ancientIceMonkey')] },
     goal: event('meet:allAncients'), counter: 'ancients', reward: items(ITEM.IRONBOUND_CRATE, 1),
     text: ['Monkeys older than any shrine keep to the hidden corners of the world. You have found one. Find them all.'] },
 ];

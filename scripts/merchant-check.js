@@ -8,7 +8,7 @@ import { TEAMS, S2C } from '../shared/protocol.js';
 import { BLOCK, isSolid } from '../shared/blocks.js';
 import { ITEM } from '../shared/items.js';
 import { MERCHANT, MONKEY_DUTY, TICK_RATE, DAY_LENGTH, DAY_START } from '../shared/config.js';
-import { checkDepotSite, babyPrice, DOCK_DIRS, DOCK, APPROACH, approachPath } from '../shared/merchant.js';
+import { checkDepotSite, babyPrice, DOCK_DIRS, DOCK, APPROACH, approachPath, rareOffers, offersFor, RARE_PER_DAY, MERCHANT_SELLS } from '../shared/merchant.js';
 import { SkyMerchant } from '../server/merchants.js';
 
 const game = new Game(); game.worldSize = 'small'; game.hostId = 1; game.nextId = 3;
@@ -122,11 +122,46 @@ assert.equal(host.inventory.slots.reduce((n, s) => n + (s?.item === BLOCK.WOOD ?
 game.merchants.action(host, { action: 'buy', offer: 'iron' });
 assert.equal(coins(), 2, 'bought iron without enough coins');
 host.inventory.add(ITEM.GOLD_COIN, 200);
+// Iron stays locked until the team has found some itself.
+game.merchants.action(host, { action: 'buy', offer: 'iron' });
+assert.equal(coins(), 202, 'bought iron before the team found any');
+assert.match(messages(1, S2C.MERCHANT).at(-1).message, /hasn't found/);
+assert.equal(messages(1, S2C.MERCHANT).at(-1).sells.find((o) => o.id === 'iron').locked, true);
+game.teamProgress.of(host.team).obtained.add(BLOCK.IRON_ORE);
 game.merchants.action(host, { action: 'buy', offer: 'iron', times: 12 });
 assert.equal(coins(), 202 - 60);
 game.merchants.action(host, { action: 'buy', offer: 'iron' });
 assert.equal(coins(), 142, 'bought past the daily stock');
 assert.match(messages(1, S2C.MERCHANT).at(-1).message, /sold out/);
+
+// ---- Rare gear: a small daily rotation, one of each ----
+{
+  const rare = MERCHANT_SELLS.filter((o) => o.rare);
+  assert.ok(rare.every((o) => o.stock === 1), 'a rare offer has more than one a day');
+  const picks = new Set();
+  for (let day = 0; day < 40; day++) {
+    const today = rareOffers(game.seed, day);
+    assert.ok(today.size >= RARE_PER_DAY[0] && today.size <= RARE_PER_DAY[1], `day ${day} has ${today.size} rare offers`);
+    assert.deepEqual([...today], [...rareOffers(game.seed, day)], 'the rotation is not the same all day');
+    const offered = offersFor(game.seed, day, new Set()).filter((o) => o.rare).map((o) => o.id);
+    assert.deepEqual(new Set(offered), today);
+    picks.add([...today].sort().join());
+  }
+  assert.ok(picks.size > 5, 'the rare rotation barely changes');
+  const today = [...rareOffers(game.seed, game.merchants.day())];
+  const notToday = rare.find((o) => !today.includes(o.id));
+  const before = coins();
+  game.merchants.action(host, { action: 'buy', offer: notToday.id });
+  assert.equal(coins(), before, `bought ${notToday.id} on a day he doesn't have it`);
+  const offer = rare.find((o) => o.id === today[0]);
+  game.merchants.action(host, { action: 'buy', offer: offer.id, times: 2 });
+  assert.equal(coins(), before, 'bought two of a rare item');
+  game.merchants.action(host, { action: 'buy', offer: offer.id });
+  assert.equal(coins(), before - offer.coins, `could not buy today's ${offer.id}`);
+  // Back to the coins the rest of the check expects (and the bought item away).
+  host.inventory.add(ITEM.GOLD_COIN, offer.coins);
+  host.inventory.remove(offer.item, offer.count);
+}
 
 // ---- Automated depot sales ----
 depot.slots[0] = { item: BLOCK.STONE, count: 64 };
@@ -244,6 +279,6 @@ assert.ok(save.teamProgress.find((t) => t.team === host.team).events.some(([k]) 
   for (const [k, id] of saved) { const [x, y, z] = k.split(',').map(Number); world.setBlock(x, y, z, id); }
 }
 
-console.log('OK: depot placement and limits, curved approach routes, arrival from the far side, docking, trading and stock, depot sales,',
+console.log('OK: depot placement and limits, curved approach routes, arrival from the far side, docking, trading and stock, progression goods locked until found, the daily rare rotation, depot sales,',
   'babies and prices, killing and replacement, night departure, replacement depots, saves');
 process.exit(0);

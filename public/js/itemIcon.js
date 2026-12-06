@@ -81,7 +81,7 @@ function tooltipDetails(stack) {
     effects.push('Unlimited arrows');
   } else if (def.tool === 'grapple') {
     stats.push(`Range          ${GRAPPLE_RANGE} blocks`, `Cooldown       ${GRAPPLE_COOLDOWN}s`);
-    effects.push('Right click to pull yourself to a block');
+    effects.push('Right click to pull yourself to a block', "Can't be used while carrying a flag");
   }
   const rod = rodStats(stack);
   if (rod) {
@@ -108,14 +108,14 @@ function tooltipDetails(stack) {
   if (stack.item === BLOCK.QUARRY_STONE) effects.push(`Each open face regrows stone every ${QUARRY_REGROW_TIME}s`, 'Requires tool strength 8 to break');
   if (def.mobType) effects.push(`Right click a block to spawn a ${def.name.replace(' spawn egg', '')}`);
   if (stack.item === ITEM.RIFT_ORB) effects.push(`Throw to create a ${RIFT_ORB.durationSeconds}s portal where it lands`,
-    'Fizzles into a dropped orb inside a keep zone');
+    "Can't be travelled through while carrying a flag");
   if (stack.item === ITEM.GOLDEN_BEEF) effects.push('Fully restores HP instantly when eaten');
   else if (def.food) effects.push(`Restores ${def.food} HP over time when eaten`);
   if (def.tool === 'hoe') effects.push('Right click grass or dirt to till it into farmland',
     'Break tufts, ferns, flowers and other plants with it to collect them (and sometimes wheat seeds)');
   if (def.places === 'crop') effects.push('Right click farmland to plant');
   if (stack.item === ITEM.WHEAT) effects.push('Cows follow you while you hold it', 'Feed to cows to breed them', 'Craft 3 into bread');
-  if (stack.item === ITEM.GLIDER) effects.push('Hold right click in the air to glide');
+  if (stack.item === ITEM.GLIDER) effects.push('Hold right click in the air to glide', "Can't be used while carrying a flag");
   if (stack.item === ITEM.ROPE_BUNDLE) effects.push(`Hangs up to ${ROPE_LENGTH} blocks of climbable rope`);
   if (ITEM_TIPS[stack.item]) effects.push(...ITEM_TIPS[stack.item]);
   return { name: stackName(stack, def.name), stats, effects, mods: modLines(stack) };

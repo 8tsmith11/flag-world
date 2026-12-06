@@ -54,7 +54,7 @@ unique within the lobby (ignoring case).
 | `maxHp`    | number  | 20, plus 5 for a Heart Amulet and the worn accessory's Vital modifier |
 | `dead`     | bool    | Dead and waiting to respawn (or eliminated); not drawn, can't be hit, sends no inputs |
 | `eliminated` | bool  | Died while flagless; out of the match for good and spectating |
-| `carrying` | int \| null | Id of the flag they hold. Carriers walk at 60% speed (the client copies this into its physics state) |
+| `carrying` | int \| null | Id of the flag they hold. Carriers walk at 60% speed and can't glide, fire a grappling hook or go through portals (Rift Orb or fire temple) (the client copies this into its physics state) |
 | `grab`     | number  | 0..1 progress toward taking the enemy flag they're standing on, or capturing on their own pedestal; 0 when not |
 | `held`     | int \| null | Item id in hand, drawn in their fist |
 | `armor`    | int \| null | Worn armor item id |
@@ -473,8 +473,17 @@ The server responds only to that connection with `creative`.
 ### `creativeAction`
 
 `{action, value?}` from the local creative host during a match. Accepted actions are
-`"setDay"` (noon), `"setNight"` (midnight), `"toggleImmortal"`,
-`"toggleFlight"`, `"toggleInvisible"`, `"toggleBreakAny"`, `"toggleInfinite"` (infinite items), `"setSpeed"` and `"captureLobby"`.
+`"setDay"` (noon), `"setNight"` (midnight), `"toggleFreezeTime"`, `"toggleImmortal"`,
+`"toggleFlight"`, `"toggleInvisible"`, `"toggleBreakAny"`, `"toggleInfinite"` (infinite items), `"setSpeed"`,
+`"pickBlock"`, `"maxGoblinFortress"` and `"captureLobby"`.
+`toggleFreezeTime` holds the one world clock for the whole match (sky, night
+behaviour, the Sky Merchant's arrival window and day count) or lets it carry on
+from where it was held; `setDay`/`setNight` while frozen move the held time.
+`pickBlock` (creative middle click) has `value: {item, slot}`: an item the
+creative inventory offers (the targeted block's item, `itemForBlock`) and a
+hotbar slot. Unless that slot already holds it, the item is swapped in from the
+rest of the inventory, or a full stack of it replaces the slot. (The client
+just selects the slot itself when the hotbar already has the item.)
 `setSpeed` requires a finite numeric `value`, rounded to 0.25 steps and clamped
 to 0.25–4× for walking and flight while creative is active. `toggleBreakAny`
 allows mining normally unbreakable non-water blocks without a tool. Invisibility is a server player
@@ -529,7 +538,8 @@ consume that stack. Closing configuration stows the player's cursor as for
 other inventory screens.
 
 `config` is `{role, sources, dests, sites, blocks, cornerA, cornerB, home,
-quarry, radius, filter, waypoints, post, workbench, recipe, collect, destSlots}`
+quarry, radius, filter, waypoints, post, workbench, recipe, collect, surplus,
+destSlots, destFilters}`
 (`defaultMonkeyConfig` in `shared/monkeys.js`; fields added later default when
 a saved configuration lacks them).
 Roles: `idle`, `courier`, `collector`, `lumberjack`, `quarry`, `farmer`,
@@ -538,9 +548,15 @@ guard's patrol points); `post` (lookout) and `workbench` (craftsman) are
 BlockPos or null; `recipe` is a non-creative recipe id or null (craftsman);
 `collect` (default true) is whether a lumberjack, quarry, farmer or fisherman
 keeps what it gathers (a fisherman with it off leaves each catch at its feet
-for a collector); `destSlots` maps a destination's `"x,y,z"` to `"input"` or
-`"fuel"` for furnaces and alloy furnaces (anything else, or `"auto"`, is
-dropped). Baby monkeys accept `configure` only for the `idle` role (with its home).
+for a collector); `surplus` (`"discard"`, the default, or `"deliver"`;
+shown as Saplings for a lumberjack and Seeds for a farmer) is what happens to
+saplings or seeds beyond the few it keeps to replant (2 saplings, 16 seeds per
+crop): deleted as it gathers them, or delivered; `destSlots` maps a
+destination's `"x,y,z"` to `"input"` or `"fuel"` for furnaces and alloy
+furnaces (anything else, or `"auto"`, is dropped); `destFilters` maps a
+destination's `"x,y,z"` to up to 3 item ids: a courier or collector takes an
+item to the destinations listing it, otherwise to those with no list, and
+leaves in its sources (or on the ground) anything it has nowhere to put. Baby monkeys accept `configure` only for the `idle` role (with its home).
 Lists are BlockPos arrays: `sources` and `dests` up to 8, `sites` up to 16
 (a grass/dirt selection becomes the cell above it), `blocks` up to 64.
 `cornerA`, `cornerB` and `home` are BlockPos or null. `quarry` is
@@ -691,7 +707,7 @@ Match players only. Sent once per simulation tick (20 per wall-clock second). Ea
 | `fire`    | bool   | A click (either button) with a loaded crossbow in hand: shoots its bolt this tick. Ignored without a crossbow |
 | `hook`    | bool   | Right-click edge with a grappling hook in hand: fires the hook this tick. Ignored without one; the shared physics also refuses it while carrying a flag, while already pulling, or during the cooldown |
 | `eat`     | bool   | Right mouse held with food in hand; raw/cooked beef takes 30 uninterrupted ticks and heals gradually, while golden beef heals to full immediately on press |
-| `glide`   | bool   | Right mouse held with a glider in hand; in the air it caps falling speed and drives forward motion |
+| `glide`   | bool   | Right mouse held with a glider in hand; in the air it caps falling speed and drives forward motion. The shared physics refuses it while carrying a flag |
 | `grenade` | bool   | Right click with a grenade selected: the server throws one (it is used up) unless you threw one in the last 0.6 s or are looking through a spyglass |
 | `rift`    | bool   | Right-click edge with a Rift Orb selected; the server consumes one and throws it in an arc. A portal opens where it lands, or the orb drops if it lands in a keep zone |
 | `spawnEgg` | BlockPos \| null | Right-clicked solid block while holding a spawn egg. The server spawns that mob on top if there is room, consumes one egg, and uses that position as its home (nearest island for Void Eels) |
@@ -990,6 +1006,7 @@ reclaim.
 | `worldSize` | string      | `WORLD_SIZES` key: `"small"`, `"medium"` or `"large"`; deterministic central, team, and tiny islands |
 | `tick`    | int           | Current server tick |
 | `dayTime` | number        | Time of day at `tick`, 0..1 (see **Day and night**). Clients advance it with the ticks in `state` |
+| `dayFrozen` | bool        | Creative "Freeze time" is holding the clock: clients keep `dayTime` as is |
 | `creative` | bool | Whether this connection's player has creative mode active |
 | `immortal`,`flying`,`invisible`,`breakAny`,`infiniteItems` | bool | Creative control state |
 | `speed` | number | Creative player speed multiplier, 0.25–4× |
@@ -1082,8 +1099,9 @@ resets speed to 1×, and keeps acquired items.
 
 ### `dayTime`
 
-Broadcast after a creative `setDay` or `setNight` action as `{dayTime, tick}`.
-Clients restart their visual day clock from this pair.
+Broadcast after a creative `setDay`, `setNight` or `toggleFreezeTime` action as
+`{dayTime, tick, frozen}`. Clients restart their visual day clock from this
+pair; while `frozen` it stays at `dayTime`.
 
 ### `quarryPuff`
 
@@ -1223,7 +1241,7 @@ it (he left, or you walked away). Otherwise:
 | `open` | `true` | |
 | `id`, `name`, `team` | int \| null, string, int | The merchant NPC and his team |
 | `present` | bool | Docked and trading |
-| `sells` | `{id, item, count, coins, stock?, left}[]` | What he sells; `left` is today's remaining stock (null: unlimited) |
+| `sells` | `{id, item, count, coins, stock?, requires?, rare?, locked, left}[]` | What he sells today; `left` is today's remaining stock (null: unlimited). `rare` offers (loot-only gear) are a daily rotation of 1-2, one of each, the same for every team (`rareOffers`). `locked`: a progression good (copper, tin, iron ingots) the team hasn't found yet (none of its `requires` items obtained); buying it is refused |
 | `buys` | `{item, count, coins, request?}[]` | What he buys (`count` items for `coins`); `request: true` marks the seed's requested goods |
 | `babyPrice`, `babies` | int, int | The next baby monkey's price and how many the team has bought |
 | `message` | string? | Why the last action was refused |

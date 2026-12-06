@@ -21,7 +21,7 @@ import { generateNpcSites } from './npcSites.js';
 import { centralRegions, regionalColumn } from './centralTerrain.js';
 import { CENTRAL_TERRAIN, GOBLIN_GEN } from './config.js';
 import { ELEMENTAL } from './config.js';
-import { generateElementalIsland } from './elementalIslands.js';
+import { generateElementalIsland, placeAncientIceMonkey } from './elementalIslands.js';
 import { generateFireTemple, generateDragonArena } from './fireTempleArena.js';
 import { ISLAND_SHAPE as S, BIOME_SETTINGS, ORE_SETTINGS } from './config.js';
 
@@ -295,7 +295,7 @@ function alignStackedTiny(islands, noise, detail) {
 
 function terrainFor(world, island, noise, detail, noise3) {
   if (island.kind === 'fire' || island.kind === 'ice')
-    return generateElementalIsland(world, island);
+    return generateElementalIsland(world, island, noise, detail);
   const reach = Math.ceil(island.radius + 8);
   const width = reach * 2 + 1;
   const x0 = island.x - reach, z0 = island.z - reach;
@@ -725,6 +725,7 @@ export function generateIslandWorld(seed, teamCount, config, { createNoise2D, cr
   const ordinaryTerrains=terrains.filter(t=>t.kind!=='fire'&&t.kind!=='ice');
   generateNpcSites(world, ordinaryTerrains, seed);
   generateFireTemple(world);
+  placeAncientIceMonkey(world);
   generateStructures(world, ordinaryTerrains, config, seed);
   placeQuarries(world, ordinaryTerrains, seed, config.quarry);
   world.treeObstacles=world.structures.slice();

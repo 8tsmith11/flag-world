@@ -49,6 +49,11 @@ const centralGear = [
   { item: ITEM.LEATHER_ARMOR, weight: 3, min: 1, max: 1, modChance: IRON_MODS },
   { item: ITEM.IRON_INGOT, weight: 9, min: 2, max: 5 },
 ];
+// Team (starter) islands have no iron at all: iron is what the central
+// island, tiny islands and roosts are for.
+const noIron = (entries) => entries.filter((entry) => entry.item !== BLOCK.IRON_ORE && entry.item !== ITEM.IRON_INGOT);
+const teamSupplies = noIron(supplies);
+const teamGear = noIron(usefulGear);
 const goldenBeef = (weight) => ({ item: ITEM.GOLDEN_BEEF, weight, min: 1, max: 1 });
 const accessoryEntries = (weight) => [
   ITEM.WIND_BOOTS, ITEM.SPRING_BOOTS, ITEM.HEART_AMULET,
@@ -67,22 +72,22 @@ const rareWeapons = (weight) => [ITEM.WIND_AXE, ITEM.ICE_SWORD].map((item) => ({
 const lootGear = (rareWeight) => [ropeBundles, fishingRod, ...uncommonGear, ...rareWeapons(rareWeight)];
 
 export const LOOT_TABLES = {
-  looseChest: { rolls: [2, 3], entries: [...supplies, ...simpleGear, goldenBeef(1), ...accessoryEntries(1), riftOrb, ...lootGear(1)] },
+  looseChest: { rolls: [2, 3], entries: [...teamSupplies, ...simpleGear, goldenBeef(1), ...accessoryEntries(1), riftOrb, ...lootGear(1)] },
   looseChestCentral: { rolls: [4, 6], entries: [...centralSupplies, ...centralGear, ...ironGear(2), goldenBeef(2), ...accessoryEntries(4), riftOrb, ...lootGear(4)] },
   // Out-of-the-way tiny islands pay for the trip: iron, iron gear, accessories.
   tinyIsland: { rolls: [4, 6], entries: [...supplies, ...usefulGear, ...ironGear(2, 0.4),
     { item: ITEM.IRON_INGOT, weight: 12, min: 2, max: 6 }, goldenBeef(3), ...accessoryEntries(5), riftOrb, ...lootGear(4)] },
-  house: { rolls: [2, 4], entries: [...supplies, ...simpleGear, ...usefulGear, goldenBeef(1), ...accessoryEntries(1), riftOrb, ...lootGear(1)] },
+  house: { rolls: [2, 4], entries: [...teamSupplies, ...simpleGear, ...teamGear, goldenBeef(1), ...accessoryEntries(1), riftOrb, ...lootGear(1)] },
   houseCentral: { rolls: [4, 6], entries: [...centralSupplies, ...centralGear, ...ironGear(2), goldenBeef(2), ...accessoryEntries(3), riftOrb, ...lootGear(3)] },
-  tower: { rolls: [3, 5], entries: [...supplies, ...simpleGear, ...usefulGear, ...ironGear(), goldenBeef(2), ...accessoryEntries(1), riftOrb, ...lootGear(1)] },
+  tower: { rolls: [3, 5], entries: [...teamSupplies, ...simpleGear, ...teamGear, goldenBeef(2), ...accessoryEntries(1), riftOrb, ...lootGear(1)] },
   towerCentral: { rolls: [4, 7], entries: [...centralSupplies, ...centralGear, ...ironGear(3), goldenBeef(3), ...accessoryEntries(4), riftOrb, ...lootGear(4)] },
-  cave: { rolls: [3, 5], entries: [...supplies, ...usefulGear, ...ironGear(), goldenBeef(2), ...accessoryEntries(1), riftOrb, ...lootGear(1)] },
+  cave: { rolls: [3, 5], entries: [...teamSupplies, ...teamGear, goldenBeef(2), ...accessoryEntries(1), riftOrb, ...lootGear(1)] },
   caveCentral: { rolls: [5, 7], entries: [...centralSupplies, ...centralGear, ...ironGear(3),
     { item: ITEM.IRON_INGOT, weight: 10, min: 2, max: 5 }, goldenBeef(3), ...accessoryEntries(4), riftOrb, ...lootGear(4)] },
-  underside: { rolls: [5, 7], entries: [...supplies, ...usefulGear, ...ironGear(), goldenBeef(4), ...accessoryEntries(4), riftOrb, ...lootGear(4)] },
+  underside: { rolls: [5, 7], entries: [...teamSupplies, ...teamGear, goldenBeef(4), ...accessoryEntries(4), riftOrb, ...lootGear(4)] },
   undersideCentral: { rolls: [6, 8], entries: [...centralSupplies, ...centralGear, ...ironGear(3),
     { item: ITEM.IRON_INGOT, weight: 12, min: 2, max: 6 }, goldenBeef(4), ...accessoryEntries(6), riftOrb, ...lootGear(6)] },
-  dungeon: { rolls: [4, 7], entries: [...supplies, ...usefulGear, ...ironGear(), goldenBeef(3), ...accessoryEntries(3), riftOrb, ...lootGear(3)] },
+  dungeon: { rolls: [4, 7], entries: [...teamSupplies, ...teamGear, goldenBeef(3), ...accessoryEntries(3), riftOrb, ...lootGear(3)] },
   // The nest chest at a dragon roost: iron gear, accessories, Golden Beef and
   // Rift Orbs, modded more often than anywhere else.
   roost: { rolls: [5, 8], entries: [...supplies.map((entry) => ({ ...entry, weight: entry.weight / 3 })),

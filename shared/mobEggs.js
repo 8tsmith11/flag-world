@@ -19,6 +19,7 @@ export const MOB_EGGS = [
     [ITEM.ANCIENT_WATER_MONKEY_EGG, NPC_KIND.ANCIENT_WATER_MONKEY, 'Ancient Water Monkey', 0x3d8f8a],
     [ITEM.ANCIENT_LIGHTNING_MONKEY_EGG, NPC_KIND.ANCIENT_LIGHTNING_MONKEY, 'Ancient Lightning Monkey', 0xd8cff5],
     [ITEM.ANCIENT_FIRE_MONKEY_EGG, NPC_KIND.ANCIENT_FIRE_MONKEY, 'Ancient Fire Monkey', 0xf46a26],
+    [ITEM.ANCIENT_ICE_MONKEY_EGG, NPC_KIND.ANCIENT_ICE_MONKEY, 'Ancient Ice Monkey', 0x9fd4ee],
   ].map(([item, npc, name, color]) => ({ item, type: ENTITY_TYPE.NPC, npc, name, color, spots: 0x35261c })),
 ];
 

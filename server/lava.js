@@ -39,7 +39,10 @@ export class LavaSimulation {
   }
 
   // Short breadth-first search along one level. A path may pass through air or
-  // lava; a drop is an open cell below a passable cell.
+  // lava; a drop is a cell below a passable cell that lava can fall into: air,
+  // or flowing lava (a fall already there). Counting only air made a fall
+  // flicker: once lava filled the drop, the cell above stopped being a drop,
+  // the flow feeding it receded, the fall drained, and so on forever.
   dropDistance(x, y, z) {
     const world = this.world;
     const seen = new Set([`${x},${z}`]);
@@ -47,7 +50,8 @@ export class LavaSimulation {
     for (let distance = 0; distance <= SEARCH_DISTANCE; distance++) {
       const next = [];
       for (const p of frontier) {
-        if (world.getBlock(p.x, y - 1, p.z) === BLOCK.AIR) return distance;
+        const below = world.getBlock(p.x, y - 1, p.z);
+        if (below === BLOCK.AIR || isLava(below) && below !== BLOCK.LAVA) return distance;
         for (const [dx, dz] of HORIZONTAL) {
           const nx = p.x + dx, nz = p.z + dz, key = `${nx},${nz}`;
           if (seen.has(key) || !world.inBounds(nx, y, nz)) continue;

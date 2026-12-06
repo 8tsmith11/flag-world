@@ -22,7 +22,8 @@ import { CHAPTERS, QUESTS, questById, chapterById, goalMet, goalCount, chapterOp
 import { Inventory } from './inventory.js';
 import { NPC_KIND } from '../shared/npcs.js';
 
-export const ANCIENT_KINDS = [NPC_KIND.ANCIENT_WATER_MONKEY, NPC_KIND.ANCIENT_LIGHTNING_MONKEY, NPC_KIND.ANCIENT_FIRE_MONKEY];
+export const ANCIENT_KINDS = [NPC_KIND.ANCIENT_WATER_MONKEY, NPC_KIND.ANCIENT_LIGHTNING_MONKEY, NPC_KIND.ANCIENT_FIRE_MONKEY,
+  NPC_KIND.ANCIENT_ICE_MONKEY];
 
 export class QuestBook {
   constructor(game) {

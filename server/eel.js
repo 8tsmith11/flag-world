@@ -18,6 +18,9 @@ const WINDUP_TICKS = Math.round(EEL_LUNGE_WINDUP * TICK_RATE);
 const LUNGE_TICKS = Math.round(EEL_LUNGE_DURATION * TICK_RATE);
 const FORGET_TICKS = Math.round(EEL_FORGET_TIME * TICK_RATE);
 const COOLDOWN_TICKS = Math.round(EEL_ATTACK_COOLDOWN * TICK_RATE);
+// How many cells the way out of a pit may search, and how far it looks for
+// the island's edge once out (escapeRoute).
+const ESCAPE_CELLS = 4000, ESCAPE_REACH = 96;
 const EDGE_OFFSETS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]
   .map(([x, z]) => [x * EEL_EDGE_REACH, z * EEL_EDGE_REACH]);
 
@@ -39,7 +42,12 @@ function playArea(world) {
   let radius = center.radius + EEL_PLAY_MARGIN;
   for (const i of islands) if (i.kind === 'team') radius = Math.max(radius, Math.hypot(i.x - center.x, i.z - center.z) + i.radius + EEL_PLAY_MARGIN);
   const avoid = islands.filter(i => i.kind === 'fire' || i.kind === 'ice');
-  area = { x: center.x, z: center.z, radius, avoid };
+  // The lurk ceiling: the underside of the main layer (the median bottom of
+  // the central and team islands). Wandering eels stay below it, so under a
+  // high island they keep to the same depth instead of rising to it.
+  const bottoms = islands.filter(i => i.kind === 'center' || i.kind === 'team').map(i => i.bottomY).sort((a, b) => a - b);
+  const ceiling = bottoms.length ? bottoms[Math.floor(bottoms.length / 2)] : Infinity;
+  area = { x: center.x, z: center.z, radius, avoid, ceiling };
   playAreas.set(world, area);
   return area;
 }
@@ -72,8 +80,8 @@ function lurkColumn(world) {
 }
 
 // A random point a few blocks under the lowest block of a lurk column
-// (lurkColumn) that has one, inside the play area; null when a few tries
-// find nothing.
+// (lurkColumn) that has one, inside the play area, but never above the main
+// layer's underside (the lurk ceiling); null when a few tries find nothing.
 export function underBlockSpot(world, band, tries = 12) {
   for (let i = 0; i < tries; i++) {
     const { x, z } = lurkColumn(world);
@@ -82,7 +90,7 @@ export function underBlockSpot(world, band, tries = 12) {
     for (let y = Math.max(world.minY ?? 0, Math.floor(band.bottom)); y < world.sizeY; y++) {
       if (!isSolid(world.getBlock(x, y, z))) continue;
       const depth = EEL_LURK_DEPTH[0] + Math.random() * (EEL_LURK_DEPTH[1] - EEL_LURK_DEPTH[0]);
-      return { x: x + 0.5, z: z + 0.5, y: Math.max(band.bottom + 4, y - depth) };
+      return { x: x + 0.5, z: z + 0.5, y: Math.max(band.bottom + 4, Math.min(y, playArea(world).ceiling) - depth) };
     }
   }
   return null;
@@ -250,17 +258,74 @@ export class VoidEel {
     this.wanderUntil = tick + TICK_RATE * (EEL_LURK_TIME[0] + Math.random() * (EEL_LURK_TIME[1] - EEL_LURK_TIME[0]));
     this.wanderGoal = underBlockSpot(world, this.band) ?? {
       x: s.x + (Math.random() - 0.5) * 20, z: s.z + (Math.random() - 0.5) * 20,
-      y: this.band.bottom + 4 + Math.random() * Math.max(1, this.bandTop(world, s.x, s.z) - this.band.bottom - 8) };
+      y: this.band.bottom + 4 + Math.random() * Math.max(1, Math.min(this.bandTop(world, s.x, s.z), playArea(world).ceiling) - this.band.bottom - 8) };
     return this.wanderGoal;
   }
 
-  // After a chase it retraces its way back down; otherwise it wanders.
+  // After a chase it retraces its way back down; otherwise it wanders. Caught
+  // over an island (in a pit on top, say) with no way back, it finds one: the
+  // nearest open column down to the void (escapeRoute).
   returnGoal(world, tick) {
     const s = this.state;
-    while (this.escapeTrail.length && Math.hypot(s.x - this.escapeTrail.at(-1).x,
-      s.y - this.escapeTrail.at(-1).y, s.z - this.escapeTrail.at(-1).z) < 1) this.escapeTrail.pop();
+    if (!this.escapeTrail.length && tick >= (this.escapeCheckTick ?? 0) && this.overTerrain(world)) {
+      this.escapeCheckTick = tick + TICK_RATE * 2;
+      const route = this.escapeRoute(world);
+      if (route) { this.escapeTrail = route.reverse(); this.wanderGoal = null; }
+    }
+    const c = this.center();
+    while (this.escapeTrail.length && Math.hypot(c.x - this.escapeTrail.at(-1).x,
+      c.y - this.escapeTrail.at(-1).y, c.z - this.escapeTrail.at(-1).z) < 1) this.escapeTrail.pop();
     if (this.escapeTrail.length) return this.escapeTrail.at(-1);
     return this.wander(world, tick);
+  }
+
+  // Natural terrain somewhere below it in its column: it's over an island,
+  // not over the void.
+  overTerrain(world) {
+    const s = this.state;
+    return world.naturalTerrainBetween(s.x, s.z, world.minY, s.y - 0.5);
+  }
+  // The way out: breadth-first through cells it fits in (up to
+  // ESCAPE_CELLS) to the nearest cell that is either over open void or up
+  // level with the terrain around it (out of the pit); from there, straight
+  // to the nearest edge of the island and down past it. Points, or null.
+  escapeRoute(world) {
+    const s = this.state, start = { x: Math.floor(s.x), y: Math.floor(s.y), z: Math.floor(s.z) };
+    const id = (p) => `${p.x},${p.y},${p.z}`, parent = new Map([[id(start), null]]), queue = [start];
+    const terrainBelow = (x, z, y) => world.naturalTerrainBetween(x + 0.5, z + 0.5, world.minY, y);
+    const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+    const level = (p) => DIRS.every(([dx, dz]) => !world.naturalTerrainBetween(p.x + dx + 0.5, p.z + dz + 0.5, p.y, p.y + 1));
+    for (let i = 0; i < queue.length && queue.length < ESCAPE_CELLS; i++) {
+      const p = queue[i], open = !terrainBelow(p.x, p.z, p.y);
+      if (open || level(p)) {
+        const path = [];
+        // Swim goals are its body's center: the middle of each cell.
+        for (let k = id(p); k; k = parent.get(k)) { const [x, y, z] = k.split(',').map(Number); path.unshift({ x: x + 0.5, y: y + 0.5, z: z + 0.5 }); }
+        if (!open) {
+          // The nearest edge in one of eight directions, a block past it.
+          let best = null;
+          for (const [dx, dz] of DIRS) for (let d = 1; d <= ESCAPE_REACH; d++) {
+            if (terrainBelow(p.x + dx * d, p.z + dz * d, p.y)) continue;
+            if (!best || d < best.d) best = { d, dx, dz };
+            break;
+          }
+          if (!best) return null;
+          // A block higher first, so it clears the rim before it heads out.
+          const d = best.d + 1;
+          path.push({ x: p.x + 0.5, y: p.y + 1.5, z: p.z + 0.5 },
+            { x: p.x + best.dx * d + 0.5, y: p.y + 1.5, z: p.z + best.dz * d + 0.5 });
+        }
+        const last = path.at(-1);
+        path.push({ ...last, y: last.y - 6 });
+        return path.slice(1);
+      }
+      for (const [dx, dy, dz] of [[0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]]) {
+        const n = { x: p.x + dx, y: p.y + dy, z: p.z + dz }, k = id(n);
+        if (parent.has(k) || !this.clear(world, n.x + 0.5, n.y, n.z + 0.5)) continue;
+        parent.set(k, id(p)); queue.push(n);
+      }
+    }
+    return null;
   }
 
   clear(world, x, y, z) {

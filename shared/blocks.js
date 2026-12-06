@@ -328,8 +328,14 @@ define(BLOCK.AIR, 'air', { solid: false, transparent: true, color: 0x000000, bre
 define(BLOCK.GRASS, 'grass', { color: WORLD_LOOK.grass, breakTime: 0.6, drops: BLOCK.DIRT });
 define(BLOCK.DIRT, 'dirt', { color: 0x8a5a36, breakTime: 0.5 });
 define(BLOCK.STONE, 'stone', { color: 0x8a8a8a, hardness: 2, breakTime: 1.5 });
-define(BLOCK.GOBLIN_BRICKS, 'goblin bricks', { color: 0x657258, hardness: GOBLIN_GEN.brickHardness, breakTime: GOBLIN_GEN.brickBreakTime });
-for (const id of FACED[BLOCK.POISON_TRAP]) define(id, 'hidden poison shooter', { color: 0x657258, hardness: GOBLIN_GEN.brickHardness, breakTime: GOBLIN_GEN.brickBreakTime, drops: BLOCK.GOBLIN_BRICKS });
+// Goblin bricks can't be destroyed for now: no tool mines them and no blast
+// breaks them (goblins build and repair with world.setBlock). The hidden
+// poison shooter is disguised as one, so it's just as tough. Creative "break
+// anything" still removes them.
+define(BLOCK.GOBLIN_BRICKS, 'goblin bricks', { color: 0x657258, breakable: false, hardness: Infinity,
+  breakTime: GOBLIN_GEN.brickBreakTime, blastResistance: Infinity });
+for (const id of FACED[BLOCK.POISON_TRAP]) define(id, 'hidden poison shooter', { color: 0x657258, breakable: false, hardness: Infinity,
+  breakTime: GOBLIN_GEN.brickBreakTime, blastResistance: Infinity, drops: BLOCK.GOBLIN_BRICKS });
 define(BLOCK.QUARRY_STONE, 'quarry stone', { color: 0x343b42, hardness: 8, breakTime: 4 });
 define(BLOCK.STONE_BRICKS, 'stone bricks', { color: 0x92918d, hardness: METALS.hardness.ironTierBlocks, breakTime: 1.5,
   blastResistance: REINFORCED_WALL.stoneBrickBlastResistance });

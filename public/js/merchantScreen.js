@@ -83,11 +83,13 @@ export class MerchantScreen {
     buy.append(el('h2', '', 'Buy from him'));
     for (const o of d.sells) {
       const def = getItemDef(o.item), soldOut = o.left === 0;
-      const note = o.left === null ? '' : soldOut ? 'Sold out today' : `${o.left} left today`;
+      // Progression goods wait until the team has found some itself.
+      const note = o.locked ? "Your team hasn't found this yet"
+        : o.left === null ? '' : soldOut ? 'Sold out today' : `${o.left} left today`;
       const b = button('Buy', (e) => this.send('buy', { offer: o.id, times: e.shiftKey ? Math.min(5, o.left ?? 5) : 1 }),
         'Shift-click buys 5');
-      b.disabled = soldOut || coins < o.coins;
-      buy.append(this.row(o.item, o.count, def.name, o.coins, [b], note, soldOut ? 'sold-out' : ''));
+      b.disabled = o.locked || soldOut || coins < o.coins;
+      buy.append(this.row(o.item, o.count, def.name, o.coins, [b], note, o.locked || soldOut ? 'sold-out' : ''));
     }
     // Baby monkeys.
     const baby = el('div', 'merchant-row baby');

@@ -64,6 +64,8 @@ export class Input {
       if (!this.locked) return;
       if (e.button === 0) this.primaryDown = this.attackPressed = true;
       if (e.button === 2) this.placePressed = this.secondaryDown = true;
+      // Middle click: creative pick block (main.js); no autoscroll.
+      if (e.button === 1) { e.preventDefault(); this.onMiddleClick?.(); }
     });
     document.addEventListener('contextmenu', (e) => {
       if (this.locked) e.preventDefault();

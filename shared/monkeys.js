@@ -79,7 +79,7 @@ export const MONKEY_NAMES=['Mango','Pip','Coco','Bongo','Peanut','Nori','Mochi',
 export const MONKEY_GAMES=['simon','memory','cups'];
 export const defaultMonkeyConfig=()=>({role:'idle',sources:[],dests:[],sites:[],blocks:[],cornerA:null,cornerB:null,home:null,
   quarry:{shape:'box',axis:'down',depth:4,radius:3,returnAt:32},radius:C.defaultRadius,filter:{mode:'blacklist',items:[]},
-  waypoints:[],post:null,workbench:null,recipe:null,collect:true,destSlots:{},fishSpot:null,castDir:0});
+  waypoints:[],post:null,workbench:null,recipe:null,collect:true,surplus:'discard',destSlots:{},destFilters:{},fishSpot:null,castDir:0});
 export function monkeyFilter(config,item) {
   const included=config.filter.items.includes(item);
   return config.filter.mode==='whitelist'?included:!included;

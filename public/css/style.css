@@ -862,6 +862,9 @@ body.dead canvas {
 }
 
 .inv .slot,
+.monkey-pack .slot,
+.monkey-gear-slot .slot,
+.monkey-filter .slot,
 #inv-cursor {
   position: relative;
   width: var(--slot);
@@ -1217,12 +1220,9 @@ body.loading-world #status { font-size: 1.65em; }
 .monkey-inventory { display:grid; grid-template-columns:repeat(9,var(--slot)); gap:4px; margin:10px 0; --slot:min(48px,7vw); }
 .monkey-inventory .slot { padding:0; }
 .monkey-actions { margin-top:6px; }
-/* Hover descriptions: anything with data-tip in the monkey panel. */
-.monkey-panel [data-tip] { position:relative; }
-.monkey-panel [data-tip]:hover::after { content:attr(data-tip); position:absolute; left:0; top:100%; z-index:20; margin-top:4px;
-  width:max-content; max-width:320px; padding:6px 9px; background:#11171bf2; color:#eef; font-size:12px; line-height:1.35;
-  border:1px solid #5a6a74; border-radius:4px; white-space:normal; pointer-events:none; text-align:left; font-weight:normal; }
-.monkey-panel .monkey-field:hover::after, .monkey-panel .monkey-filter-row:hover::after { left:auto; right:0; }
+/* Hover descriptions: any [data-tip] element shows one floating popup
+   (public/js/hoverTips.js), drawn over everything so panels can't clip it. */
+.hover-tip { max-width: min(320px, calc(100vw - 20px)); font-size: 12px; }
 #pick-hint { position:fixed; left:50%; top:calc(50% + 30px); transform:translateX(-50%); padding:5px 10px; border-radius:4px;
   background:#172026d0; color:#fff; font-size:13px; text-shadow:1px 1px #000; white-space:nowrap; pointer-events:none; }
 #pick-hint[hidden] { display:none; }
@@ -1244,10 +1244,11 @@ body.loading-world #status { font-size: 1.65em; }
 .monkey-baby-bar { height:10px; background:#0006; border-radius:5px; overflow:hidden; }
 .monkey-baby-bar .fill { height:100%; background:linear-gradient(90deg,#8fd18a,#ffd884); width:0; }
 .monkey-baby-time { display:block; margin-top:4px; color:#ffd884; font-size:13px; }
-.monkey-recipe, .monkey-collect, .monkey-slot-row { display:flex; align-items:center; gap:8px; padding:4px 6px; background:#0003; border-radius:4px; }
+.monkey-recipe, .monkey-collect, .monkey-surplus, .monkey-slot-row { display:flex; align-items:center; gap:8px; padding:4px 6px; background:#0003; border-radius:4px; }
 .monkey-recipe select { flex:1; min-width:0; }
 .monkey-slot-row { padding-left:24px; font-size:13px; }
 .monkey-slot-row span { flex:1; color:#cfd6dc; }
+.monkey-dest-filter .monkey-filter { flex:0 0 auto; }
 
 /* Machine screens (machinePanels.js): one layout for every machine. */
 .inv-machine { width: calc(var(--slot) * 8); display: flex; flex-direction: column; gap: 6px; font-size: 0.92em; }

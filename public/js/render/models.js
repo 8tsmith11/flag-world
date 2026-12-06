@@ -440,6 +440,9 @@ export function animateCow(model, dt, speed) {
 // decides when it breathes and which players the cone hits.
 export function createDragonModel() {
   const group = new THREE.Group();
+  // Heading first, then pitch about its own wing axis (not the world's X),
+  // so a dive tips the nose down whichever way it faces.
+  group.rotation.order = 'YXZ';
   const scales = lambert(0x923d35), dark = lambert(0x582d2a);
   const belly = lambert(0xb88056), horn = lambert(0xe8d6ad);
   const body = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), scales);
@@ -669,11 +672,12 @@ export function createEelModel() {
 }
 
 // Per frame, with the head's world position (the group's position), yaw and pitch.
-export function animateEel(model, dt, yaw, pitch, coiling = false, night = false) {
+// flash: the hurt tint (a color) while it flashes, which wins over its glow.
+export function animateEel(model, dt, yaw, pitch, coiling = false, night = false, flash = null) {
   const eel = model.userData.eel;
   eel.time += dt;
-  eel.skin.emissive.setHex(coiling ? 0x7442a5 : night ? 0x15142a : 0x080611);
-  eel.belly.emissive.setHex(coiling ? 0x8b5bb7 : night ? 0x201840 : 0x0d0820);
+  eel.skin.emissive.setHex(flash ?? (coiling ? 0x7442a5 : night ? 0x15142a : 0x080611));
+  eel.belly.emissive.setHex(flash ?? (coiling ? 0x8b5bb7 : night ? 0x201840 : 0x0d0820));
   const p = model.position;
   const head = new THREE.Vector3(p.x, p.y + 0.4, p.z);
   const trail = eel.trail;
@@ -997,17 +1001,8 @@ export function setHandItem(hand, item) {
   }
   if (item === null) return;
   const model = createItemModel(item, 0.2);
-  // Tools are modeled along +Y (handle or grip at the bottom). Tip that forward
-  // to the hand's -Z, out of the fist. A hammer also turns a quarter-turn about
-  // its own handle first (Y is applied before X), so the head's striking face,
-  // not its side, faces the way it swings. Blocks just sit in the fist.
   const tool = getItemDef(item).tool;
-  if (tool === 'hammer') model.rotation.set(-Math.PI / 2, Math.PI / 2, 0);
-  else if (tool === 'sword' || tool === 'iceSword' || tool === 'windAxe') {
-    // Roll around the forward axis after tipping the grip toward -Z.
-    // ZYX keeps the blade tip forward while presenting its edge vertically.
-    model.rotation.set(-Math.PI / 2, 0, Math.PI / 2, 'ZYX');
-  }
+  if (poseHeldTool(model, item)) { /* a hammer or blade, turned to swing */ }
   else if (tool === 'crossbow') {
     model.scale.setScalar(1.25);
     model.position.set(0, 0.07, -0.15);
@@ -1029,8 +1024,32 @@ export function setHandItem(hand, item) {
     if (hand.userData.firstPerson) { model.rotation.x = -Math.PI / 2; model.position.set(0, 0.08, -0.1); }
     else { model.rotation.y = Math.PI / 2; model.position.set(0, -0.2, -0.13); }
   }
-  else model.position.set(0, -0.1, -0.05);
+  else if (getItemDef(item).block === null) {
+    // Other 3D items (orbs, buckets, armor, eggs...) are built from the bottom
+    // up and would swallow the fist: centre them on it and push them out
+    // along the hand's -Z until their back face sits just in front of it.
+    const bounds = new THREE.Box3().setFromObject(model);
+    model.position.set(-(bounds.min.x + bounds.max.x) / 2, -(bounds.min.y + bounds.max.y) / 2,
+      -FIST_SIZE / 2 - 0.01 - bounds.max.z);
+  }
+  else model.position.set(0, -0.1, -0.05); // a block: the cube hides the fist
   hand.add(model);
+}
+
+// Hammers and blades in a hand (the player's or a monkey's; both hands have
+// the forearm along -Y). Tools are modeled along +Y (handle or grip at the
+// bottom): tip that forward to the hand's -Z, out of the fist. A hammer also
+// turns a quarter-turn about its own handle first (Y is applied before X), so
+// the head's striking face, not its side, faces the way it swings; blades roll
+// around the forward axis after tipping (ZYX) to present their edge
+// vertically. True if `item` is one of these.
+export function poseHeldTool(model, item) {
+  const tool = getItemDef(item).tool;
+  if (tool === 'hammer') model.rotation.set(-Math.PI / 2, Math.PI / 2, 0);
+  else if (tool === 'sword' || tool === 'iceSword' || tool === 'windAxe')
+    model.rotation.set(-Math.PI / 2, 0, Math.PI / 2, 'ZYX');
+  else return false;
+  return true;
 }
 
 // Third-person player. Faces -Z; the whole group turns with yaw.

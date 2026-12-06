@@ -437,7 +437,7 @@ export const ELEMENTAL = {
   blockIds: { lava: 136, lavaFlow1: 137, lavaFlow3: 139, basalt: 140,
     ash: 141, magma: 142, snow: 143, packedIce: 144, ice: 145, cobble: 146,
     basaltBricks: 147, chiseledBasalt: 148, firePortal: 149, obsidian: 150 },
-  itemIds: { lavaBucket: 320, ancientFireMonkeyEgg: 321, dragonCrown: 322, dragonHeart: 323 },
+  itemIds: { lavaBucket: 320, ancientFireMonkeyEgg: 321, dragonCrown: 322, dragonHeart: 323, ancientIceMonkeyEgg: 343 },
   blocks: { basaltHardness:3, ashBreakTime:0.5, magmaHardness:3,
     snowBreakTime:0.5, packedIceHardness:2, iceHardness:1,
     cobbleHardness:2, rockBreakTime:1.5, iceBreakTime:0.7 },
@@ -447,16 +447,29 @@ export const ELEMENTAL = {
   radius: { small: 25, medium: 30, large: 35 },
   angleSalt: 0x6f273ab1, terrainSalt: 0x4b5e1a27,
   separation: 16, surfaceBelowCenter: 64,
-  depth: 13, rimDepth: 3, edgeJitter: 0.08, surfaceVariation: 2,
-  templeSize: 21, templeFlatY: 0,
-  ashDepth: 3, surfaceBasaltChance: 0.28, magmaChance: 0.035,
+  // Outline: radius * (1 +- edgeJitter), waving over edgeScale blocks. The
+  // surface drops by up to rimDrop toward the edge, from rimStart of the
+  // radius out; the fire island eases into its flat temple site over
+  // templeBlend blocks.
+  depth: 13, rimDepth: 3, edgeJitter: 0.07, edgeScale: 14, rimStart: 0.6, rimDrop: 3,
+  templeSize: 21, templeFlatY: 0, templeBlend: 5,
+  // Ice: rolling snowfields (height over scale blocks, plus drifts) with
+  // packed-ice patches where the patch noise is above patchAbove.
+  iceTerrain: { scale: 26, height: 2.2, driftScale: 9, driftHeight: 0.8, patchScale: 11, patchAbove: 0.45 },
+  // Fire: ridged noise (ridge 0..1, peaking along ridges) for jagged but
+  // continuous rock: height (ridge^2 - ridgeBase) * ridgeHeight plus rough
+  // detail; basalt where ridge > basaltAbove, ash below it, magma along thin
+  // cracks (crackWidth) in the low ground (ridge < crackBelow).
+  fireTerrain: { ridgeScale: 15, ridgeHeight: 7, ridgeBase: 0.4, roughScale: 5, roughHeight: 1.2,
+    basaltAbove: 0.72, crackScale: 8, crackWidth: 0.07, crackBelow: 0.6 },
+  ashDepth: 3,
   spireCount: 12, spireHeight: [3, 9],
   spireDistance: [0.52, 0.82], poolDistance: [0.7, 0.86],
   lavaPools: 5, lavaPoolRadius: [2, 4], lavaFalls: 4,
   oreChance: 0.08, copperFraction: 0.55,
   lakeRadius: 7, lakeDepth: 2, lakeOffset: 0.5, glacierRadius: 10, glacierHeight: 13,
   glacierOffset: -0.25,
-  cavityRadius: 5, cavityHeight: 5, icePatchChance: 0.12,
+  cavityRadius: 5, cavityHeight: 5,
   waterFreezeSeconds: 5,
   lavaFlowDistance: 3, lavaTickPeriod: 9, lavaTickBudget: 240,
   lavaDamagePerSecond: 4, magmaDamagePerSecond: 1, dragonscaleLavaFactor: 0.5,
@@ -472,6 +485,12 @@ export const FIRE_TEMPLE = {
   portalWidth: 5, portalHeight: 7, portalZ: 13,
   throneZ: 6, pillarOffset: 5, pillarZ: [-6, -2, 2, 6],
   lavaChannelOffset: 5, entranceZ: -12,
+  // The front doorway (entranceWidth x entranceHeight, framed by chiseled
+  // columns and a lintel), the doorway through the back wall behind the
+  // throne (backDoorWidth x backDoorHeight) to the portal room, and a
+  // stepped roof roofSteps layers high over the hall and the portal room,
+  // with a magma lamp in the ceiling every lampSpacing blocks.
+  entranceWidth: 5, entranceHeight: 5, backDoorWidth: 3, backDoorHeight: 4, roofSteps: 4, lampSpacing: 4,
   teleportCooldownSeconds: 1.5,
 };
 export const DRAGON_ARENA = {
@@ -529,14 +548,29 @@ export const MONKEY_WORK = {
   // Reach (blocks, body center to block center) for breaking and harvesting;
   // climbs up or down walls of at most climbHeight, at climbSpeed blocks/s.
   reach: 4.5, climbHeight: 16, climbSpeed: 3, idleRecheckTicks: 40,
+  // It works from as close as it can stand: within workReach (blocks,
+  // body center to block center, sideways) of what it uses, unless the
+  // closest spot it can get to is farther (still within reach).
+  workReach: 2.2,
+  // A target it failed to get to (no path, stuck, out of reach) waits
+  // failBackoff[0] seconds before it tries again, doubling each time up to
+  // failBackoff[1]; a block changing nearby lets it try again at once.
+  failBackoff: [30, 300],
+  // Arm swing (ticks) for using things: chests, planting, picking up.
+  gestureTicks: 6,
   // A standing spot it couldn't path to is skipped this long; quarries scan
   // at most quarryScan cells per think and restart a finished pass after
   // quarryWrapTicks; farmers rescan their area every farmScanTicks.
   // Quarries of at most quickQuarryCells cells recheck every think.
   badSpotTicks: 200, quarryScan: 600, quarryWrapTicks: 200, quickQuarryCells: 64, farmScanTicks: 100,
-  // Farmers keep this many seeds per crop for replanting; lumberjacks chop
-  // connected wood up to treeRadius from the trunk (maxTreeBlocks at most).
-  seedReserve: 16, treeRadius: 8, maxTreeBlocks: 600,
+  // Farmers keep this many seeds per crop for replanting, lumberjacks this
+  // many saplings; with Seeds/Saplings: Discard the rest is deleted.
+  // Lumberjacks chop connected wood up to treeRadius from the trunk
+  // (maxTreeBlocks at most) and gather saplings within saplingReach of a site.
+  seedReserve: 16, saplingReserve: 2, saplingReach: 5, treeRadius: 8, maxTreeBlocks: 600,
+  // Courier and collector destinations can each list up to this many items
+  // they take (an empty list takes anything).
+  destFilterSize: 3,
   // Fisherman: bait it fetches at a time, and catches it carries before delivering.
   fishermanBait: 16, fishermanReturnAt: 1,
   box: { halfW: 0.4, height: 1.4 }, speed: 0.75, capacity: 16, inventorySize: 9,
@@ -585,7 +619,7 @@ export const GOBLIN_GEN = {
   innerMargin: 3, ladderSafetyMargin: 1, wallHeight: 4, gateClearance: 3,
   gatehouseDepth: 3, gatehouseHeight: 5, gatehousePostWidth: 1,
   roadLength: 12, postSpacing: 16, postWidth: 3, towerHeight: 8,
-  brickHardness: 8, brickBreakTime: 4,
+  brickBreakTime: 4, // bricks themselves are unbreakable (shared/blocks.js)
   loot: { shallow: 'houseCentral', middle: 'caveCentral', deep: 'dungeonCentral', best: 'roost' },
   map: { overviewStep: 4, margin: 4 },
 };
@@ -835,8 +869,8 @@ export const EXPLOSIVES = {
     // Blocks it breaks drop 40% of the time; it never destroys dropped items
     // (so it stays useful for killing things), only pushes them.
     dropChance: 0.4, itemStrength: 0 },
-  barrel: { fuseSeconds: 3, chainFuseSeconds: [0.5, 0.9], power: 9, blastRadius: 4.5, damage: 14,
-    damageRadius: 5.5, knockback: 1.8, craftGunpowder: 6, craftPlanks: 4, craftCopper: 1,
+  barrel: { fuseSeconds: 3, chainFuseSeconds: [0.5, 0.9], power: 9, blastRadius: 4.5, damage: 17.5,
+    damageRadius: 6.9, knockback: 2.25, craftGunpowder: 6, craftPlanks: 4, craftCopper: 1,
     // Lit, it becomes a moving entity (like primed TNT) that hops up by
     // `hop` blocks/s; a barrel lit by a blast is flung away from it at up to
     // `chainPush` blocks/s (and up by `chainLift`).

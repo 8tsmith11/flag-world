@@ -21,6 +21,7 @@ export const NPC_KIND = {
   ANCIENT_WATER_MONKEY: 'ancientWaterMonkey',
   ANCIENT_LIGHTNING_MONKEY: 'ancientLightningMonkey',
   ANCIENT_FIRE_MONKEY: 'ancientFireMonkey',
+  ANCIENT_ICE_MONKEY: 'ancientIceMonkey',
   SKY_MERCHANT: 'skyMerchant',
 };
 
@@ -51,6 +52,11 @@ export const NPC_DEFS = {
   },
   [NPC_KIND.ANCIENT_FIRE_MONKEY]: {
     name: 'Ancient Fire Monkey', model: 'gorilla', element: 'fire', box: NPC.ancientMonkey.box,
+    hp: null, behavior: 'restless', voice: 'ancientMonkey', dialogue: 'ancientMonkey',
+  },
+  // In the hollow inside the ice island's glacier.
+  [NPC_KIND.ANCIENT_ICE_MONKEY]: {
+    name: 'Ancient Ice Monkey', model: 'gorilla', element: 'ice', box: NPC.ancientMonkey.box,
     hp: null, behavior: 'restless', voice: 'ancientMonkey', dialogue: 'ancientMonkey',
   },
 };

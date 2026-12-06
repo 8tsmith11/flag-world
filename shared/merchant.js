@@ -41,7 +41,10 @@ export const MERCHANT_BUYS = [
 ];
 
 // What he sells: `count` of `item` for `coins`; `stock` (optional) is how
-// many times a day it can be bought.
+// many times a day it can be bought. `requires`: progression goods he only
+// sells a team once it has found one of these items itself (no buying your
+// way past a tech step). `rare`: loot-only gear he brings now and then, a
+// few a day from the rotation (rareOffers), one of each.
 export const MERCHANT_SELLS = [
   { id: 'wood', item: BLOCK.WOOD, count: 8, coins: 2 },
   { id: 'stone', item: BLOCK.STONE, count: 32, coins: 3 },
@@ -51,24 +54,44 @@ export const MERCHANT_SELLS = [
   // gives seeds back, so a farm never needs more.
   { id: 'sulfur_seeds', item: ITEM.SULFUR_SEEDS, count: 2, coins: 4, stock: 4 },
   { id: 'glass', item: BLOCK.GLASS, count: 4, coins: 2 },
-  { id: 'copper', item: ITEM.COPPER_INGOT, count: 2, coins: 3 },
-  { id: 'tin', item: ITEM.TIN_INGOT, count: 1, coins: 3, stock: 16 },
-  { id: 'iron', item: ITEM.IRON_INGOT, count: 1, coins: 5, stock: 12 },
+  { id: 'copper', item: ITEM.COPPER_INGOT, count: 2, coins: 3, requires: [ITEM.COPPER_INGOT, BLOCK.COPPER_ORE] },
+  { id: 'tin', item: ITEM.TIN_INGOT, count: 1, coins: 3, stock: 16, requires: [ITEM.TIN_INGOT, BLOCK.TIN_ORE] },
+  { id: 'iron', item: ITEM.IRON_INGOT, count: 1, coins: 5, stock: 12, requires: [ITEM.IRON_INGOT, BLOCK.IRON_ORE] },
   { id: 'leather', item: ITEM.LEATHER, count: 2, coins: 3 },
   { id: 'beef', item: ITEM.COOKED_BEEF, count: 2, coins: 3 },
   { id: 'torch', item: BLOCK.TORCH, count: 8, coins: 2 },
   { id: 'bow', item: ITEM.BOW, count: 1, coins: 6, stock: 2 },
   { id: 'leather_armor', item: ITEM.LEATHER_ARMOR, count: 1, coins: 8, stock: 2 },
-  { id: 'glider', item: ITEM.GLIDER, count: 1, coins: 12, stock: 1 },
+  { id: 'glider', item: ITEM.GLIDER, count: 1, coins: 12, stock: 1, rare: true },
   { id: 'rope', item: ITEM.ROPE_BUNDLE, count: 1, coins: 6, stock: 2 },
   { id: 'spyglass', item: ITEM.SPYGLASS, count: 1, coins: 20, stock: 1 },
-  { id: 'golden_beef', item: ITEM.GOLDEN_BEEF, count: 1, coins: 15, stock: 2 },
-  { id: 'rift_orb', item: ITEM.RIFT_ORB, count: 1, coins: 14, stock: 2 },
-  { id: 'crossbow', item: ITEM.CROSSBOW, count: 1, coins: 40, stock: 1 },
-  { id: 'grappling_hook', item: ITEM.GRAPPLING_HOOK, count: 1, coins: 35, stock: 1 },
-  { id: 'spring_boots', item: ITEM.SPRING_BOOTS, count: 1, coins: 45, stock: 1 },
+  { id: 'golden_beef', item: ITEM.GOLDEN_BEEF, count: 1, coins: 15, stock: 1, rare: true },
+  { id: 'rift_orb', item: ITEM.RIFT_ORB, count: 1, coins: 14, stock: 1, rare: true },
+  { id: 'crossbow', item: ITEM.CROSSBOW, count: 1, coins: 40, stock: 1, rare: true },
+  { id: 'grappling_hook', item: ITEM.GRAPPLING_HOOK, count: 1, coins: 35, stock: 1, rare: true },
+  { id: 'spring_boots', item: ITEM.SPRING_BOOTS, count: 1, coins: 45, stock: 1, rare: true },
 ];
 export const sellOffer = (id) => MERCHANT_SELLS.find((o) => o.id === id) ?? null;
+
+// How many rare offers he brings each day: [fewest, most].
+export const RARE_PER_DAY = [1, 2];
+// The ids of the rare offers he has on `day` (from the seed, so the same for
+// every team all day).
+export function rareOffers(seed, day) {
+  const rand = mulberry32((seed ^ Math.imul(day + 1, 0x2c1b3c6d)) >>> 0);
+  const pool = MERCHANT_SELLS.filter((o) => o.rare).map((o) => o.id);
+  for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+  const [lo, hi] = RARE_PER_DAY;
+  return new Set(pool.slice(0, lo + Math.floor(rand() * (hi - lo + 1))));
+}
+// What he offers a team on `day`: everyday goods plus that day's rare ones,
+// each marked `locked` while the team hasn't found a `requires` item
+// (`obtained`: a Set of item ids, TeamProgress).
+export function offersFor(seed, day, obtained) {
+  const rares = rareOffers(seed, day);
+  return MERCHANT_SELLS.filter((o) => !o.rare || rares.has(o.id))
+    .map((o) => ({ ...o, locked: !!o.requires && !o.requires.some((item) => obtained.has(item)) }));
+}
 
 // Crafted goods he may request (one of these may be chosen by the seed).
 // Nothing he sells is on the list.

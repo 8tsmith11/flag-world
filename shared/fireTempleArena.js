@@ -25,7 +25,7 @@ export function generateFireTemple(world) {
   const cx = Math.floor((area.x0 + area.x1) / 2), cz = Math.floor((area.z0 + area.z1) / 2), y = area.y;
   const x0 = cx - T.hallHalfWidth - 1, x1 = cx + T.hallHalfWidth + 1;
   const z0 = cz + T.entranceZ, z1 = cz + T.portalZ + 4;
-  const bounds = box(x0, y - 3, z0, x1, y + T.portalHeight + 2, z1);
+  const bounds = box(x0, y - 3, z0, x1, Math.max(y + T.portalHeight + 2, y + T.wallHeight + T.roofSteps), z1);
   if (world.structures.some(s => s.box && !(s.box.x1 < x0 || s.box.x0 > x1
     || s.box.z1 < z0 || s.box.z0 > z1 || s.box.y1 < bounds.y0 || s.box.y0 > bounds.y1)))
     throw new Error('Fire temple overlaps another structure');
@@ -36,13 +36,23 @@ export function generateFireTemple(world) {
     for (let yy = y + 1; yy <= bounds.y1; yy++) put(world, x, yy, z, BLOCK.AIR);
     put(world, x, y, z, BLOCK.BASALT_BRICKS);
   }
+  // Side walls with chiseled bands; the front wall has a wide doorway between
+  // chiseled columns under a lintel, the back wall a doorway behind the
+  // throne into the portal room.
+  const frontHalf = Math.floor(T.entranceWidth / 2), backHalf = Math.floor(T.backDoorWidth / 2);
   for (let z = cz + T.hallFront; z <= cz + T.hallBack; z++) {
     for (let yy = y + 1; yy <= y + T.wallHeight; yy++) {
       for (const x of [cx - T.hallHalfWidth, cx + T.hallHalfWidth])
-        put(world, x, yy, z, yy % 3 === 0 ? BLOCK.CHISELED_BASALT : BLOCK.BASALT_BRICKS);
-      if ((z === cz + T.hallFront || z === cz + T.hallBack))
-        for (let x = cx - T.hallHalfWidth; x <= cx + T.hallHalfWidth; x++)
-          if (Math.abs(x - cx) > 1 || yy > 4) put(world, x, yy, z, BLOCK.BASALT_BRICKS);
+        put(world, x, yy, z, (yy - y) % 3 === 0 ? BLOCK.CHISELED_BASALT : BLOCK.BASALT_BRICKS);
+      for (const [wallZ, half, height] of [[cz + T.hallFront, frontHalf, T.entranceHeight], [cz + T.hallBack, backHalf, T.backDoorHeight]]) {
+        if (z !== wallZ) continue;
+        for (let x = cx - T.hallHalfWidth; x <= cx + T.hallHalfWidth; x++) {
+          const dx = Math.abs(x - cx);
+          if (dx <= half && yy <= y + height) continue; // the doorway
+          const frame = dx === half + 1 && yy <= y + height + 1 || dx <= half + 1 && yy === y + height + 1;
+          put(world, x, yy, z, frame ? BLOCK.CHISELED_BASALT : BLOCK.BASALT_BRICKS);
+        }
+      }
     }
   }
   for (let z = cz + T.hallFront + 1; z < cz + T.sanctumFront; z++) {
@@ -75,6 +85,19 @@ export function generateFireTemple(world) {
       if (z === z1) for (let x = cx - T.hallHalfWidth; x <= cx + T.hallHalfWidth; x++)
         put(world, x, yy, z, BLOCK.BASALT_BRICKS);
     }
+  // A stepped roof over the hall and the portal room: each layer one block
+  // higher and two narrower, chiseled trim at the eaves, magma lamps down the
+  // ceiling's middle.
+  for (let step = 0; step < T.roofSteps; step++) {
+    const half = T.hallHalfWidth + 1 - step * 2, yy = y + T.wallHeight + 1 + step;
+    if (half < 1) break;
+    for (let z = cz + T.hallFront - (step === 0 ? 1 : 0); z <= z1; z++)
+      for (let x = cx - half; x <= cx + half; x++) {
+        const eave = step === 0 && (Math.abs(x - cx) === half || z === cz + T.hallFront - 1 || z === z1);
+        const lamp = step === 0 && x === cx && (z - (cz + T.hallFront)) % T.lampSpacing === 2;
+        put(world, x, yy, z, lamp ? BLOCK.MAGMA : eave ? BLOCK.CHISELED_BASALT : BLOCK.BASALT_BRICKS);
+      }
+  }
   const portal = portalFrame(world, cx, y, cz + T.portalZ);
   const sanctum = box(cx - T.hallHalfWidth, y, cz + T.sanctumFront,
     cx + T.hallHalfWidth, y + T.wallHeight, cz + T.hallBack);

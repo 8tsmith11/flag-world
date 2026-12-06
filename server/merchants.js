@@ -15,12 +15,12 @@
 // ship away crewless; he drops nothing, and a new merchant, with a new name
 // and look, comes the next morning. Valuable goods restock each morning.
 // Baby monkeys cost more for each one a team has bought, all match long.
-import { MERCHANT, MONKEY_DUTY, TICK_RATE, DAY_LENGTH, DAY_START } from '../shared/config.js';
+import { MERCHANT, MONKEY_DUTY, TICK_RATE } from '../shared/config.js';
 import { BLOCK, isSolid } from '../shared/blocks.js';
 import { ITEM, getItemDef } from '../shared/items.js';
 import { S2C, ENTITY_TYPE, TEAMS } from '../shared/protocol.js';
 import { NPC_KIND } from '../shared/npcs.js';
-import { buyList, MERCHANT_SELLS, sellOffer, babyPrice, checkDepotSite, dockBlocked, approachPath, pathPoint, dockPose, DOCK, DOCK_DIRS,
+import { buyList, offersFor, babyPrice, checkDepotSite, dockBlocked, approachPath, pathPoint, dockPose, DOCK, DOCK_DIRS,
   merchantLook } from '../shared/merchant.js';
 import { createPlayerState, playerFitsAt } from '../shared/physics.js';
 import { canStand } from './pathfind.js';
@@ -87,7 +87,7 @@ export class MerchantSystem {
     return this.teams.get(team);
   }
   appearance(r) { return ((this.game.seed >>> 0) * 31 + r.team * 1009 + r.generation * 7919) >>> 0; }
-  day() { return Math.floor(DAY_START + this.game.dayOffset + this.game.tick / (DAY_LENGTH * TICK_RATE)); }
+  day() { return Math.floor(this.game.clock()); }
   daytime() { const t = this.game.dayTime(); return t >= MERCHANT.arriveTime && t < MERCHANT.departTime; }
   depotContainer(r) { return r.depot ? this.game.world.tileEntities.get(key(r.depot)) ?? null : null; }
 
@@ -329,9 +329,12 @@ export class MerchantSystem {
   sendView(player, r, message = null) {
     this.game.send(player, { type: S2C.MERCHANT, open: true, id: r.merchant?.id ?? null, name: r.merchant?.name ?? 'Sky Merchant',
       team: r.team, present: r.phase === 'docked',
-      sells: MERCHANT_SELLS.map((o) => ({ ...o, left: o.stock === undefined ? null : Math.max(0, o.stock - (r.stock[o.id] ?? 0)) })),
+      sells: this.offers(r).map((o) => ({ ...o, left: o.stock === undefined ? null : Math.max(0, o.stock - (r.stock[o.id] ?? 0)) })),
       buys: this.buys, babyPrice: babyPrice(r.babies), babies: r.babies, ...(message ? { message } : {}) });
   }
+  // Today's offers for a team (offersFor): rare ones by the day, progression
+  // goods locked until the team has found them.
+  offers(r) { return offersFor(this.game.seed, this.day(), this.game.teamProgress?.of(r.team).obtained ?? new Set()); }
   closeViewers(team) {
     for (const p of this.game.players.values()) if (p.merchantViewing === team) {
       p.merchantViewing = null;
@@ -374,10 +377,11 @@ export class MerchantSystem {
     const times = Number.isInteger(msg.times) && msg.times >= 1 && msg.times <= 64 ? msg.times : 1;
     let error = null;
     if (msg.action === 'buy') {
-      const offer = sellOffer(msg.offer);
+      const offer = this.offers(r).find((o) => o.id === msg.offer);
       if (!offer) return;
       const left = offer.stock === undefined ? Infinity : offer.stock - (r.stock[offer.id] ?? 0);
-      if (left < times) error = left <= 0 ? 'He has sold out of that for today. More tomorrow morning.' : `He only has ${left} left today.`;
+      if (offer.locked) error = "Your team hasn't found that yet. Bring some back and I'll stock it for you.";
+      else if (left < times) error = left <= 0 ? 'He has sold out of that for today. More tomorrow morning.' : `He only has ${left} left today.`;
       else error = this.pay(player, offer.coins * times, [{ item: offer.item, count: offer.count * times }]);
       if (!error) {
         if (offer.stock !== undefined) r.stock[offer.id] = (r.stock[offer.id] ?? 0) + times;

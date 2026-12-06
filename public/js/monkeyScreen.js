@@ -4,9 +4,10 @@
 // Block selections happen in the world: choosing a field closes the panel
 // and enters selection mode (main.js drives input; outlines in
 // render/selectionOutlines.js). Left click selects, right click on a
-// selected block removes it, E (or Esc) goes back to the panel. After a pick the
-// mode moves on by itself: a list stays on that list unless the next field
-// is still empty, a single field moves to the next empty one or returns.
+// selected block removes it. A list stays selected until it's full; a single
+// field (or a list that just filled up) moves on to the next field that's
+// still empty, or back to the panel. E (or Enter) moves on the same way at
+// any time; Esc goes straight back to the panel.
 import { C2S, TEAMS } from '/shared/protocol.js';
 import { MONKEY_WORK as C, INVENTORY_SIZE, HOTBAR_SIZE } from '/shared/config.js';
 import { MONKEY_ROLES, ROLE_INFO, MONKEY_FIELDS, QUARRY_OPTIONS, CAST_DIRECTIONS, monkeyFields, fieldName, quarryCells,
@@ -181,9 +182,11 @@ export class MonkeyScreen {
     if(d.role==='craftsman')this.details.append(this.recipeRow());
     if(d.role==='fisherman')this.details.append(this.castRow());
     if(GATHERING_ROLES.includes(d.role))this.details.append(this.collectRow());
+    if(d.role==='lumberjack'||d.role==='farmer')this.details.append(this.surplusRow());
     for(const field of [...monkeyFields(d),'home']) {
       this.details.append(this.fieldRow(field));
       if(field==='dests')for(const row of this.slotRows())this.details.append(row);
+      if(field==='dests'&&(d.role==='courier'||d.role==='collector'))for(const row of this.destFilterRows())this.details.append(row);
     }
     if(d.role!=='idle'&&d.role!=='guard'&&d.role!=='lookout'&&d.role!=='craftsman')this.details.append(this.filterRow());
     this.disableForeign();
@@ -234,6 +237,45 @@ export class MonkeyScreen {
     const box=element('input','');box.type='checkbox';box.checked=d.collect!==false;
     box.onchange=()=>{d.collect=box.checked;if(!d.collect)d.dests=d.dests;this.renderDraft();this.saveDraft();};
     label.append(box,document.createTextNode(' Collect drops'));return label;
+  }
+  // Lumberjacks and farmers: what happens to saplings or seeds beyond the
+  // few it keeps for replanting.
+  surplusRow() {
+    const d=this.draft,lumber=d.role==='lumberjack',label=element('label','monkey-surplus',lumber?'Saplings':'Seeds');
+    const kept=lumber?C.saplingReserve:C.seedReserve;
+    label.dataset.tip=`It always keeps ${kept} ${lumber?'saplings':'seeds of each crop'} to replant with. Deliver: it carries the rest to its destinations like anything else. Discard: the rest are thrown away as it gathers them.`;
+    const select=element('select','');
+    for(const [value,text]of [['deliver','Deliver'],['discard','Discard']]){const o=element('option','',text);o.value=value;select.append(o);}
+    select.value=d.surplus??'discard';
+    select.onchange=()=>{d.surplus=select.value;this.saveDraft();};
+    label.append(select);return label;
+  }
+  // Couriers and collectors: up to destFilterSize items per destination.
+  // Items go to the destinations that list them; destinations with no list
+  // take everything else.
+  destFilterRows() {
+    const d=this.draft,rows=[];
+    d.destFilters??={};
+    for(const p of d.dests) {
+      const k=`${p.x},${p.y},${p.z}`,list=d.destFilters[k]??[],row=element('div','monkey-slot-row monkey-dest-filter');
+      row.dataset.tip='Items this destination gets: hold an item on your cursor and click a slot to add its type; click a slot with an empty cursor to clear it. Items no destination lists go to the ones with nothing listed. Empty everywhere: it delivers to each in turn.';
+      const name=getBlockDef(this.blockAt?.(p)??0).name;
+      row.append(element('span','',`↳ ${name} at ${p.x}, ${p.y}, ${p.z}`));
+      const grid=element('div','monkey-filter');
+      for(let i=0;i<C.destFilterSize;i++) {
+        const cell=button('',()=>{
+          if(!this.data.editable)return;
+          const item=this.inventory.cursor?.item,next=[...list];
+          if(item){if(next.includes(item))return;if(i<next.length)next[i]=item;else next.push(item);}
+          else if(i<next.length)next.splice(i,1);
+          if(next.length)d.destFilters[k]=next;else delete d.destFilters[k];
+          this.renderDraft();this.saveDraft();
+        });
+        cell.className='slot';renderStack(cell,list[i]?{item:list[i],count:1}:null);grid.append(cell);
+      }
+      row.append(grid);rows.push(row);
+    }
+    return rows;
   }
   // A slot choice for each destination machine that has more than one kind
   // of input slot (furnace, alloy furnace).
@@ -347,8 +389,22 @@ export class MonkeyScreen {
   }
   pickPrompt() {
     const info=MONKEY_FIELDS[this.picking],d=this.draft,name=fieldName(d,this.picking);
-    const n=info.list?` (${d[this.picking].length}/${info.max})`:'';
-    return `Selecting ${name}${n}: left click a block${info.list?' · right click a selected one to remove it':''} · E when done`;
+    const n=info.list?` (${d[this.picking].length}/${info.max})`:'',next=this.nextField();
+    return `Selecting ${name}${n}: left click a block${info.list?' · right click a selected one to remove it':''}`
+      +(next?` · E: next (${fieldName(d,next)})`:' · E when done')+' · Esc: back to panel';
+  }
+  // The first field after the one being selected that's still empty, or null.
+  nextField() {
+    const d=this.draft,order=monkeyFields(d),at=order.indexOf(this.picking);
+    if(at<0)return null;
+    return order.slice(at+1).find(f=>MONKEY_FIELDS[f].list?!d[f].length:!d[f])??null;
+  }
+  // E or Enter while selecting: on to the next empty field, or back to the panel.
+  nextPick() {
+    if(!this.picking)return;
+    const next=this.nextField();
+    if(!next){this.finishPick();return;}
+    this.picking=next;this.onPickChanged?.(this.pickPrompt());
   }
   // Left click on a block while selecting.
   choose(p) {
@@ -358,11 +414,10 @@ export class MonkeyScreen {
       d[field].push(point);
     } else d[field]=point;
     this.saveDraft();
-    // Next: the first empty field after this one; a list otherwise keeps going.
-    const order=monkeyFields(d),next=order.slice(order.indexOf(field)+1).find(f=>MONKEY_FIELDS[f].list?!d[f].length:!d[f]);
-    if(next)this.picking=next;
-    else if(!info.list||d[field].length>=info.max){this.finishPick();return;}
-    this.onPickChanged?.(this.pickPrompt());
+    // A list keeps going until it's full; then (or after a single field) on
+    // to the next empty field.
+    if(info.list&&d[field].length<info.max){this.onPickChanged?.(this.pickPrompt());return;}
+    this.nextPick();
   }
   // Right click on a block while selecting: removes it from the current list
   // (or any field it's selected in).

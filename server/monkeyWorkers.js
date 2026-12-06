@@ -22,7 +22,7 @@ import { breakingStats } from '../shared/tools.js';
 import { MONKEY_WORK as C, TICK_RATE, TICK_DT } from '../shared/config.js';
 import { NPC_KIND } from '../shared/npcs.js';
 import { MONKEY_ROLES, MONKEY_NAMES, MONKEY_FIELDS, defaultMonkeyConfig, monkeyFilter, monkeyRange,
-  quarryCells, farmBox, QUARRY_OPTIONS, GATHERING_ROLES, SLOT_OPTIONS } from '../shared/monkeys.js';
+  quarryCells, farmBox, QUARRY_OPTIONS, GATHERING_ROLES, SLOT_OPTIONS, MONKEY_GAMES } from '../shared/monkeys.js';
 import { getRecipe } from '../shared/recipes.js';
 import { MONKEY_DUTY as D, ITEM_POP_SPEED, ITEM_PICKUP_DELAY } from '../shared/config.js';
 import { guardTick, guardPatrol, lookoutWatch, holdsWeapon } from './monkeyGuard.js';
@@ -51,6 +51,9 @@ export class WorkMonkey extends Npc {
     this.gear=[null,null];
     this.path=[];this.pathKey=null;this.stuck=0;this.status='Wild';
     this.task=null;this.badSpots=new Map();this.destIndex=0;this.sourceIndex=0;
+    // Target key -> { until, count, what }: what it failed to get to, and
+    // when it may try again (MonkeyWorkers.failedAt).
+    this.failed=new Map();
     this.quarry={cells:null,index:0,signature:null,wrapAt:0,done:false};
     // Farmland cell key -> crop kind last seen growing there.
     this.cropMemory=new Map();this.farmScan=null;
@@ -172,9 +175,16 @@ export class MonkeyWorkers {
     }
   }
   // A block changed: cached routes through it are dropped.
+  // Targets it gave up on near the change may be reachable now: try again.
   changed(x,y,z) {
-    for(const m of this.game.npcs.values())if(m instanceof WorkMonkey&&m.routeBounds&&inside(m.routeBounds,{x,y,z})) {
-      m.path=[];m.pathKey=null;m.routeBounds=null;
+    for(const m of this.game.npcs.values()) {
+      if(!(m instanceof WorkMonkey))continue;
+      if(m.routeBounds&&inside(m.routeBounds,{x,y,z})){m.path=[];m.pathKey=null;m.routeBounds=null;}
+      if(!m.failed.size)continue;
+      for(const k of m.failed.keys()) {
+        const [fx,fy,fz]=k.split(',').map(Number);
+        if(Math.abs(fx-x)<=3&&Math.abs(fy-y)<=3&&Math.abs(fz-z)<=3){m.failed.delete(k);m.idleUntil=0;}
+      }
     }
   }
   send(player,monkey,data) {this.game.send(player,{type:S2C.MONKEY,id:monkey.id,name:monkey.name,team:monkey.team,...data});}
@@ -194,7 +204,10 @@ export class MonkeyWorkers {
     if([...this.sessions.values()].some(s=>s.monkey===m)) {
       this.send(player,m,{mode:'result',won:false,message:'The monkey is playing with someone else. Try again shortly.'});return;
     }
-    const s=new MonkeyTaming(this.nextSession++,m,player,this.game.tick,this.random);
+    // A wild monkey keeps the game it first picked (closing the screen or
+    // losing doesn't reroll it); only the round's contents are new each try.
+    m.tameGame??=MONKEY_GAMES[Math.floor(this.random()*MONKEY_GAMES.length)];
+    const s=new MonkeyTaming(this.nextSession++,m,player,this.game.tick,this.random,m.tameGame);
     this.sessions.set(player.id,s);this.send(player,m,{mode:'tame',...s.view(this.game.tick)});
     this.sound(player,m,'grunt','The monkey invites you to play.');
   }
@@ -230,7 +243,7 @@ export class MonkeyWorkers {
   applyConfig(m,config) {
     const was=JSON.stringify(m.config);
     m.config=config;m.revision++;
-    if(was!==JSON.stringify(config)){this.dropTask(m);m.quarry.signature=null;m.farmScan=null;m.idleUntil=0;m.badSpots.clear();
+    if(was!==JSON.stringify(config)){this.dropTask(m);m.quarry.signature=null;m.farmScan=null;m.idleUntil=0;m.badSpots.clear();m.failed.clear();
       m.target=null;m.patrolIndex=0;m.drawTicks=0;}
     m.status='Ready';this.viewAll(m);
     if(config.role!=='idle')this.game.teamProgress?.event(m.team,`role:${config.role}`);
@@ -313,6 +326,7 @@ export class MonkeyWorkers {
     for(const f of ['cornerA','cornerB','home','post','workbench','fishSpot'])if(input[f]&&!this.position(input[f]))return null;
     if(input.castDir!==undefined&&!int(input.castDir,0,3))return null;
     if(input.collect!==undefined&&typeof input.collect!=='boolean')return null;
+    if(input.surplus!==undefined&&!['deliver','discard'].includes(input.surplus))return null;
     const recipe=input.recipe===null||input.recipe===undefined?null:getRecipe(input.recipe);
     if(input.recipe!==null&&input.recipe!==undefined&&(!recipe||recipe.creative))return null;
     // A slot choice per destination, only where that machine offers one.
@@ -322,12 +336,23 @@ export class MonkeyWorkers {
       const mode=input.destSlots?.[key(d)],options=SLOT_OPTIONS[this.container(d)?.kind];
       if(mode&&mode!=='auto'&&options?.includes(mode))destSlots[key(d)]=mode;
     }
+    // Up to destFilterSize items per destination (couriers and collectors
+    // route by them); empty lists are dropped.
+    const destFilters={};
+    if(input.destFilters!==undefined&&(typeof input.destFilters!=='object'||input.destFilters===null))return null;
+    for(const d of dests) {
+      const list=input.destFilters?.[key(d)];
+      if(list===undefined)continue;
+      if(!Array.isArray(list)||list.length>C.destFilterSize||list.some(id=>!items.has(id)||id===BLOCK.AIR))return null;
+      if(list.length)destFilters[key(d)]=[...new Set(list)];
+    }
     const config={role:input.role,sources,dests,blocks,home:this.position(input.home),
       cornerA:this.position(input.cornerA),cornerB:this.position(input.cornerB),
       quarry:{shape:q.shape,axis:q.axis,depth:q.depth,radius:q.radius,returnAt:q.returnAt},
       radius:input.radius,filter:{mode:input.filter.mode,items:[...new Set(input.filter.items)]},sites:[],
       waypoints,post:this.position(input.post),workbench:this.position(input.workbench),recipe:recipe?.id??null,
-      collect:input.collect!==false,destSlots,fishSpot:this.position(input.fishSpot),castDir:input.castDir??0};
+      collect:input.collect!==false,surplus:input.surplus??'discard',destSlots,destFilters,
+      fishSpot:this.position(input.fishSpot),castDir:input.castDir??0};
     // A soil selection marks the cell above it (where the sapling goes).
     for(const pos of sites) {
       const site=[BLOCK.GRASS,BLOCK.DIRT].includes(this.game.world.getBlock(pos.x,pos.y,pos.z))?{...pos,y:pos.y+1}:pos;
@@ -378,17 +403,34 @@ export class MonkeyWorkers {
   // What a gathering monkey gets from a block or crop at p: kept (Collect
   // drops on), or left on the ground there for collectors and players. With
   // Collect drops off it still keeps the saplings or seeds it replants with.
+  // Surplus seeds or saplings (past the reserve) with Seeds/Saplings: Discard
+  // are deleted on the spot instead.
   gathered(m,stack,p) {
-    if(this.collects(m)){this.store(m,stack);return;}
     const keep=Math.max(0,Math.min(stack.count,this.reserve(m,stack.item)-m.count(i=>i===stack.item)));
+    if(this.discards(m,stack.item)){if(keep)this.store(m,{...stack,count:keep});return;}
+    if(this.collects(m)){this.store(m,stack);return;}
     if(keep)this.store(m,{...stack,count:keep});
     if(stack.count>keep)this.game.dropAt?.(stack.item,p.x,p.y,p.z,stack.count-keep,stack.mods??null);
+  }
+  // A lumberjack's saplings or a farmer's seeds.
+  surplusItem(m,item) {
+    return m.config.role==='lumberjack'&&item===ITEM.TREE_SEED||m.config.role==='farmer'&&CROP_SEEDS.has(item);
+  }
+  // Seeds/Saplings: Discard (the default) deletes the surplus of `item`.
+  discards(m,item) {return this.surplusItem(m,item)&&m.config.surplus!=='deliver';}
+  // Deletes discarded surplus it holds past the reserve (after a pickup).
+  trimSurplus(m) {
+    for(const item of new Set(m.inventory.slots.filter(Boolean).map(s=>s.item))) {
+      if(!this.discards(m,item))continue;
+      const extra=m.count(i=>i===item)-this.reserve(m,item);
+      if(extra>0)m.inventory.remove(item,extra);
+    }
   }
   room(m) {return m.inventory.slots.some(s=>!s);}
   // Kept back from deliveries: a couple of saplings for a lumberjack, seeds
   // for a farmer's replanting.
   reserve(m,item) {
-    if(m.config.role==='lumberjack'&&item===ITEM.TREE_SEED)return 2;
+    if(m.config.role==='lumberjack'&&item===ITEM.TREE_SEED)return C.saplingReserve;
     if(m.config.role==='farmer'&&CROP_SEEDS.has(item))return C.seedReserve;
     // A fisherman keeps all its bait.
     if(m.config.role==='fisherman'&&isBait(item))return Infinity;
@@ -438,6 +480,18 @@ export class MonkeyWorkers {
     return before-load.count;
   }
   slotMode(m,p) {return m.config.destSlots?.[key(p)]??'auto';}
+  // Couriers and collectors route by destination item lists: an item goes
+  // to the destinations that list it, else to those with no list (catch-all).
+  // The indices of the destinations `item` may go to (all, for other roles).
+  routes(m,item) {
+    const dests=m.config.dests,all=dests.map((_,i)=>i);
+    if(m.config.role!=='courier'&&m.config.role!=='collector')return all;
+    const lists=dests.map(d=>m.config.destFilters?.[key(d)]??[]);
+    const listed=all.filter(i=>lists[i].includes(item));
+    return listed.length?listed:all.filter(i=>!lists[i].length);
+  }
+  // Whether it has somewhere to put `item` (it doesn't take what it can't).
+  routable(m,item) {return this.routes(m,item).length>0;}
   // Whether the destination at p could take any of `stacks` (non-containers always can).
   accepts(p,stacks,mode='auto') {
     const c=this.container(p);if(!c)return true;
@@ -469,27 +523,39 @@ export class MonkeyWorkers {
     const s=m.state;
     return Math.hypot(s.x-p.x-0.5,s.y+C.box.height*0.6-p.y-0.5,s.z-p.z-0.5)<=C.reach;
   }
-  // Standing spots from which block p is in reach, nearest to the monkey first;
-  // spots on top of p itself come last.
+  // Standing spots from which block p is in reach, best first: never on top
+  // of p or in its own cell unless nothing else will do; then spots that
+  // need no climb (not above p's level) before raised ones; then the closest
+  // to p (beside it first); the monkey's own distance breaks ties.
   spotsNear(m,p) {
     const spots=[],r=3;
     for(let dy=-3;dy<=3;dy++)for(let dx=-r;dx<=r;dx++)for(let dz=-r;dz<=r;dz++) {
       const x=p.x+dx,y=p.y+dy,z=p.z+dz;
       if(Math.hypot(dx,dy+C.box.height*0.6-0.5,dz)>C.reach)continue;
       if(!this.stand(x,y,z))continue;
-      spots.push({x,y,z,on:dx===0&&dz===0&&y===p.y+1});
+      spots.push({x,y,z,on:dx===0&&dz===0&&y>=p.y-1&&y<=p.y+1,raised:y>p.y+1,side:Math.hypot(dx,dz),rise:Math.abs(dy)});
     }
     const c=this.cellOf(m);
-    return spots.sort((a,b)=>(a.on-b.on)||distance(a,c)-distance(b,c));
+    return spots.sort((a,b)=>(a.on-b.on)||(a.raised-b.raised)||(a.side-b.side)||(a.rise-b.rise)||distance(a,c)-distance(b,c));
+  }
+  // Close enough to use block p without walking nearer (workReach sideways,
+  // within reach overall).
+  closeTo(m,p) {
+    const s=m.state;
+    return Math.hypot(s.x-p.x-0.5,s.z-p.z-0.5)<=C.workReach&&this.reaches(m,p);
   }
   // Walk to somewhere block p is in reach. Returns 'there', 'going',
   // 'waiting' (no path search budget this tick) or 'failed'.
+  // It walks up close (closeTo); arriving at the best spot it could find a
+  // path to is enough too, as long as p is in reach from there.
   approach(m,p) {
-    if(m.state.onGround&&!m.path.length&&this.reaches(m,p))return 'there';
+    if(m.state.onGround&&!m.path.length&&this.closeTo(m,p))return 'there';
     const goal=`reach:${key(p)}`;
     if(m.pathKey===goal&&m.path.length)return 'going';
     if(m.pathKey===goal&&!m.path.length&&m.arrived)return this.reaches(m,p)?'there':'failed';
     const now=this.game.tick;
+    // Stuck on the way a few times: give up on it (doTask remembers that).
+    if(m.stuckOut>=3){m.stuckOut=0;return 'failed';}
     const spots=this.spotsNear(m,p).filter(s=>(m.badSpots.get(key(s))??0)<=now);
     if(!spots.length)return 'failed';
     if(this.pathBudget<=0)return 'waiting';
@@ -569,7 +635,7 @@ export class MonkeyWorkers {
     }
     const moved=m.path[0]?.climb?this.climbStep(m,m.path[0]):stepMobPath(m,this.game.world,fighting?C.speed*1.35:C.speed);
     if(m.path.length&&moved<0.005) {
-      if(++m.stuck>=C.stuckTicks){m.path=[];m.pathKey=null;m.stuck=0;}
+      if(++m.stuck>=C.stuckTicks){m.path=[];m.pathKey=null;m.stuck=0;m.stuckOut=(m.stuckOut??0)+1;}
     } else m.stuck=0;
     if(!m.path.length&&m.pathKey)m.arrived=true;
     // A fisherman with its line out holds the rod still ('fish'); other work swings a tool.
@@ -581,12 +647,33 @@ export class MonkeyWorkers {
     if(m.config.role==='lookout'){lookoutWatch(this,m,tick);return;}
     if(m.task){this.doTask(m,tick);return;}
     if(tick<m.idleUntil){this.idle(m);return;}
+    m.skipped=null;
     const task=this.nextTask(m);
     if(task){m.task=task;this.doTask(m,tick);return;}
     m.idleUntil=tick+(m.config.role==='quarry'?this.quarryRecheck(m.quarry):C.idleRecheckTicks);
+    // Nothing to do but targets it couldn't get to: say so, and stay home
+    // until the first of them may be tried again (no shuttling back and forth).
+    if(m.skipped){m.status=`Can't reach ${m.skipped.what}`;m.idleUntil=Math.max(m.idleUntil,m.skipped.until);}
     this.idle(m);
   }
-  dropTask(m) {m.task=null;m.path=[];m.pathKey=null;m.working=false;}
+  dropTask(m) {m.task=null;m.path=[];m.pathKey=null;m.working=false;m.stuckOut=0;}
+  // A short arm swing for using something (chests, planting, picking up).
+  gesture(m) {m.swingUntil=this.game.tick+C.gestureTicks;}
+  // Whether it may try target p now (not waiting after failing to get there).
+  // A skipped target is remembered for the "Can't reach" status.
+  tryable(m,p) {
+    const f=m.failed.get(key(p));
+    if(!f||this.game.tick>=f.until)return true;
+    if(!m.skipped||f.until<m.skipped.until)m.skipped=f;
+    return false;
+  }
+  // It couldn't get to target `k` (a key): wait failBackoff before trying it
+  // again, twice as long each time it fails.
+  failedAt(m,k,what) {
+    const f=m.failed.get(k)??{count:0},[first,most]=C.failBackoff;
+    f.count++;f.what=what;f.until=this.game.tick+Math.round(Math.min(most,first*2**(f.count-1))*TICK_RATE);
+    m.failed.set(k,f);
+  }
   idle(m) {
     const home=m.config.home;
     if(home&&Math.hypot(m.state.x-home.x-0.5,m.state.z-home.z-0.5)>1.5) {
@@ -634,22 +721,27 @@ export class MonkeyWorkers {
   deliveryTask(m) {
     const stacks=this.deliverable(m),dests=m.config.dests;
     for(let i=0;i<dests.length;i++) {
-      const index=(m.destIndex+i)%dests.length;
-      if(this.accepts(dests[index],stacks,this.slotMode(m,dests[index])))return {kind:'deliver',index,at:dests[index]};
+      const index=(m.destIndex+i)%dests.length,mine=stacks.filter(({stack})=>this.routes(m,stack.item).includes(index));
+      if(!mine.length||!this.tryable(m,dests[index]))continue;
+      if(this.accepts(dests[index],mine,this.slotMode(m,dests[index])))return {kind:'deliver',index,at:dests[index],what:'its destination'};
     }
     m.status='Destinations are full';return null;
   }
   doTask(m,tick) {
     const t=m.task;
+    // The target it chose (a break task's `at` moves along the blocks).
+    t.target??=key(t.at);
     const result=t.stand?this.standAt(m,t.at):this.approach(m,t.at);
     if(result==='going'){m.status=t.going??'On the way';return;}
     if(result==='waiting')return;
     if(result==='failed'){
       m.status='Can\'t reach '+(t.what??'its target');
+      this.failedAt(m,t.target,t.what??'its target');
       t.onFail?.();this.dropTask(m);m.idleUntil=tick+C.idleRecheckTicks;return;
     }
     // In reach.
     const s=m.state;if(!t.stand)s.yaw=Math.atan2(-(t.at.x+0.5-s.x),-(t.at.z+0.5-s.z));
+    m.failed.delete(t.target);
     const finished=this[`act_${t.kind}`](m,t);
     if(finished)this.dropTask(m);
   }
@@ -658,10 +750,17 @@ export class MonkeyWorkers {
 
   act_deliver(m,t) {
     const c=this.container(t.at);let moved=0;
+    this.gesture(m);
     for(const {slot,stack,count}of this.deliverable(m)) {
+      if(!this.routes(m,stack.item).includes(t.index))continue;
       const load=cloneStack(stack,count);
       if(c)moved+=this.insertInto(c,load,this.slotMode(m,t.at));
-      else {this.game.spawnItem(load.item,load.count,t.at.x+0.5,t.at.y+1.15,t.at.z+0.5,0,0,0,0.5,load.mods);moved+=load.count;load.count=0;}
+      else {
+        // Dropped on the block: marked, so it doesn't gather it straight back up.
+        const e=this.game.spawnItem(load.item,load.count,t.at.x+0.5,t.at.y+1.15,t.at.z+0.5,0,0,0,0.5,load.mods);
+        if(e)e.monkeyDrop=m.id;
+        moved+=load.count;load.count=0;
+      }
       stack.count-=count-load.count;
       if(!stack.count)m.inventory.slots[slot]=null;
     }
@@ -674,10 +773,11 @@ export class MonkeyWorkers {
   act_fetch(m,t) {
     const c=this.container(t.at);
     if(!c){m.status='Source is missing';return true;}
+    this.gesture(m);
     let taken=0;
     for(const i of this.sourceSlots(c)) {
       const s=c.slots[i];
-      if(!s||!monkeyFilter(m.config,s.item)||(t.item&&s.item!==t.item))continue;
+      if(!s||!monkeyFilter(m.config,s.item)||(t.item?s.item!==t.item:!this.routable(m,s.item)))continue;
       const want=Math.min(t.count??C.capacity-taken,s.count),left=m.inventory.addStack(cloneStack(s,want));
       const n=want-left;if(!n)break;
       s.count-=n;taken+=n;if(!s.count)c.slots[i]=null;c.dirty=true;
@@ -693,6 +793,7 @@ export class MonkeyWorkers {
     if(Math.hypot(e.state.x-m.state.x,e.state.z-m.state.z)>1.8){t.at={x:Math.floor(e.state.x),y:Math.floor(e.state.y),z:Math.floor(e.state.z)};m.pathKey=null;return false;}
     const n=Math.min(C.capacity,e.count),left=m.inventory.addStack(cloneStack(e,n));
     e.count-=n-left;if(!e.count)this.game.removeItem(e);
+    this.gesture(m);this.trimSurplus(m);
     m.status='Collecting';return true;
   }
   // Breaking work: progress counts think ticks against the block's break time
@@ -720,7 +821,7 @@ export class MonkeyWorkers {
     const w=this.game.world;
     if(w.getBlock(t.at.x,t.at.y,t.at.z)!==BLOCK.AIR||!m.count(i=>i===t.item))return true;
     if(t.soil&&!t.soil.includes(w.getBlock(t.at.x,t.at.y-1,t.at.z)))return true;
-    m.take(t.item,1);w.setBlock(t.at.x,t.at.y,t.at.z,t.block);
+    m.take(t.item,1);w.setBlock(t.at.x,t.at.y,t.at.z,t.block);this.gesture(m);
     m.status=t.done??'Planted';return true;
   }
   act_harvest(m,t) {
@@ -728,6 +829,7 @@ export class MonkeyWorkers {
     if(!isMatureCrop(id))return true;
     this.game.teamProgress?.discover(m.team,`monkeyHarvested:${cropAt(id).crop.name}`);
     this.game.harvestCrop(t.at.x,t.at.y,t.at.z,stack=>this.gathered(m,stack,t.at));
+    this.gesture(m);
     m.status='Harvesting';return true;
   }
 
@@ -768,7 +870,7 @@ export class MonkeyWorkers {
     if(!m.config.sources.length){m.status='Select a source';return null;}
     if(w.getBlock(bench.x,bench.y,bench.z)!==BLOCK.WORKBENCH){m.status='Its workbench is missing';return null;}
     const name=getItemDef(recipe.output).name;
-    if(m.inventory.has(recipe.inputs)) {
+    if(m.inventory.has(recipe.inputs)&&this.tryable(m,bench)) {
       const trial=new Inventory(m.inventory.slots.length);trial.slots=m.inventory.slots.map(s=>s&&cloneStack(s));
       if(trial.craft(recipe))return {kind:'craft',at:bench,recipe,what:'its workbench',going:'Going to the workbench'};
     }
@@ -779,7 +881,7 @@ export class MonkeyWorkers {
     const sources=m.config.sources;
     for(let i=0;i<sources.length;i++) {
       const index=(m.sourceIndex+i)%sources.length,c=this.container(sources[index]);
-      if(!c)continue;
+      if(!c||!this.tryable(m,sources[index]))continue;
       if(this.craftSets(m,recipe,this.sourceCounts(c,recipe))>0)
         return {kind:'fetchSet',at:sources[index],index,recipe,what:'a source',going:`Fetching ingredients for ${name}`};
     }
@@ -790,7 +892,7 @@ export class MonkeyWorkers {
     const c=this.container(t.at);
     if(!c){m.status='Source is missing';return true;}
     const k=this.craftSets(m,t.recipe,this.sourceCounts(c,t.recipe));
-    m.sourceIndex=(t.index??0)+1;
+    m.sourceIndex=(t.index??0)+1;this.gesture(m);
     if(!k){m.status='Not enough ingredients';return true;}
     for(const {item,count}of t.recipe.inputs) {
       let want=count*k;
@@ -843,6 +945,7 @@ export class MonkeyWorkers {
     if(!spot){m.status='Select a fishing spot';return null;}
     const where=fishing.castTarget(spot,m.config.castDir);
     if(!where||!stats.environments.includes(where)){m.status='Invalid fishing location';return null;}
+    if(!this.tryable(m,spot))return null;
     if(fishing.bobberOf(m))return {kind:'fish',at:spot,stand:true,cast:true,what:'its fishing spot',going:'Going back to its line'};
     if(!fishing.monkeyBait(m)) {
       const sources=m.config.sources;
@@ -850,7 +953,7 @@ export class MonkeyWorkers {
       if(!this.room(m)){m.status='Inventory is full';return null;}
       for(let i=0;i<sources.length;i++) {
         const index=(m.sourceIndex+i)%sources.length,c=this.container(sources[index]);
-        if(c&&this.sourceSlots(c).some(j=>c.slots[j]&&isBait(c.slots[j].item)&&!c.slots[j].mods?.length))
+        if(c&&this.tryable(m,sources[index])&&this.sourceSlots(c).some(j=>c.slots[j]&&isBait(c.slots[j].item)&&!c.slots[j].mods?.length))
           return {kind:'fetchBait',at:sources[index],index,what:'its bait source',going:'Retrieving bait'};
       }
       m.status='Missing bait';return null;
@@ -860,6 +963,7 @@ export class MonkeyWorkers {
   act_fetchBait(m,t) {
     const c=this.container(t.at);
     if(!c){m.status='Source is missing';return true;}
+    this.gesture(m);
     let taken=0;
     for(const i of this.sourceSlots(c)) {
       const s=c.slots[i];
@@ -899,8 +1003,8 @@ export class MonkeyWorkers {
     if(!this.room(m)){m.status='Inventory is full';return null;}
     for(let i=0;i<sources.length;i++) {
       const index=(m.sourceIndex+i)%sources.length,c=this.container(sources[index]);
-      if(!c)continue;
-      if(this.sourceSlots(c).some(j=>c.slots[j]&&monkeyFilter(m.config,c.slots[j].item)))
+      if(!c||!this.tryable(m,sources[index]))continue;
+      if(this.sourceSlots(c).some(j=>c.slots[j]&&monkeyFilter(m.config,c.slots[j].item)&&this.routable(m,c.slots[j].item)))
         return {kind:'fetch',at:sources[index],index,what:'a source',going:'Fetching'};
     }
     m.status='Waiting for source items';return null;
@@ -909,7 +1013,8 @@ export class MonkeyWorkers {
     const center=m.config.dests[0];
     if(!this.room(m)){m.status='Inventory is full';return null;}
     const drops=[...(this.game.items.nearbyValues?.(center,m.config.radius)??this.game.items.values())].filter(e=>!e.pickupTicks
-      &&monkeyRange(m.config,e.state)&&monkeyFilter(m.config,e.item)
+      &&monkeyRange(m.config,e.state)&&monkeyFilter(m.config,e.item)&&this.routable(m,e.item)&&e.monkeyDrop!==m.id
+      &&this.tryable(m,{x:Math.floor(e.state.x),y:Math.floor(e.state.y),z:Math.floor(e.state.z)})
       &&!(Math.floor(e.state.x)===center.x&&Math.floor(e.state.z)===center.z&&e.state.y>=center.y&&e.state.y<=center.y+2));
     const chosen=drops.sort((a,b)=>distance(a.state,m.state)-distance(b.state,m.state))[0];
     if(!chosen){m.status='Waiting for items';return null;}
@@ -942,24 +1047,30 @@ export class MonkeyWorkers {
     const near=s=>distance(s,m.state);
     for(const site of [...sites].sort((a,b)=>near(a)-near(b))) {
       const tree=this.treeAt(site);
-      if(!tree)continue;
+      if(!tree||!this.tryable(m,site))continue;
       // Breaking list: lowest first in the array, so popping takes the top down.
       const cells=tree.sort((a,b)=>a.y-b.y);
       // A tree comes down from its trunk: no need to reach every branch.
       return {kind:'break',at:site,cells,anyReach:true,what:'a tree',going:'Going to a tree',
         after:()=>{m.status='Tree chopped';}};
     }
-    // Saplings that fell near the sites.
-    const sapling=[...(this.game.items.values())].find(e=>e.item===ITEM.TREE_SEED&&!e.pickupTicks
-      &&sites.some(s=>Math.hypot(e.state.x-s.x-0.5,e.state.z-s.z-0.5)<=5&&Math.abs(e.state.y-s.y)<=4));
+    // Saplings that fell near the sites (not ones it dropped itself). With
+    // Saplings: Discard it only goes for them while it has fewer than it
+    // keeps; the rest despawn where they lie.
+    const wantSaplings=m.config.surplus==='deliver'||m.count(i=>i===ITEM.TREE_SEED)<this.reserve(m,ITEM.TREE_SEED);
+    const at=e=>({x:Math.floor(e.state.x),y:Math.floor(e.state.y),z:Math.floor(e.state.z)});
+    const sapling=wantSaplings?[...(this.game.items.values())].find(e=>e.item===ITEM.TREE_SEED&&!e.pickupTicks&&e.monkeyDrop!==m.id
+      &&sites.some(s=>Math.hypot(e.state.x-s.x-0.5,e.state.z-s.z-0.5)<=C.saplingReach&&Math.abs(e.state.y-s.y)<=4)
+      &&this.tryable(m,at(e))):null;
     if(sapling)return {kind:'pickup',id:sapling.id,at:{x:Math.floor(sapling.state.x),y:Math.floor(sapling.state.y),z:Math.floor(sapling.state.z)},
       what:'a sapling',going:'Gathering saplings'};
-    const empty=sites.filter(s=>w.getBlock(s.x,s.y,s.z)===BLOCK.AIR&&[BLOCK.GRASS,BLOCK.DIRT].includes(w.getBlock(s.x,s.y-1,s.z)));
+    const empty=sites.filter(s=>w.getBlock(s.x,s.y,s.z)===BLOCK.AIR&&[BLOCK.GRASS,BLOCK.DIRT].includes(w.getBlock(s.x,s.y-1,s.z))
+      &&this.tryable(m,s));
     if(empty.length) {
       if(m.count(i=>i===ITEM.TREE_SEED))return {kind:'place',at:empty.sort((a,b)=>near(a)-near(b))[0],item:ITEM.TREE_SEED,
         block:BLOCK.SAPLING,soil:[BLOCK.GRASS,BLOCK.DIRT],what:'a planting spot',going:'Planting',done:'Planted; waiting for growth'};
       // Take a sapling from a destination that has one.
-      const index=m.config.dests.findIndex(d=>this.container(d)?.slots?.some(s=>s?.item===ITEM.TREE_SEED));
+      const index=m.config.dests.findIndex(d=>this.container(d)?.slots?.some(s=>s?.item===ITEM.TREE_SEED)&&this.tryable(m,d));
       if(index>=0)return {kind:'fetch',at:m.config.dests[index],item:ITEM.TREE_SEED,count:2,what:'a sapling',going:'Fetching a sapling'};
       m.status='Needs a sapling to plant';return null;
     }
@@ -992,7 +1103,9 @@ export class MonkeyWorkers {
     while(q.index<q.cells.length&&scanned++<C.quarryScan) {
       const cell=q.cells[q.index],id=w.getBlock(cell.x,cell.y,cell.z);
       if(id!==BLOCK.AIR&&!isLiquid(id)&&!canBreak(id,breakingStats(m.tool).strength))q.tooHard=true;
-      if(!this.quarryable(m,cell,id)||(q.skip?.get(key(cell))??0)>tick){q.index++;continue;}
+      if(!this.quarryable(m,cell,id)){q.index++;continue;}
+      // Waiting to retry a block it couldn't get to: the quarry isn't finished.
+      if((q.skip?.get(key(cell))??0)>tick||!this.tryable(m,cell)){q.done=false;q.index++;continue;}
       q.done=false;
       // This block and the next few in order that are in reach from the
       // same spot (reach is re-checked as each one comes up).
@@ -1028,8 +1141,8 @@ export class MonkeyWorkers {
     let ripe=null,bare=null,needSeed=false;
     for(const c of m.farmScan.cells) {
       const id=w.getBlock(c.x,c.y,c.z),crop=cropAt(id);
-      if(crop){m.cropMemory.set(key(c),crop.crop.name);if(isMatureCrop(id)&&(!ripe||near(c)<near(ripe)))ripe=c;continue;}
-      if(id!==BLOCK.AIR||w.getBlock(c.x,c.y-1,c.z)!==BLOCK.FARMLAND)continue;
+      if(crop){m.cropMemory.set(key(c),crop.crop.name);if(isMatureCrop(id)&&(!ripe||near(c)<near(ripe))&&this.tryable(m,c))ripe=c;continue;}
+      if(id!==BLOCK.AIR||w.getBlock(c.x,c.y-1,c.z)!==BLOCK.FARMLAND||!this.tryable(m,c))continue;
       const kind=m.cropMemory.get(key(c))??m.lastCrop;if(!kind)continue;
       if(!m.count(i=>i===CROPS[kind].seed)){needSeed=true;continue;}
       if(!bare||near(c)<near(bare))bare=c;
