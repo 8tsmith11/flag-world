@@ -198,6 +198,13 @@ including the host, plays by opening `http://<host-ip>:3000`.
 - Ancient Monkeys: per-element data in `shared/ancients.js` (one duel arena
   each, `world.ancientArenas`); system in `server/ancients.js`, fighting in
   `server/ancientBoss.js`, tuning in `ANCIENT`. Rules in PROTOCOL.md.
+  Planned, not built yet (don't implement until asked):
+  - Upgrades for claimed Ancients, to keep them viable late game. Upgrades
+    reset whenever an Ancient is claimed by another team (reclaimed).
+  - Ancient quests: each Ancient offers quests that can be completed while
+    it is unclaimed (at its seat, in its default starting mode) or, once
+    claimed, by the team that claimed it. (This reverses the earlier "no
+    quests" decision for Ancients.)
 
 ## Explosives and defensive infrastructure
 
