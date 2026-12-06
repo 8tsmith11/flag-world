@@ -1454,6 +1454,7 @@ body.scoped #hotbar, body.scoped #health { opacity: 0.35; }
 .ancient-row button.selected { background:#3d6b3f; outline:2px solid #8fd18a; }
 .ancient-row button[disabled] { opacity:.5; }
 .ancient-toggle { display:flex; align-items:center; gap:6px; margin:8px 0; }
+.ancient-toggle input { width:auto; flex:0 0 auto; margin:0; }
 .ancient-hp { height:10px; background:#0006; border-radius:5px; overflow:hidden; }
 .ancient-hp i { display:block; height:100%; }
 #ancient-health { position:fixed; left:50%; top:24px; transform:translateX(-50%);
