@@ -332,12 +332,16 @@ export class GoblinNav {
     }
     return [];
   }
+  // Active link areas (the temporary shaft) gated to any of these areas.
+  links(ids) {
+    return this.regions().filter(a => a.link && a.state === 'active'
+      && this.plan.gates.some(g => g.areas.includes(a.id) && g.areas.some(id => ids.includes(id))));
+  }
   // Every node in a gate chain's areas, cached until any of them changes.
   chainNodes(chain) {
     this.chainCache ??= new Map();
     // Active link areas (the temporary shaft) beside the chain are walkable too.
-    const links = this.regions().filter(a => a.link && a.state === 'active'
-      && this.plan.gates.some(g => g.areas.includes(a.id) && g.areas.some(id => chain.includes(id))));
+    const links = this.links(chain);
     const key = [...chain, ...links.map(a => a.id)].join('>'), areas = [...chain.map(id => this.area(id)), ...links];
     const signature = areas.map(a => `${a.revision ?? 0}/${a.nodes.size}`).join(',');
     const cached = this.chainCache.get(key);
@@ -357,6 +361,31 @@ export class GoblinNav {
     }
     return null;
   }
+  // A route inside one area over its flow field (and underground, its
+  // waypoint graph): the path, null when the budget ran out, or false when
+  // the field doesn't reach the start.
+  fieldRoute(home, first, goal, { ladders, role, free }) {
+    let start = first, end = goal, prefix = [], suffix = [];
+    if (home.kind === 'underground' && !home.unfinished) {
+      const graph = this.waypointGraph(home, role, ladders), options = { role, ladders, free };
+      const a = this.attach(home, first, graph, options), b = this.attach(home, goal, graph, options);
+      if (a === null || b === null) return null;
+      if (!a.length || !b.length) return false;
+      start = a.at(-1); end = b.at(-1); prefix = a.slice(1); suffix = b.reverse().slice(1);
+    }
+    const field = this.field(home, end, ladders, role); if (!this.settle(field, start.key)) return false;
+    const path = [...prefix]; let k = start.key;
+    while (k !== end.key) {
+      k = field.next.get(k); if (!k) return false;
+      const n = this.plan.graph.get(k);
+      // A cached field can briefly point at a removed node (losses are
+      // applied lazily): rebuild it now.
+      if (!n) { this.caches.delete(home.id); return null; }
+      path.push(n);
+    }
+    path.push(...suffix);
+    return straighten([first, ...path]).slice(1);
+  }
   // Searches share a per-tick node budget and return null when it runs out.
   // The first search of a tick (full budget) always runs to completion, so a
   // route longer than the budget still gets found instead of restarting forever.
@@ -369,29 +398,21 @@ export class GoblinNav {
     const origin = positionRegion(this.plan, start) ?? home;
     const first = this.nearest(origin, { x: Math.floor(start.x), y: Math.round(start.y), z: Math.floor(start.z) }, role, false);
     if (!first) return [];
+    // Within the home area: its flow field. When the field can't reach (the
+    // way runs through an active link area such as the temporary shaft),
+    // the search below over the area and its links takes over.
     if (home.nodes.has(first.key)) {
-      let start = first, end = goal, prefix = [], suffix = [];
-      if (home.kind === 'underground' && !home.unfinished) {
-        const graph = this.waypointGraph(home, role, ladders), options = { role, ladders, free };
-        const a = this.attach(home, first, graph, options), b = this.attach(home, goal, graph, options);
-        if (a === null || b === null) return null;
-        if (!a.length || !b.length) return [];
-        start = a.at(-1); end = b.at(-1); prefix = a.slice(1); suffix = b.reverse().slice(1);
-      }
-      const field = this.field(home, end, ladders, role); if (!this.settle(field, start.key)) return [];
-      const path = [...prefix]; let k = start.key;
-      while (k !== end.key) {
-        k = field.next.get(k); if (!k) return [];
-        const n = this.plan.graph.get(k);
-        // A cached field can briefly point at a removed node (losses are
-        // applied lazily): rebuild it now.
-        if (!n) { this.caches.delete(home.id); return null; }
-        path.push(n);
-      }
-      path.push(...suffix);
-      return straighten([first, ...path]).slice(1);
+      const found = this.fieldRoute(home, first, goal, { ladders, role, free });
+      if (found !== false) return found;
+      if (!this.links([home.id]).length) return [];
     }
-    const chain = this.chain(origin.id, home.id); if (!chain) return [];
+    // Through gates; two surface areas that only touch (no gate between them
+    // yet, during construction) are searched together.
+    let chain = this.chain(origin.id, home.id);
+    if (!chain) {
+      if (origin.kind !== 'surface' || home.kind !== 'surface') return [];
+      chain = [origin.id, home.id];
+    }
     const allowed = this.chainNodes(chain);
     const heap = new Heap(), costs = new Map([[first.key, 0]]), parent = new Map(); heap.push(distance(first, goal), first.key);
     const closed = new Set();

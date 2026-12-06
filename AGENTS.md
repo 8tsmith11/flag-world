@@ -966,7 +966,7 @@ PROTOCOL.md                  WebSocket message reference
   `shaft:mid` at the breakthrough) holds the dug column; `linkShaft` adds
   edges to its active neighbours. `nav.chainNodes` lets routes use active link
   areas beside a chain. Only `LIFE.startGroup` (plus King and Totem) spawn in
-  the hall until its area's spawn room is built (`slot.held`); while the
+  the hall until the shaft breaches the surface (`slot.held`); while the
   shaft stands the Totem stands 3 blocks from the hall center and the hall
   spawn point moves beside the lining.
 - One digger (an ordered climbing job: `job.climb`, standing on the ladder

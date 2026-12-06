@@ -152,7 +152,10 @@ class Site {
     const local = [];
     for (let k = target.key; k; k = this.parent.get(k)) local.push(this.graph.get(k));
     local.reverse();
-    const entry = this.entry.get(local[0].key), dest = this.c.plan.graph.get(entry.key);
+    const entry = this.entry.get(local[0].key), dest = entry && this.c.plan.graph.get(entry.key);
+    // The active node it entered from was rebuilt since the last refresh:
+    // refresh now and try again next tick.
+    if (!dest) { this.reachedAt = -Infinity; return null; }
     const route = this.c.nav.route(unit.state, dest, this.c.nav.area(entry.area), unit.options());
     if (route === null) return null;
     return [...route, ...straighten(local)];
@@ -310,6 +313,7 @@ export class Construction {
     this.addGate('shaft:surface', this.entranceArea, { x: col.x, y: col.y1 + 1, z: col.z });
     this.addGate('shaft:mid', this.midArea, { x: col.x, y: this.mid.position.y + 1, z: col.z });
     this.linkShaft();
+    for (const slot of this.hallArea.slots) slot.held = false;
     this.game.broadcast({ type: S2C.ANNOUNCE, text: 'The goblins have breached the surface' });
     console.log(`Goblins breached the surface after ${this.minutes()} min`);
   }
@@ -448,7 +452,9 @@ export class Construction {
       for (let i = have; i < want; i++) this.garrison.add(area, 'worker', 'worker', point);
     }
   }
-  // Only the starting group, the King and the Totem spawn in the hall at first.
+  // Only the starting group, the King and the Totem spawn in the hall until
+  // the shaft breaches the surface; then the hall (the spawn point) releases
+  // the rest of its area's goblins.
   holdSlots() {
     const left = { ...LIFE.startGroup };
     for (const slot of this.hallArea.slots) {
@@ -459,14 +465,17 @@ export class Construction {
   }
   current(area) { return this.entries.get(area.id)?.find(e => !e.done) ?? null; }
   areaDone(area) { return this.entries.get(area.id)?.every(e => e.done) ?? true; }
-  // Built for routing: its entries are done and nothing waits in its backlog.
-  // Until then an underground area routes over its plain graph, since the
-  // waypoints of the finished fortress have gaps (see GoblinNav.route).
+  // Settled: its entries are done and its backlog is quiet (drained, no jobs,
+  // and nothing parked or nothing placed in the area since the last full
+  // retry). Until then an underground area routes over its plain graph, since
+  // the waypoints of the finished fortress have gaps (see GoblinNav.route),
+  // and the shaft relocation waits.
   settleAreas() {
     for (const a of this.plan.areas) {
       if (!a.unfinished || !this.areaDone(a)) continue;
       const b = this.backlogs?.get(a.id);
-      if (b && (b.cells.size || b.entry.jobs.size || b.entry.pos < b.entry.queue.length)) continue;
+      if (b && (b.entry.jobs.size || b.entry.pos < b.entry.queue.length)) continue;
+      if (b?.cells.size && !((this.retriedAt ?? -Infinity) > (a.lastBuilt ?? -Infinity))) continue;
       a.unfinished = false; this.nav.caches.delete(a.id);
     }
   }
@@ -624,7 +633,10 @@ export class Construction {
     // through; others when the building actually stands (see update()).
     if (e.phase === 'spawn' && !this.spawnOf.get(e.area.id)) this.activate(e.area);
   }
-  progressed(job) { this.lastProgress = this.game.tick; }
+  progressed(job) {
+    this.lastProgress = this.game.tick;
+    const area = job.entry?.area; if (area) area.lastBuilt = this.game.tick;
+  }
 
   // ---- Skipping pieces ----
 
@@ -679,7 +691,6 @@ export class Construction {
       this.relink = true;
       console.log(`Goblin construction: ${area.id} active after ${this.minutes()} min`);
     }
-    if (area === this.hallArea) for (const slot of area.slots) slot.held = false;
     if (area.kind === 'surface') {
       this.plan.outerBuilt = this.plan.areas.every(a => a.kind !== 'surface' || a.state === 'active');
       recomputeOutskirts(this.world, this.plan, { runtime: true });
@@ -711,7 +722,7 @@ export class Construction {
     }
     const underground = this.plan.areas.filter(a => a.kind === 'underground' && a !== this.shaft);
     const r = this.relocation;
-    if (!r.done && !r.started && underground.every(a => this.areaDone(a)) && this.entranceArea.state === 'active' && this.midArea.state === 'active') this.startRelocation();
+    if (!r.done && !r.started && underground.every(a => !a.unfinished) && this.entranceArea.state === 'active' && this.midArea.state === 'active') this.startRelocation();
     if (r.started && !r.done && !this.work.jobs.has(r.job)) {
       // The climb is done: restore the hall's part from its floor.
       const h = r.hall;
