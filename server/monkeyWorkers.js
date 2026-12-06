@@ -283,6 +283,11 @@ export class MonkeyWorkers {
     if(!value||this.game.tick<s.ready||s.monkey.dead||distance(player.state,s.monkey.state)>C.configureReach)return;
     this.tamingResult(s,s.action('simon',value,this.game.tick));
   }
+  // Creative Taming Rod: a wild monkey joins the player's team at once.
+  tameNow(player,m) {
+    if(m.team!==null)return;
+    this.tamingResult({player,monkey:m},'won');
+  }
   tamingResult(s,result) {
     const {player,monkey:m}=s;
     if(result==='won') {

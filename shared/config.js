@@ -959,6 +959,8 @@ export const FISHING = {
 //   target team, raidSeconds over their island, retreat at retreatAt of its
 //   hp, cooldownSeconds per Ancient.
 export const ANCIENT = {
+  // The creative-only Taming Rod's item id (never renumber).
+  itemIds: { tamingRod: 344 },
   countdownSeconds: 3, kneelSeconds: 180,
   arenaRadius: 30, arenaThickness: 3, arenaY: 48, arenaSpacing: 640, arenaGap: 480, arenaFirstX: 96, arenaMargin: 12,
   hp: 320, phaseAt: [0.66, 0.33], breakStrength: 4, healPerSecond: 80, healDelay: 2,
@@ -968,7 +970,8 @@ export const ANCIENT = {
   // Common attacks (seconds, blocks, damage).
   melee: { windup: 0.35, reach: 3.2, damage: 6, knockback: 1.2, cooldown: 0.9 },
   throw: { windup: 0.5, reach: 3.4, hold: 0.6, distance: 16, lift: 13, volley: 3, volleyDamage: 3, volleySpeed: 26 },
-  orb: { rise: 1, grow: 2.5, lock: 1, radius: 5, damage: 10, knockback: 2, power: 6 },
+  // lock: seconds the orb takes to come down once thrown; fireScale: the Fire Monkey's is that much bigger (blast too).
+  orb: { rise: 1, grow: 2.5, lock: 0.5, radius: 5, damage: 10, knockback: 2, power: 6, fireScale: 1.5 },
   shockwave: { windup: 0.8, speed: 12, reach: 14, width: 0.9, damage: 6, knockback: 2.2 },
   dash: { seconds: 0.6, damage: 5, knockback: 1.6 },
   telegraph: 1,

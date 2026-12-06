@@ -17,6 +17,7 @@ import { TEAMS, S2C, C2S } from '../shared/protocol.js';
 import { ANCIENT as C, TICK_RATE } from '../shared/config.js';
 import { NPC_KIND } from '../shared/npcs.js';
 import { ANCIENTS } from '../shared/ancients.js';
+import { BLOCK, isSolid } from '../shared/blocks.js';
 
 const game = new Game(); game.save = () => null; // no save files from checks
 game.worldSize = 'small'; game.hostId = 1; game.nextId = 3;
@@ -133,12 +134,15 @@ a.immortal = false; b.immortal = false;
   run(TICK_RATE * 15, () => { if (b.hp < before || b.dead) hurt = true; if (b.dead) return true; b.hp = Math.max(b.hp, 10); return false; });
   assert.ok(hurt, 'the claimed Ancient did not fight an enemy at its post');
   b.immortal = true;
+  act(a, fire, 'destroy', true);
+  assert.equal(fire.destroy, true, 'the block toggle did not turn on');
   game.hurt(fire.npc, C.hp + 10, b);
   assert.equal(fire.status, 'kneeling', 'an enemy could not beat a claimed Ancient');
   near(a, fire); run(1); clear(); talk(a, fire);
   assert.equal(fire.status, 'kneeling', 'its own team re-claimed it while it knelt');
   near(b, fire); run(1); clear(); talk(b, fire);
   assert.equal(fire.team, b.team, 'the enemy team could not claim the beaten Ancient');
+  assert.equal(fire.destroy, false, 'breaking blocks while defending carried over to the new team');
   assert.ok(messages(1, S2C.ANNOUNCE).some((m) => /took the Ancient Fire Monkey/.test(m.text)));
 }
 
@@ -199,6 +203,101 @@ a.immortal = false; b.immortal = false;
   }
 }
 
+// ---- Dragons and Crawlers fight back against a claimed Ancient ----
+{
+  const water = rec(NPC_KIND.ANCIENT_WATER_MONKEY);
+  game.ancients.kneel(water, a.team); near(a, water); run(1); talk(a, water);
+  assert.equal(water.status, 'claimed');
+  // Out in the open at its post by the keep (its seat is in a cave).
+  run(TICK_RATE * 60, () => Math.hypot(water.npc.state.x - water.post.x, water.npc.state.z - water.post.z) < 3 && !water.route);
+  assert.ok(Math.hypot(water.npc.state.x - water.post.x, water.npc.state.z - water.post.z) < 3, 'the claimed Ancient did not travel to its post');
+  for (const [label, list] of [['dragon', game.dragons], ['crawler', game.mobs]]) {
+    const mob = [...list.values()].find((m) => label === 'dragon' || m.constructor.name === 'Crawler');
+    if (!mob) { console.log(`(no ${label} in this world)`); continue; }
+    water.npc.hp = water.npc.maxHp;
+    Object.assign(mob.state, { x: water.npc.state.x + 6, y: water.npc.state.y + (label === 'dragon' ? 4 : 0), z: water.npc.state.z });
+    list.relocate?.(mob);
+    game.hurt(mob, 1, water.npc);
+    assert.equal(mob.provocation.target, water.npc, `the ${label} was not provoked by the Ancient`);
+    const before = water.npc.hp;
+    run(TICK_RATE * 45, () => water.npc.hp < before || water.status !== 'claimed');
+    assert.ok(water.npc.hp < before || water.status !== 'claimed', `the ${label} never fought back`);
+  }
+}
+
+// ---- Patrol: points only around its own island; it never flies off upward ----
+{
+  const water = rec(NPC_KIND.ANCIENT_WATER_MONKEY);
+  const zone = game.ancients.zone(water.team), center = game.world.islands.find((i) => i.kind === 'center');
+  assert.ok(Math.hypot(center.x - zone.x, center.z - zone.z) - zone.r > center.radius * 0.5, 'the home zone reaches the central island');
+  clear(); act(a, water, 'points', [{ x: Math.floor(center.x), y: center.surfaceY ?? 60, z: Math.floor(center.z) }]);
+  assert.equal(water.points.length, 0, 'accepted a patrol point on the central island');
+  assert.match(messages(1, S2C.ANCIENT).at(-1)?.message ?? '', /island/);
+  const post = water.post, pts = [[6, 0], [-6, 4], [0, -7]].map(([dx, dz]) => {
+    const x = Math.floor(post.x + dx), z = Math.floor(post.z + dz);
+    return { x, y: game.world.getSurfaceY(x, z, (id) => isSolid(id) && id !== BLOCK.LEAVES && id !== BLOCK.WOOD), z };
+  });
+  // Nothing left nearby to fight (the dragon and Crawler from before).
+  for (const map of [game.dragons, game.mobs]) for (const m of [...map.values()])
+    if (Math.hypot(m.state.x - post.x, m.state.z - post.z) < 80) { map.delete(m.id); m.dead = true; }
+  act(a, water, 'mode', 'patrol'); act(a, water, 'points', pts);
+  assert.equal(water.points.length, 3);
+  let highest = 0;
+  const visited = new Set();
+  const top = Math.max(...pts.map((p) => p.y));
+  run(TICK_RATE * 40, () => { highest = Math.max(highest, water.npc.state.y - top); visited.add(water.patrolIndex); return false; });
+  assert.ok(highest < C.maxFlyHeight + 4, `it flew ${highest.toFixed(1)} blocks above its patrol`);
+  assert.ok(visited.size >= 2, `it never moved on along its patrol (status ${water.npc.pose}, at ${['x','y','z'].map((k) => water.npc.state[k].toFixed(1))})`);
+}
+
+// ---- A raiding Ancient and a defending one fight each other ----
+{
+  const water = rec(NPC_KIND.ANCIENT_WATER_MONKEY), fireR = rec(NPC_KIND.ANCIENT_FIRE_MONKEY);
+  act(a, water, 'points', []); act(a, water, 'mode', 'turret');
+  game.ancients.returnHome(fireR); game.ancients.kneel(fireR, b.team); near(b, fireR); run(1); talk(b, fireR);
+  assert.equal(fireR.team, b.team);
+  fireR.cooldownUntil = 0; b.carrying = null;
+  run(TICK_RATE * 30, () => Math.hypot(water.npc.state.x - water.post.x, water.npc.state.z - water.post.z) < 3);
+  water.npc.hp = fireR.npc.hp = C.hp;
+  act(b, fireR, 'raid', a.team);
+  assert.ok(fireR.raid, 'the raid did not start');
+  let defenderHit = false, raiderHit = false;
+  run(TICK_RATE * 150, () => {
+    if (water.npc.hp < C.hp) defenderHit = true;
+    if (fireR.npc.hp < C.hp) raiderHit = true;
+    water.npc.hp = Math.max(water.npc.hp, C.hp * 0.5); fireR.npc.hp = Math.max(fireR.npc.hp, C.hp * 0.5);
+    return (defenderHit && raiderHit) || !fireR.raid;
+  });
+  assert.ok(defenderHit, 'the raiding Ancient never hit the defending one');
+  assert.ok(raiderHit, 'the defending Ancient never hit the raider');
+}
+
+// ---- The creative Taming Rod ----
+{
+  const { ITEM } = await import('../shared/itemIds.js');
+  // Team A holds the Water Monkey, so Lightning (its rival) refuses even the rod.
+  const refusing = rec(NPC_KIND.ANCIENT_LIGHTNING_MONKEY);
+  game.ancients.returnHome(refusing);
+  a.inventory.slots[a.selected] = { item: ITEM.TAMING_ROD, count: 1 }; a.creative = true;
+  near(a, refusing); run(1); talk(a, refusing);
+  assert.equal(refusing.status, 'seated', 'the rod broke the rival rule (or left it kneeling)');
+  const lightning = rec(NPC_KIND.ANCIENT_ICE_MONKEY);
+  game.ancients.returnHome(lightning);
+  a.inventory.slots[a.selected] = { item: ITEM.TAMING_ROD, count: 1 };
+  a.creative = false; near(a, lightning); run(1); clear(); talk(a, lightning);
+  assert.equal(lightning.status, 'seated', 'the Taming Rod worked outside creative mode');
+  a.creative = true; talk(a, lightning);
+  assert.equal(lightning.status, 'claimed', 'the Taming Rod did not claim the Ancient');
+  assert.equal(lightning.team, a.team);
+  const wild = [...game.npcs.values()].find((n) => n.npc === 'workMonkey' && n.team === null);
+  if (wild) {
+    Object.assign(a.state, { x: wild.state.x + 1.5, y: wild.state.y, z: wild.state.z }); run(1);
+    a.creative = false; a.nextTalkTick = 0; game.talk(a, wild.id); assert.equal(wild.team, null, 'tamed a monkey outside creative');
+    a.creative = true; a.nextTalkTick = 0; game.talk(a, wild.id); assert.equal(wild.team, a.team, 'the Taming Rod did not tame the monkey');
+  } else console.log('(no wild monkey in this world)');
+  a.creative = false; a.inventory.slots[a.selected] = null;
+}
+
 // ---- Saving ----
 {
   const water = rec(NPC_KIND.ANCIENT_WATER_MONKEY);
@@ -210,4 +309,4 @@ a.immortal = false; b.immortal = false;
   assert.equal(water.status, 'claimed'); assert.equal(water.team, a.team); assert.equal(water.mode, 'patrol');
 }
 
-console.log('OK: unclaimed Ancients (no damage, offers, rival/flag refusals), duels (arena sides, countdown, losing and falling return you unharmed, no arena damage), kneeling and claiming (winner only, announced), defending, enemies taking a claimed Ancient, getting up at the seat, raids (flag refusal, warning, route, cooldown), every element\'s moveset with two duels at once, saves');
+console.log('OK: unclaimed Ancients (no damage, offers, rival/flag refusals), duels (arena sides, countdown, losing and falling return you unharmed, no arena damage), kneeling and claiming (winner only, announced), defending, enemies taking a claimed Ancient, getting up at the seat, raids (flag refusal, warning, route, cooldown), every element\'s moveset with two duels at once, dragons and Crawlers fighting back, a raider and a defender fighting each other, patrol points kept to its island and no flying off, the creative Taming Rod, saves');

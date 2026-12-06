@@ -77,10 +77,10 @@ export class AncientSystem {
     if (!rec) return false;
     const a = ANCIENTS[rec.kind];
     if (rec.status === 'kneeling') { this.claim(player, rec); return true; }
-    if (rec.status === 'dueling') { this.speak(player, rec, 'It is already locked in a duel.', 'grunt'); return true; }
+    if (rec.status === 'dueling') { this.speak(player, rec, 'I am already fighting someone.', 'grunt'); return true; }
     if (rec.status === 'claimed') {
       if (rec.team === player.team) this.view(player, this.controls(rec));
-      else this.speak(player, rec, `It serves the ${TEAMS[rec.team]?.name ?? 'other'} team.`, 'huff');
+      else this.speak(player, rec, `I serve the ${TEAMS[rec.team]?.name ?? 'other'} team.`, 'huff');
       return true;
     }
     // Seated and unclaimed: a duel, unless something stands in the way.
@@ -115,7 +115,9 @@ export class AncientSystem {
     else if (msg.action === 'destroy') rec.destroy = msg.value === true;
     else if (msg.action === 'points' && Array.isArray(msg.value) && msg.value.length <= MAX_POINTS) {
       const pts = msg.value.filter((p) => p && ['x', 'y', 'z'].every((k) => Number.isInteger(p[k])) && this.game.world.inBounds(p.x, p.y, p.z));
-      rec.points = pts.map(({ x, y, z }) => ({ x, y, z })); rec.patrolIndex = 0;
+      const far = pts.filter((p) => !this.inZone(rec, { x: p.x + 0.5, z: p.z + 0.5 }));
+      rec.points = pts.filter((p) => !far.includes(p)).map(({ x, y, z }) => ({ x, y, z })); rec.patrolIndex = 0; rec.route = null;
+      if (far.length) { this.view(player, { ...this.controls(rec), message: '“I keep to our island. Those posts are too far.”' }); return; }
     } else if (msg.action === 'raid') {
       const error = this.startRaid(player, rec, msg.value);
       if (error) { this.view(player, { ...this.controls(rec), message: error }); return; }
@@ -199,18 +201,28 @@ export class AncientSystem {
   claim(player, rec) {
     const a = ANCIENTS[rec.kind];
     if (player.team === null || player.team === undefined) return;
-    if (rec.claimTeam !== null && rec.claimTeam !== player.team) { this.speak(player, rec, 'It bows only to the one who beat it.', 'huff'); return; }
-    if (rec.claimTeam === null && rec.team === player.team) { this.speak(player, rec, 'It is already yours, but too weary to fight.', 'grunt'); return; }
+    if (rec.claimTeam !== null && rec.claimTeam !== player.team) { this.speak(player, rec, 'I bow only to the one who beat me.', 'huff'); return; }
+    if (rec.claimTeam === null && rec.team === player.team) { this.speak(player, rec, 'I am yours still. Let me rest.', 'grunt'); return; }
     if (this.teamHolds(player.team, a.rival)) { this.speak(player, rec, `I will not join one who works with the Ancient ${ANCIENTS[a.rival].short} Monkey.`, 'grunt'); return; }
     const before = rec.team;
     rec.team = player.team; rec.npc.team = player.team;
     rec.status = 'claimed'; rec.claimTeam = null;
     rec.npc.hp = rec.npc.maxHp; rec.mode = 'turret'; rec.points = []; rec.destroy = false; rec.raid = null;
-    rec.post = this.defaultPost(player.team);
+    rec.post = this.defaultPost(player.team); rec.zone = this.zone(player.team); rec.route = null;
     this.game.broadcast({ type: S2C.ANNOUNCE, text: before !== null && before !== player.team
       ? `The ${TEAMS[player.team]?.name ?? ''} team took the ${a.name} from the ${TEAMS[before]?.name ?? ''} team!`
       : `The ${TEAMS[player.team]?.name ?? ''} team claimed the ${a.name}!` });
     this.view(player, this.controls(rec));
+  }
+  // Creative Taming Rod: claims an Ancient for the player's team at once
+  // (ending any duel it's in), still never alongside its rival.
+  forceClaim(player, rec) {
+    if (rec.team === player.team && rec.status === 'claimed') { this.view(player, this.controls(rec)); return; }
+    const rival = ANCIENTS[rec.kind].rival;
+    if (this.teamHolds(player.team, rival)) { this.speak(player, rec, `I will not join one who works with the Ancient ${ANCIENTS[rival].short} Monkey.`, 'grunt'); return; }
+    if (rec.status === 'dueling') this.endDuel(rec, false);
+    rec.status = 'kneeling'; rec.claimTeam = player.team; rec.npc.pose = 'kneel';
+    this.claim(player, rec);
   }
   // Near the team's keep: where a newly claimed Ancient stands guard.
   defaultPost(team) {
@@ -327,15 +339,26 @@ export class AncientSystem {
     if (flat(rec.npc.state, goal) < 1.5 && Math.abs(rec.npc.state.y - goal.y) < 2) rec.patrolIndex = (rec.patrolIndex + 1) % rec.points.length;
     return goal;
   }
-  // Out of a fight and stuck on the way (shut in, like the fire temple's
-  // throne room): it vanishes in a burst and reappears where it's going.
-  unstick(rec, goal) {
-    const s = rec.npc.state, moved = Math.hypot(s.x - (rec.lastPos?.x ?? Infinity), s.y - (rec.lastPos?.y ?? 0), s.z - (rec.lastPos?.z ?? 0));
-    rec.lastPos = { x: s.x, y: s.y, z: s.z };
-    rec.stuckTicks = moved < 0.03 ? (rec.stuckTicks ?? 0) + 1 : 0;
-    if (rec.stuckTicks < ticks(1.5)) return false;
-    rec.stuckTicks = 0;
-    const boss = rec.boss;
+  // Getting somewhere out of a fight. It flies there, and when it stops
+  // getting closer (shut in, like the fire temple's throne room, or blocked
+  // higher than it may fly) it finds a way round (AncientBoss.flightPath) and
+  // follows it; only if there is none does it vanish in a burst and reappear
+  // where it's going.
+  stuck(rec, goal) {
+    const s = rec.npc.state, d = Math.hypot(s.x - goal.x, s.z - goal.z) + Math.abs(s.y - goal.y) * 0.5;
+    if (rec.goalKey !== `${goal.x},${goal.y},${goal.z}` || d < (rec.bestDistance ?? Infinity) - 0.5) {
+      rec.goalKey = `${goal.x},${goal.y},${goal.z}`; rec.bestDistance = d; rec.bestTick = this.game.tick;
+      return false;
+    }
+    return this.game.tick - rec.bestTick > ticks(2.5);
+  }
+  reroute(rec, goal) {
+    const boss = rec.boss, s = rec.npc.state;
+    rec.bestDistance = Infinity;
+    // After a couple of routes that went nowhere, it stops trying and warps.
+    const path = (rec.routeFails ?? 0) < 2 ? boss.flightPath(goal) : null;
+    if (path?.length) { rec.route = path; return; }
+    rec.routeFails = 0;
     for (let up = 0; up <= 12; up++) if (boss.fits(goal.x, goal.y + up, goal.z)) {
       boss.effect('warp', { x: s.x, y: s.y + 1.8, z: s.z }, 0.6);
       Object.assign(s, { x: goal.x, y: goal.y + up, z: goal.z });
@@ -343,26 +366,57 @@ export class AncientSystem {
       boss.flying = up > 0;
       this.game.broadcast({ type: S2C.ANCIENT_FIGHT, fight: { id: rec.npc.id, warp: true, element: ANCIENTS[rec.kind].element,
         fx: boss.fx.slice(-2) } });
-      return true;
+      return;
     }
-    return false;
+  }
+  // Follows a found route; true while there is one.
+  followRoute(rec, speed) {
+    const route = rec.route;
+    if (!route?.length) return false;
+    const s = rec.npc.state, next = route[0], before = { x: s.x, y: s.y, z: s.z };
+    rec.boss.moveToward(next, speed, true);
+    rec.npc.pose = 'fly';
+    if (Math.hypot(s.x - next.x, s.y - next.y, s.z - next.z) < 0.6) route.shift();
+    // A route it can't follow any more is dropped (travel finds another, or it warps).
+    const moved = Math.hypot(s.x - before.x, s.y - before.y, s.z - before.z);
+    rec.routeStall = moved < 0.01 ? (rec.routeStall ?? 0) + 1 : 0;
+    if (rec.routeStall > ticks(1.5)) { rec.route = null; rec.routeStall = 0; rec.routeFails = (rec.routeFails ?? 0) + 1; }
+    if (route && !route.length) { rec.route = null; rec.routeFails = 0; }
+    return true;
   }
   // Flies (or walks) to `goal`, landing when there.
   travel(rec, goal, speed) {
     const boss = rec.boss, s = rec.npc.state, d = flat(s, goal);
-    boss.ctx ??= { breakBlocks: false, targets: () => [] };
-    if ((d > 1.2 || Math.abs(s.y - goal.y) > 1.5) && this.unstick(rec, goal)) return;
+    if (!boss.ctx || boss.ctx.fight) boss.ctx = { breakBlocks: false, targets: () => [] };
+    if (this.followRoute(rec, speed)) return;
     if (d > 1.2 || Math.abs(s.y - goal.y) > 1.5) {
+      if (this.stuck(rec, goal)) { this.reroute(rec, goal); return; }
       const ground = boss.groundBelow(goal.x, goal.z, goal.y + 2);
       const fly = d > 6 || ground === null || Math.abs(goal.y - s.y) > 2 || boss.flying;
       const y = fly ? Math.max(goal.y, (boss.groundBelow(s.x, s.z, s.y + 2) ?? s.y) + (d > 10 ? 6 : 1)) : s.y;
       boss.moveToward({ x: goal.x, y, z: goal.z }, speed, fly);
       rec.npc.pose = boss.flying ? 'fly' : 'walk';
     } else {
+      rec.bestDistance = Infinity;
       if (boss.flying) boss.land(); else boss.settle();
       rec.npc.pose = boss.flying ? 'fly' : 'stand';
     }
   }
+  // Where a claimed Ancient's patrol and turret points may go: its team's
+  // island plus half the gap to the central island all round (room for the
+  // island to grow; never the middle island). It may still chase an enemy
+  // past it in a fight. { x, z, r }.
+  zone(team) {
+    const w = this.game.world, keep = w.keeps?.[this.game.occupiedTeams.indexOf(team)];
+    if (!keep) return null;
+    const teams = (w.islands ?? []).filter((i) => i.kind === 'team');
+    const island = teams.sort((a, b) => flat(a, { x: keep.cx, z: keep.cz }) - flat(b, { x: keep.cx, z: keep.cz }))[0];
+    const center = (w.islands ?? []).find((i) => i.kind === 'center');
+    if (!island) return { x: keep.cx + 0.5, z: keep.cz + 0.5, r: C.guardRadius * 2 };
+    const gap = center ? Math.max(0, flat(island, center) - center.radius - island.radius) : island.radius;
+    return { x: island.x + 0.5, z: island.z + 0.5, r: island.radius + gap / 2 };
+  }
+  inZone(rec, p) { const z = rec.zone ??= this.zone(rec.team); return !z || flat(p, z) <= z.r; }
   // Enemies of its team within `radius` of `around` that it can see (or that hit it).
   enemiesNear(rec, around, radius) {
     const out = [], eye = { x: rec.npc.state.x, y: rec.npc.state.y + 3, z: rec.npc.state.z };
@@ -379,16 +433,17 @@ export class AncientSystem {
   // ---- Raids ----
 
   startRaid(player, rec, team) {
-    if (player.carrying) return 'Not while you carry a flag.';
-    if (!this.game.occupiedTeams.includes(team) || team === rec.team) return 'Pick an enemy team.';
-    if (this.game.tick < rec.cooldownUntil) return `It needs ${Math.ceil((rec.cooldownUntil - this.game.tick) / TICK_RATE)} s more rest.`;
+    if (player.carrying) return '“Not while you carry a flag.”';
+    if (!this.game.occupiedTeams.includes(team) || team === rec.team) return '“Name an enemy.”';
+    if (this.game.tick < rec.cooldownUntil) return '“I need rest.”';
     const keep = this.game.world.keeps?.[this.game.occupiedTeams.indexOf(team)];
     const center = this.game.world.islands?.find((i) => i.kind === 'center');
-    if (!keep) return 'That team has no keep.';
+    if (!keep) return '“They have no keep.”';
     const over = { x: keep.cx + 0.5, y: keep.floorY + 1, z: keep.cz + 0.5 };
     rec.raid = { team, phase: 'warning', start: this.game.tick, over, keep,
       via: center ? { x: center.x + 0.5, y: center.topY ?? over.y, z: center.z + 0.5 } : null };
     rec.cooldownUntil = this.game.tick + ticks(C.raid.cooldownSeconds);
+    rec.boss.stop(); rec.route = null; rec.bestDistance = Infinity;
     this.game.teamNotice(team, `The ${ANCIENTS[rec.kind].name} of the ${TEAMS[rec.team]?.name ?? ''} team is coming to raid you! (${C.raid.warningSeconds} s)`, 'danger');
     this.game.teamNotice(rec.team, `The ${ANCIENTS[rec.kind].name} sets out to raid the ${TEAMS[team]?.name ?? ''} team.`, 'monkey');
     return null;
@@ -421,8 +476,9 @@ export class AncientSystem {
     }
   }
   flyTo(rec, goal) {
-    rec.boss.ctx ??= { breakBlocks: false, targets: () => [] };
-    if (this.unstick(rec, goal)) return;
+    if (!rec.boss.ctx || rec.boss.ctx.fight) rec.boss.ctx = { breakBlocks: false, targets: () => [] };
+    if (this.followRoute(rec, C.flySpeed * 1.4)) return;
+    if (this.stuck(rec, goal)) { this.reroute(rec, goal); return; }
     rec.boss.moveToward(goal, C.flySpeed * 1.4, true); rec.npc.pose = 'fly';
   }
   raidTargets(rec) {
@@ -492,7 +548,7 @@ export class AncientSystem {
       rec.destroy = data.destroy === true; rec.post = data.post ?? null;
       rec.cooldownUntil = this.game.tick + (data.cooldownTicks ?? 0);
       if (data.status === 'claimed' && this.game.occupiedTeams.includes(data.team)) {
-        rec.status = 'claimed'; rec.team = data.team; rec.npc.team = data.team; rec.post ??= this.defaultPost(data.team);
+        rec.status = 'claimed'; rec.team = data.team; rec.npc.team = data.team; rec.post ??= this.defaultPost(data.team); rec.zone = this.zone(data.team);
         Object.assign(rec.npc.state, { x: data.x, y: data.y, z: data.z });
       } else if (data.status === 'kneeling') {
         rec.status = 'kneeling'; rec.claimTeam = data.claimTeam ?? null; rec.team = data.team ?? null; rec.npc.team = rec.team;

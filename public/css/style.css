@@ -1449,12 +1449,13 @@ body.scoped #hotbar, body.scoped #health { opacity: 0.35; }
 .ancient-panel h2 { margin:14px 0 6px; font-size:16px; text-align:left; }
 .ancient-panel p, .ancient-panel .ancient-row, .ancient-panel .ancient-toggle { text-align:left; justify-content:flex-start; }
 .ancient-note { color:#c9d2da; font-size:13px; }
+.ancient-voice { font-style:italic; color:#e8dcc8; font-size:17px; text-align:left; }
 .ancient-message { color:#ffd884; min-height:1.2em; margin:6px 0; }
 .ancient-row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:6px 0; }
 .ancient-row button.selected { background:#3d6b3f; outline:2px solid #8fd18a; }
 .ancient-row button[disabled] { opacity:.5; }
 .ancient-toggle { display:flex; align-items:center; gap:6px; margin:8px 0; }
-.ancient-toggle input { width:auto; flex:0 0 auto; margin:0; }
+.card .ancient-toggle input { width:auto; flex:0 0 auto; margin:0; padding:0; }
 .ancient-hp { height:10px; background:#0006; border-radius:5px; overflow:hidden; }
 .ancient-hp i { display:block; height:100%; }
 #ancient-health { position:fixed; left:50%; top:24px; transform:translateX(-50%);

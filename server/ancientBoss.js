@@ -121,6 +121,7 @@ export class AncientBoss {
   // Returns the distance left.
   moveToward(goal, speed, fly = this.flying) {
     if (this.ctx?.turret && !this.ctx.raid) return flat(this.body, goal);
+    this.unembed();
     const s = this.body, dx = goal.x - s.x, dz = goal.z - s.z;
     const dy = fly ? (goal.y ?? s.y) - s.y : 0;
     const d = Math.hypot(dx, dy, dz);
@@ -134,9 +135,50 @@ export class AncientBoss {
     if (Math.hypot(dx, dz) > 0.05) s.yaw = Math.atan2(-dx, -dz);
     if (this.fits(nx, ny, nz) || this.smash(nx, ny, nz)) { s.x = nx; s.y = ny; s.z = nz; }
     else if (!fly && (this.fits(nx, s.y + 1.1, nz) || this.smash(nx, s.y + 1.1, nz))) { s.x = nx; s.y += 1.1; s.z = nz; }
-    else if (this.fits(s.x, s.y + step, s.z)) { this.flying = true; s.y += step; } // over it
+    // Over it, but never more than maxFlyHeight above where it's going (or
+    // the ground): blocked higher than that, it stays put and counts as stuck.
+    else if (s.y < Math.max(goal.y ?? s.y, this.groundBelow(s.x, s.z, s.y + 0.5) ?? s.y) + C.maxFlyHeight
+      && this.fits(s.x, s.y + step, s.z)) { this.flying = true; s.y += step; }
     if (fly) this.flying = true;
     return d - step;
+  }
+  // A flight route from where it is toward `goal` through cells its body
+  // fits in (A*, up to maxNodes): to the goal itself, or (for a long trip) to
+  // the first spot at least `escape` blocks off with open sky above it, from
+  // where it can fly straight. Returns the points to fly through, or null.
+  flightPath(goal, maxNodes = 12000, escape = 8) {
+    const s = this.body, start = { x: Math.floor(s.x), y: Math.floor(s.y), z: Math.floor(s.z) };
+    const G = { x: Math.floor(goal.x), y: Math.floor(goal.y), z: Math.floor(goal.z) };
+    const id = (p) => `${p.x},${p.y},${p.z}`, near = flat(start, G) < 40;
+    const h = (p) => Math.hypot(p.x - G.x, p.y - G.y, p.z - G.z);
+    const openSky = (p) => { for (let y = p.y; y < p.y + 12; y++) if (!this.fits(p.x + 0.5, y, p.z + 0.5)) return false; return true; };
+    const open = [{ p: start, g: 0, f: h(start) }], parent = new Map([[id(start), null]]), cost = new Map([[id(start), 0]]);
+    const DIRS = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0], [0, -1, 0], [1, 0, 1], [1, 0, -1], [-1, 0, 1], [-1, 0, -1]];
+    for (let n = 0; open.length && n < maxNodes; n++) {
+      let bi = 0; for (let i = 1; i < open.length; i++) if (open[i].f < open[bi].f) bi = i;
+      const { p, g } = open[bi]; open[bi] = open[open.length - 1]; open.pop();
+      const done = near ? h(p) < 2 : flat(p, start) >= escape && openSky(p);
+      if (done) {
+        const path = [];
+        for (let k = id(p); k; k = parent.get(k)) { const [x, y, z] = k.split(',').map(Number); path.unshift({ x: x + 0.5, y, z: z + 0.5 }); }
+        return path.slice(1);
+      }
+      for (const [dx, dy, dz] of DIRS) {
+        const q = { x: p.x + dx, y: p.y + dy, z: p.z + dz }, k = id(q), c = g + Math.hypot(dx, dy, dz);
+        if (c >= (cost.get(k) ?? Infinity) || !this.fits(q.x + 0.5, q.y, q.z + 0.5)) continue;
+        // Diagonals only where both sides are open (its wide body would clip the corner).
+        if (dx && dz && (!this.fits(p.x + dx + 0.5, p.y, p.z + 0.5) || !this.fits(p.x + 0.5, p.y, p.z + dz + 0.5))) continue;
+        cost.set(k, c); parent.set(k, id(p)); open.push({ p: q, g: c, f: c + h(q) * 1.2 });
+      }
+    }
+    return null;
+  }
+  // Its body overlapping blocks (landed into a slope, a block placed on it):
+  // it rises until clear, so it can move again.
+  unembed() {
+    const s = this.body;
+    if (this.fits(s.x, s.y, s.z)) return;
+    for (let up = 0.5; up <= 8; up += 0.5) if (this.fits(s.x, s.y + up, s.z)) { s.y += up; this.flying = true; return; }
   }
   // Ground mode: settle onto the ground under it (it never falls; over the
   // void it simply flies).
@@ -414,15 +456,19 @@ export class AncientBoss {
     a.pose = 'cast';
     if (!t) { this.orb = null; return true; }
     const raid = this.ctx.raid, turret = this.ctx.turret && !raid;
+    // Where it will land: follows the target until it locks. Not drawn on the
+    // ground (players read the orb itself); the Fire Monkey's is bigger.
+    const scale = this.element === 'fire' ? O.fireScale : 1;
     if (!a.ring) {
-      a.ring = this.mark('orb', { x: t.state.x, y: t.state.y, z: t.state.z }, O.radius, O.rise + O.grow + O.lock);
+      a.ring = { x: t.state.x, y: t.state.y, z: t.state.z };
       if (raid && this.ctx.raid.wall && Math.random() < 0.5) Object.assign(a.ring, this.ctx.raid.wall);
     }
     if (!turret && a.t < ticks(O.rise)) this.moveToward({ x: t.state.x, y: this.hoverY(t.state), z: t.state.z }, C.flySpeed, true);
     this.face(a.ring);
     const growing = Math.min(1, Math.max(0, (a.t - ticks(O.rise)) / ticks(O.grow)));
     const h = this.handOrigin();
-    this.orb = { x: this.body.x, y: this.body.y + this.box.height + 0.6 + growing * 1.6, z: this.body.z, size: 0.5 + growing * 2.6, element: this.element };
+    this.orb = { x: this.body.x, y: this.body.y + this.box.height + 0.6 + growing * 1.6 * scale, z: this.body.z,
+      size: (0.5 + growing * 2.6) * scale, element: this.element };
     // The ring tracks the target until it locks.
     if (a.t < ticks(O.rise + O.grow) && !(raid && a.ring.wallTarget)) Object.assign(a.ring, { x: t.state.x, y: t.state.y, z: t.state.z });
     if (a.t === ticks(O.rise + O.grow)) {
@@ -430,7 +476,7 @@ export class AncientBoss {
       const flight = O.lock;
       this.projectiles.push({ id: this.nextId++, kind: 'orb', x: orb.x, y: orb.y, z: orb.z,
         vx: (a.ring.x - orb.x) / flight, vy: (a.ring.y + 0.5 - orb.y) / flight, vz: (a.ring.z - orb.z) / flight,
-        damage: O.damage, r: orb.size * 0.5, life: ticks(flight) + 1, size: orb.size, aoe: O.radius, knockback: O.knockback,
+        damage: O.damage, r: orb.size * 0.5, life: ticks(flight) + 1, size: orb.size, aoe: O.radius * scale, knockback: O.knockback,
         power: O.power * (raid ? 1.5 : 1), noCollide: true, landAt: this.tick + ticks(flight) });
       this.orb = null;
       return true;

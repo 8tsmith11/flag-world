@@ -44,11 +44,10 @@ export class AncientScreen {
   send(action, value) { this.conn.send({ type: C2S.ANCIENT_ACTION, id: this.data?.id, action, value }); }
 
   receive(msg) {
-    if (msg.view === 'duel') { this.close(false); this.startCountdown(msg); return; }
+    if (msg.view === 'duel') { this.startCountdown(msg); return; }
     if (msg.view === 'duelEnd') {
       this.countdown.hidden = true; clearInterval(this.timer);
-      this.onToast?.(msg.won ? `You beat the ${msg.name}! It kneels at its seat: right click it to claim it for your team.`
-        : `The ${msg.name} won the duel. You're back where you started.`);
+      this.onToast?.(msg.won ? `The ${msg.name} kneels to you.` : `The ${msg.name} wins.`);
       return;
     }
     if (this.picking) { this.data = msg; return; }
@@ -63,11 +62,11 @@ export class AncientScreen {
     const a = ANCIENTS[d.kind];
     this.panel.replaceChildren();
     const title = el('h1', '', d.name); title.style.color = hex(a.color);
-    this.panel.append(title,
-      el('p', '', `The ${d.name} studies you, then offers a duel: just the two of you, far out in the void. Win, and it will join your team.`),
-      el('p', 'ancient-note', `The fight starts ${d.countdown} seconds after you arrive. Losing costs you nothing but what you use up: you come back with the health you had.`));
+    this.panel.append(title, el('p', 'ancient-voice', '“Face me alone. Win, and I will fight for you.”'));
     const row = el('div', 'ancient-row');
-    row.append(button('Fight', () => { this.send('duel'); this.close(false); }), button('Not now', () => this.close()));
+    // Accepting closes the panel and takes the mouse straight back (the
+    // click allows it), so the duel doesn't open on "click to resume".
+    row.append(button('Fight', () => { this.send('duel'); this.close(true); }), button('Not now', () => this.close()));
     this.panel.append(row);
   }
 
@@ -76,31 +75,27 @@ export class AncientScreen {
     this.panel.replaceChildren();
     const title = el('h1', '', d.name); title.style.color = hex(a.color);
     const hp = el('div', 'ancient-hp'); const fill = el('i'); fill.style.width = `${d.hp / d.maxHp * 100}%`; fill.style.background = hex(a.color); hp.append(fill);
-    this.panel.append(title, hp, el('p', 'ancient-message', d.message ?? (d.raid ? `Raiding the ${TEAMS[d.raid.team]?.name ?? ''} team (${d.raid.phase}).` : '')));
-    // Mode.
+    const said = d.message ?? (d.raid ? `“I am raiding the ${TEAMS[d.raid.team]?.name ?? ''} team.”` : '');
+    this.panel.append(title, hp, el('p', 'ancient-message', said));
     const modes = el('div', 'ancient-row');
-    for (const [mode, label, tip] of [['turret', 'Turret', 'Stands still at its first point (or by your keep) and fights from there: ranged attacks, melee when an enemy is in reach.'],
-      ['patrol', 'Patrol', 'Travels between its points, flying where it has to, and fights the enemies it sees.']]) {
-      const b = button(label, () => this.send('mode', mode), tip); b.classList.toggle('selected', d.mode === mode); modes.append(b);
+    for (const [mode, label] of [['turret', 'Hold my post'], ['patrol', 'Walk my rounds']]) {
+      const b = button(label, () => this.send('mode', mode)); b.classList.toggle('selected', d.mode === mode); modes.append(b);
     }
-    this.panel.append(el('h2', '', 'Defense'), modes);
+    this.panel.append(el('h2', '', 'How should I guard?'), modes);
     const pts = el('div', 'ancient-row');
-    pts.append(el('span', 'ancient-note', `${d.points.length} point${d.points.length === 1 ? '' : 's'}${d.points.length ? '' : ' (none: it guards beside your keep)'}`),
-      button(d.points.length ? 'Edit points' : 'Pick points', () => this.pick(), 'Pick blocks in the world: left click adds, right click removes, E when done.'),
+    pts.append(el('span', 'ancient-note', d.points.length ? `${d.points.length} post${d.points.length === 1 ? '' : 's'}` : 'By your keep'),
+      button(d.points.length ? 'Move my posts' : 'Choose my posts', () => this.pick()),
       button('Clear', () => this.send('points', [])));
     this.panel.append(pts);
     const toggle = el('label', 'ancient-toggle');
-    toggle.dataset.tip = 'Off: it never breaks blocks while defending. Raids always break walls.';
     const box = el('input'); box.type = 'checkbox'; box.checked = d.destroy; box.onchange = () => this.send('destroy', box.checked);
-    toggle.append(box, document.createTextNode(' Destroy blocks while defending'));
+    toggle.append(box, document.createTextNode(' Break through walls when I guard'));
     this.panel.append(toggle);
-    // Raids.
-    this.panel.append(el('h2', '', 'Raid'));
+    this.panel.append(el('h2', '', 'Whom shall I raid?'));
     const raids = el('div', 'ancient-row');
-    if (d.cooldown > 0) raids.append(el('span', 'ancient-note', `Resting: ready to raid in ${Math.ceil(d.cooldown / 60)} min`));
+    if (d.cooldown > 0) raids.append(el('span', 'ancient-note', `“I need rest.” (${Math.ceil(d.cooldown / 60)} min)`));
     for (const team of d.teams) {
-      const b = button(`Raid ${TEAMS[team]?.name ?? 'team'}`, () => this.send('raid', team),
-        'It flies by the central island to their island, bombards it and fights them near their keep for a minute, then comes home. Not while you carry a flag.');
+      const b = button(TEAMS[team]?.name ?? 'Team', () => this.send('raid', team));
       b.disabled = d.cooldown > 0 || !!d.raid;
       b.style.borderColor = hex(TEAMS[team]?.color ?? 0xffffff);
       raids.append(b);
@@ -129,7 +124,7 @@ export class AncientScreen {
     this.picking = true; this.open = false;
     this.onPick?.(this.prompt());
   }
-  prompt() { return `Picking points for the ${this.data?.name ?? 'Ancient'} (${this.points.length}/${MAX_POINTS}): left click a block · right click a picked one to remove it · E when done`; }
+  prompt() { return `Posts for the ${this.data?.name ?? 'Ancient'} (${this.points.length}/${MAX_POINTS}): left click to add · right click to remove · E when done`; }
   choose(p) {
     if (this.points.length >= MAX_POINTS || this.points.some((q) => same(q, p))) return;
     this.points.push({ x: p.x, y: p.y, z: p.z }); this.onPickChanged?.(this.prompt());

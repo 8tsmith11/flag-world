@@ -115,6 +115,8 @@ defineItem(ITEM.GOLD_COIN, 'gold coin', { color: 0xf2c230, icon: '/textures/gold
 // Hold right click to look through it (zoom, farther sight, enemy names).
 // In a Lookout monkey's tool slot it extends its sight and names what it sees.
 defineItem(ITEM.SPYGLASS, 'spyglass', { maxStack: 1, tool: 'spyglass', color: 0xb8793e, icon: '/textures/spyglass.svg' });
+// Creative only: no recipe or loot, and it does nothing outside creative mode.
+defineItem(ITEM.TAMING_ROD, 'taming rod', { maxStack: 1, color: 0xd6a94a, icon: '/textures/taming-rod.svg' });
 defineItem(ITEM.RIFT_ORB, 'rift orb', { maxStack: RIFT_ORB.maxStack, shape: 'rift', color: 0xa66aff });
 // Explosives. Sulfur seeds plant on farmland like wheat seeds (the crop never
 // grows wild); sulfur and charcoal make gunpowder; grenades are thrown.
@@ -140,6 +142,7 @@ defineItem(ITEM.GRENADE, 'grenade', { maxStack: EXPLOSIVES.grenade.maxStack, thr
 // Extra tooltip lines (how to use it) for items that need explaining.
 export const ITEM_TIPS = {
   [ITEM.GOLD_COIN]: ['Currency of the Sky Merchant', 'Earn it by selling goods to him or through your Merchant Depot'],
+  [ITEM.TAMING_ROD]: ['Creative only: right click a wild monkey or an Ancient Monkey to tame or claim it for your team'],
   [ITEM.SPYGLASS]: ['Hold right click to look through it: zoom, see farther, read enemy names',
     'You cannot attack while looking through it', 'Try giving this to a Lookout monkey!'],
   [BLOCK.MERCHANT_DEPOT]: ['Where the Sky Merchant\'s airship docks each morning (one per team)',

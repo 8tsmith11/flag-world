@@ -676,7 +676,8 @@ Match players only, `{action, quest?, chapter?}`.
 Monkeys**). `"duel"` accepts a duel offer (within 12 blocks; refused like the
 offer). For your team's claimed Ancient: `"mode"` (`"turret"` or `"patrol"`),
 `"points"` (up to 8 BlockPos: turret stands on the first, patrol visits them in
-order; `[]` clears), `"destroy"` (bool: break blocks while defending),
+order; `[]` clears; points outside its home zone are left out, with a
+message), `"destroy"` (bool: break blocks while defending),
 `"raid"` (an enemy team index; refused while you carry a flag, during its
 cooldown or a raid), `"refresh"`. Each reply is a fresh `ancient` controls
 view (with `message` when refused).
@@ -1090,7 +1091,8 @@ duelist only in a duel, else to players within 96 blocks: `{id, kind,
 element, hp, maxHp, phase, flying, hidden, tick, team, duel, raid, action
 ({kind, start} or null), orb ({x,y,z,size,element} while it holds one
 overhead), marks (telegraphs: {id, kind ("strike", "hail", "orb", "nova",
-"shock"), x,y,z, r, start, at}: a ring of radius r landing at tick at),
+"shock"), x,y,z, r, start, at}: a ring of radius r landing at tick at; the
+orb slam has none: players read the orb itself),
 projectiles ({id, kind ("fireball", "bolt", "shard", "jet", "bubble",
 "orb"), x,y,z, vx,vy,vz, size}), waves ({id, kind ("ring": a shockwave
 expanding at ANCIENT.shockwave.speed; "tide": a wall {dx,dz,width,height,
@@ -2150,8 +2152,9 @@ Rivals: Fire and Ice, Water and Lightning; a team holds at most one of each pair
 - **Fighting**: very fast on the ground and in the air; it flies and hovers
   freely. Common attacks: melee, a throw (a dodgeable grab, then the player is
   hurled across the platform and shot at in the air), a dash, a jumpable
-  shockwave, and a growing orb held overhead then slammed down at a ring that
-  follows its target until it locks. Element attacks: fire's charged nova and
+  shockwave, and a growing orb held overhead then slammed down where its
+  target was when it locked (no ground marker; the Fire Monkey's orb and blast
+  are `orb.fireScale` (1.5x) bigger). Element attacks: fire's charged nova and
   burning ground; lightning strikes (marked 1 s ahead), teleports and storm
   lines; ice illusions (shatter on a hit; the real one breathes mist), frost
   breath, ice walls and hail; water's tidal wave, whirlpool and a bubble that
@@ -2160,7 +2163,17 @@ Rivals: Fire and Ice, Water and Lightning; a team holds at most one of each pair
   blocks of hardness up to `breakStrength` (4) in their way; its explosive
   attacks damage blocks through the explosion system; keeps never break.
 - **Claimed** Ancients fight their team's enemies (and are enemies to other
-  teams' turrets and guards). Turret stands at its first point (or by the
+  teams' turrets, guards and Ancients: a raider and a defender fight; dragons,
+  Crawlers and Void Eels it hits hunt it back). Its posts must lie in its home
+  zone: its team island plus half the gap to the central island all round
+  (never the central island); in a fight it may chase past that. Claiming
+  resets its mode, posts and block toggle, so nothing carries over between
+  teams. It flies to its post on its own, finding a way out of enclosed
+  places (`AncientBoss.flightPath`), and reappears there only if it finds
+  none; it never flies more than `maxFlyHeight` above where it's going.
+- **Taming Rod** (item 344, creative inventory only, no recipe or loot):
+  right click a wild working monkey to tame it, or an Ancient to claim it
+  (rival rule still applies). Outside creative mode it does nothing. Turret stands at its first point (or by the
   keep) using ranged attacks, melee when an enemy is in melee reach; patrol
   flies between its points. "Destroy blocks while defending" is off by
   default. Out of a fight it heals quickly; shut in on the way, it reappears

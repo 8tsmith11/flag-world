@@ -2006,8 +2006,8 @@ export class Game {
   updateDragons() {
     const players = [...this.players.values()];
     for (const dragon of this.dragons.activeValues()) {
-      for (const target of dragon.step(this.world, players, this.tick)) {
-        if (!target.fireImmune()) this.damage(target, DRAGON_FIRE_DAMAGE, dragon, DEATH_CAUSE.MOB);
+      for (const target of dragon.step(this.world, this.withProvoker(players, dragon), this.tick)) {
+        if (!target.fireImmune?.()) this.hurt(target, DRAGON_FIRE_DAMAGE, dragon, DEATH_CAUSE.MOB);
       }
       // Swoops, bites and tail whips: physical, with knockback (armor
       // reduces them; fire immunity doesn't).
@@ -2068,9 +2068,10 @@ export class Game {
       const s = mob.state;
       const before = `${s.x},${s.y},${s.z},${s.yaw}`;
       const time = this.dayTime();
+      const targets = this.withProvoker(players, mob);
       const bitten = mob instanceof VoidEel
-        ? mob.step(this.world, players, this.tick, time >= 0.5 && time < 1)
-        : mob.step(this.world, players, this.tick);
+        ? mob.step(this.world, targets, this.tick, time >= 0.5 && time < 1)
+        : mob.step(this.world, targets, this.tick);
       if (mob instanceof Crawler) steerGround(mob, this.world);
       this.mobs.relocate(mob);
       if (s.y < this.world.voidY) {
@@ -2121,7 +2122,7 @@ export class Game {
     if (mob.dead) return;
     mob.hp = Math.max(0, mob.hp - amount);
     this.broadcast({ type: S2C.DAMAGE, id: mob.id, attackerId: attacker?.id ?? null, hp: mob.hp });
-    if (attacker instanceof Player) mob.provocation?.provoke(attacker, this.tick);
+    if (this.provokes(attacker)) mob.provocation?.provoke(attacker, this.tick);
     if (mob.goblin) this.garrison.damaged(mob, attacker);
     if (mob.hp > 0) return;
     this.teamProgress.event(attacker?.team, mob.goblin ? 'kill:goblin' : mob instanceof Crawler ? 'kill:crawler' : 'kill:eel');
@@ -2148,13 +2149,25 @@ export class Game {
     else this.damage(target, amount, attacker, cause);
   }
 
+  // The players a mob may go for, plus an Ancient Monkey that provoked it (it
+  // fights back against one the same way it does against a player).
+  withProvoker(players, mob) {
+    const t = mob.provocation?.target;
+    if (!t?.ancient) return players;
+    // A beaten (kneeling) Ancient is left alone.
+    if (t.ancient.status !== 'claimed') { mob.provocation.target = null; return players; }
+    return [...players, t];
+  }
+  // Damage from a player or a claimed Ancient Monkey makes a mob hunt them.
+  provokes(attacker) { return attacker instanceof Player || !!attacker?.ancient; }
+
   // A player's hit provokes it. A dead dragon drops iron, leather and Dragon Scales.
   hurtDragon(dragon, amount, attacker) {
     if (dragon.dead) return;
     dragon.hp = Math.max(0, dragon.hp - amount);
     this.broadcast({ type: S2C.DAMAGE, id: dragon.id, attackerId: attacker?.id ?? null, hp: dragon.hp });
+    if (this.provokes(attacker)) dragon.provocation.provoke(attacker, this.tick);
     if (attacker instanceof Player) {
-      dragon.provocation.provoke(attacker, this.tick);
       this.teamProgress.discover(attacker.team, 'encounter:dragon');
     }
     if (dragon.hp > 0) return;
@@ -2239,6 +2252,12 @@ export class Game {
       Math.max(0, Math.abs(s.z - n.z) - box.halfW));
     if (gap > NPC.talkReach) return;
     player.nextTalkTick = this.tick + Math.round(NPC.talkCooldown * TICK_RATE);
+    // Creative Taming Rod (does nothing outside creative): tames a wild monkey
+    // or claims an Ancient for the player's team.
+    if (player.held() === ITEM.TAMING_ROD && player.creative) {
+      if (npc instanceof WorkMonkey) { this.monkeys.tameNow(player, npc); this.monkeys.open(player, npc); return; }
+      if (npc.ancient) { this.ancients?.forceClaim(player, npc.ancient); return; }
+    }
     if(npc instanceof WorkMonkey){this.monkeys.open(player,npc);return;}
     if (npc instanceof SkyMerchant) { this.merchants.talk(player, npc); return; }
     if (npc.illusion) return;
