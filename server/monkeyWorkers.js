@@ -248,12 +248,6 @@ export class MonkeyWorkers {
       if(msg.revision!==m.revision){this.view(player,m,'A teammate changed these settings. Review and save again.');return;}
       const config=this.parseConfig(msg.config);
       if(!config){this.view(player,m,'Those settings are not valid.');return;}
-      // One Builder per blueprint placement.
-      const b=config.role==='builder'&&config.build?.confirmed?config.build:null;
-      if(b&&[...this.game.npcs.values()].some(o=>o!==m&&o instanceof WorkMonkey&&o.team===m.team&&o.config.role==='builder'
-        &&o.config.build?.confirmed&&o.config.build.x===b.x&&o.config.build.y===b.y&&o.config.build.z===b.z)) {
-        this.view(player,m,'Another Builder is already building there.');return;
-      }
       this.applyConfig(m,config);
     } else if(msg.action==='teleportHome') this.teleportHome(player,m);
     else if(msg.action==='retry')this.open(player,m);
@@ -351,15 +345,10 @@ export class MonkeyWorkers {
     const waypoints=this.positions(input.waypoints??[],MONKEY_FIELDS.waypoints.max);
     const targets=this.positions(input.targets??[],MONKEY_FIELDS.targets.max);
     if(!sources||!dests||!sites||!blocks||!waypoints||!targets)return null;
-    for(const f of ['cornerA','cornerB','home','post','fishSpot','deposit','supply'])if(input[f]&&!this.position(input[f]))return null;
+    for(const f of ['cornerA','cornerB','home','post','fishSpot','deposit','supply','bench'])if(input[f]&&!this.position(input[f]))return null;
     if(input.herdSize!==undefined&&!int(input.herdSize,1,RANCHER.maxHerd))return null;
-    // A Builder's placement: lowest corner, quarter turns, mirrored, confirmed.
-    let build=null;
-    if(input.build) {
-      const b=input.build,at=this.position(b);
-      if(!at||!int(b.rot??0,0,3))return null;
-      build={...at,rot:b.rot??0,mirror:!!b.mirror,confirmed:!!b.confirmed};
-    }
+    // A Builder works on a Blueprint Workbench's job (saved Builders from
+    // before, with their own placement in `build`, start with none).
     if(input.castDir!==undefined&&!int(input.castDir,0,3))return null;
     if(input.collect!==undefined&&typeof input.collect!=='boolean')return null;
     if(input.surplus!==undefined&&!['deliver','discard'].includes(input.surplus))return null;
@@ -388,7 +377,7 @@ export class MonkeyWorkers {
       collect:input.collect!==false,surplus:input.surplus??'discard',destSlots,destFilters,
       fishSpot:this.position(input.fishSpot),castDir:input.castDir??0,
       targets,deposit:this.position(input.deposit),supply:this.position(input.supply),
-      herdSize:input.herdSize??RANCHER.defaultHerd,build};
+      herdSize:input.herdSize??RANCHER.defaultHerd,bench:this.position(input.bench)};
     // A soil selection marks the cell above it (where the sapling goes).
     for(const pos of sites) {
       const site=[BLOCK.GRASS,BLOCK.DIRT].includes(this.game.world.getBlock(pos.x,pos.y,pos.z))?{...pos,y:pos.y+1}:pos;
@@ -471,9 +460,9 @@ export class MonkeyWorkers {
     if(m.config.role==='farmer'&&CROP_SEEDS.has(item))return C.seedReserve;
     // A fisherman keeps all its bait.
     if(m.config.role==='fisherman'&&isBait(item))return Infinity;
-    // A rancher keeps its wheat; a builder its blueprint and materials.
+    // A rancher keeps its wheat; a builder its materials.
     if(m.config.role==='rancher'&&item===ITEM.WHEAT)return Infinity;
-    if(m.config.role==='builder'&&(item===ITEM.BLUEPRINT||m.buildNeeds?.has(item)))return Infinity;
+    if(m.config.role==='builder'&&m.buildNeeds?.has(item))return Infinity;
     return 0;
   }
   // [{slot, stack, count}] of what it would deliver.

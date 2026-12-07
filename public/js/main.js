@@ -4,7 +4,7 @@
 
 import { signalInfo, SIGNAL_USABLE } from '/shared/signals.js';
 import { benchBox } from './automationPanels.js';
-import { GhostBlocks } from './render/ghostBlocks.js';
+import { GhostBlocks, JobGhosts } from './render/ghostBlocks.js';
 import {
   TICK_DT, TICK_RATE, PLAYER_EYE_HEIGHT, REACH_DISTANCE, RESPAWN_DELAY,
   BOW_COOLDOWN, DAY_LENGTH, HOTBAR_SIZE,
@@ -202,6 +202,44 @@ monkeyScreen.onClose = relock => { pickHint.hidden = true; showScreen(null); if 
 // what's selected; E (or Esc) goes back to the panel.
 monkeyScreen.onPick = prompt => { showScreen(null); pickHint.textContent = prompt; pickHint.hidden = false; input.requestLock(); };
 monkeyScreen.onPickChanged = prompt => { pickHint.textContent = prompt; };
+// Placing a Blueprint Workbench's build job (its Build tab's Place): the
+// screen closes, left click picks the block the corner stands on (anywhere
+// the player walks to), and the bench screen opens again if it's in reach.
+// Esc goes back without placing.
+const benchPicker = {
+  picking: false, at: null, view: null, ghosts: new JobGhosts(),
+  start(at, view) {
+    this.picking = true; this.at = at; this.view = view;
+    closeInventory(false); showScreen(null);
+    pickHint.textContent = 'Placing the blueprint: left click the block its lowest corner stands on · Esc: back to the workbench';
+    pickHint.hidden = false; input.requestLock();
+  },
+  // Where the corner would go with the crosshair on block p.
+  placeAt(p) { const job = this.view?.job; return { x: p.x, y: p.y + 1, z: p.z, rot: job?.rot ?? 0, mirror: !!job?.mirror }; },
+  choose(p) {
+    conn.send({ type: C2S.MACHINE_ACTION, action: 'job', value: this.placeAt(p), at: this.at });
+    this.finishPick();
+  },
+  unchoose() {},
+  finishPick() {
+    if (!this.picking) return;
+    this.picking = false; pickHint.hidden = true;
+    const at = this.at, s = player.state;
+    if (Math.hypot(at.x + 0.5 - s.x, at.y + 0.5 - (s.y + eyeHeight(s)), at.z + 0.5 - s.z) <= REACH_DISTANCE
+      && world.getBlock(at.x, at.y, at.z) === BLOCK.BLUEPRINT_BENCH) {
+      openInventory('blueprintBench', at);
+      conn.send({ type: C2S.OPEN_CONTAINER, ...at });
+    }
+  },
+  // The plan where it would go now (the crosshair), else where it is.
+  ghostCells() {
+    const bp = this.view?.blueprint;
+    const job = target ? this.placeAt(target) : this.view?.job;
+    return bp && job ? this.ghosts.cells(world, bp, job, !!bp.clear) : null;
+  },
+};
+inventoryScreen.machine.pickJob = () => benchPicker.start(inventoryScreen.at, inventoryScreen.machine.benchView);
+const benchGhosts = new JobGhosts();
 monkeyScreen.onWorldGame = () => { closeInventory(false); showScreen(null); if (!input.locked) input.requestLock(); };
 monkeyScreen.onCue = text => toast.show(text);
 const creativeLabel = document.getElementById('creative-label');
@@ -347,6 +385,7 @@ const pipeModeHint = document.getElementById('pipe-mode-hint');
 input.onLockChange = (locked) => {
   // Losing the mouse while selecting blocks (Esc) ends the selection.
   if (!locked && monkeyScreen.picking) { monkeyScreen.finishPick(); return; }
+  if (!locked && benchPicker.picking) { benchPicker.finishPick(); return; }
   if (!locked && ancientScreen.picking) { ancientScreen.finishPick(); return; }
   if (lockable() && !loading) showScreen(locked ? null : 'overlay');
 };
@@ -358,7 +397,7 @@ input.onLockChange = (locked) => {
 // in the hotbar, else the server swaps it in from the inventory or hands out
 // a stack, into an empty hotbar slot if there is one.
 input.onMiddleClick = () => {
-  if (!inventoryScreen.creative || !target || mode !== MODE.PLAY || monkeyScreen.picking || ancientScreen.picking) return;
+  if (!inventoryScreen.creative || !target || mode !== MODE.PLAY || monkeyScreen.picking || ancientScreen.picking || benchPicker.picking) return;
   const item = itemForBlock(target.id);
   if (item === null) return;
   const hotbarSlots = inventory.slots.slice(0, HOTBAR_SIZE);
@@ -369,7 +408,7 @@ input.onMiddleClick = () => {
   conn.send({ type: C2S.CREATIVE_ACTION, action: 'pickBlock', value: { item, slot: input.slot } });
 };
 input.onKey = (code) => {
-  if (code === 'KeyE' && mode === MODE.PLAY && !monkeyScreen.picking && !ancientScreen.picking) openInventory('inventory', null);
+  if (code === 'KeyE' && mode === MODE.PLAY && !monkeyScreen.picking && !ancientScreen.picking && !benchPicker.picking) openInventory('inventory', null);
 };
 window.addEventListener('keydown', e => {
   // With Keyboard Lock (localhost/HTTPS fullscreen) a quick Esc reaches the
@@ -381,6 +420,7 @@ window.addEventListener('keydown', e => {
   if ((e.code === 'KeyE' || e.code === 'Enter' || e.code === 'Escape') && ancientScreen.picking && !e.repeat) { e.preventDefault(); ancientScreen.finishPick(); }
   else if ((e.code === 'KeyE' || e.code === 'Enter') && monkeyScreen.picking && !e.repeat) { e.preventDefault(); monkeyScreen.nextPick(); }
   else if (e.code === 'Escape' && monkeyScreen.picking && !e.repeat) { e.preventDefault(); monkeyScreen.finishPick(); }
+  else if (e.code === 'Escape' && benchPicker.picking && !e.repeat) { e.preventDefault(); benchPicker.finishPick(); }
   else if (e.code === 'Escape' && monkeyScreen.worldGame) monkeyScreen.close(false);
 });
 
@@ -1016,7 +1056,7 @@ let openBridge = null, bridgePreviewKey = null;
 function updateDrawbridgePreview(playing) {
   let at = null;
   if (inventoryScreen.open && inventoryScreen.mode === 'drawbridge' && openBridge) at = openBridge;
-  else if (playing && heldItem() === BLOCK.DRAWBRIDGE && !monkeyScreen.picking) {
+  else if (playing && heldItem() === BLOCK.DRAWBRIDGE && !monkeyScreen.picking && !benchPicker.picking) {
     const place = placeTarget();
     if (place) {
       const look = lookDirection(player.state.yaw, 0);
@@ -1035,7 +1075,7 @@ function updateDrawbridgePreview(playing) {
 
 let depotPreviewKey = null, depotPreviewList = null, depotPreviewText = '';
 function updateDepotPreview(playing) {
-  const place = playing && heldItem() === BLOCK.MERCHANT_DEPOT && !monkeyScreen.picking ? placeTarget() : null;
+  const place = playing && heldItem() === BLOCK.MERCHANT_DEPOT && !monkeyScreen.picking && !benchPicker.picking ? placeTarget() : null;
   if (!place) {
     if (depotPreviewKey !== null) { depotPreviewKey = null; depotPreview.update(null); pickHint.hidden = true; }
     return;
@@ -1083,9 +1123,9 @@ function frame(now) {
     const controls = input.sample();
     localTick++;
     // Selecting blocks for a monkey: left click selects, right click removes.
-    const picking = !!monkeyScreen.picking || ancientScreen.picking;
+    const picking = !!monkeyScreen.picking || ancientScreen.picking || benchPicker.picking;
     if (picking) {
-      const picker = ancientScreen.picking ? ancientScreen : monkeyScreen;
+      const picker = ancientScreen.picking ? ancientScreen : benchPicker.picking ? benchPicker : monkeyScreen;
       if (controls.attack && target) picker.choose(target);
       else if (controls.place && target) picker.unchoose(target);
       controls.place = controls.attack = controls.drop = false;
@@ -1206,11 +1246,17 @@ function frame(now) {
   const pipeMode=pipeFace>=0 ? pipeFaces[pipeFace] : undefined;
   // While selecting blocks, and while a Fisherman's screen is open (its cast arrow).
   // The Blueprint Workbench's selection box while its screen is open.
-  const bench = inventoryScreen.open && inventoryScreen.mode === 'blueprintBench' ? benchBox(inventoryScreen.machine.benchView, inventoryScreen.at) : null;
+  const benchOpen = inventoryScreen.open && inventoryScreen.mode === 'blueprintBench';
+  const bench = benchOpen ? benchBox(inventoryScreen.machine.benchView, inventoryScreen.at, inventoryScreen.machine.benchTab) : null;
   selectionOutlines.update(ancientScreen.picking ? ancientScreen.outlines()
     : monkeyScreen.picking || (monkeyScreen.open && ['fisherman', 'builder', 'rancher'].includes(monkeyScreen.draft?.role)) ? monkeyScreen.outlines()
       : bench ? [{ box: bench, color: 0x3d8bff, solid: true }] : null);
-  ghostBlocks.update(monkeyScreen.open || monkeyScreen.picking ? monkeyScreen.ghosts(world) : null);
+  // A workbench's build job while its screen, one of its Builders' screens or
+  // its placement pick is open.
+  const benchView = benchOpen ? inventoryScreen.machine.benchView : null;
+  ghostBlocks.update(benchPicker.picking ? benchPicker.ghostCells()
+    : monkeyScreen.open || monkeyScreen.picking ? monkeyScreen.ghosts(world)
+      : benchView?.job && benchView.blueprint ? benchGhosts.cells(world, benchView.blueprint, benchView.job, !!benchView.blueprint.clear) : null);
   pipeModeHint.hidden=!(playing&&pipeMode!==undefined);
   if(!pipeModeHint.hidden)pipeModeHint.textContent=`${getBlockDef(world.getBlock(target.x+FLUID_FACES[pipeFace][0],target.y+FLUID_FACES[pipeFace][1],target.z+FLUID_FACES[pipeFace][2])).name.toUpperCase()} CONNECTION: ${pipeMode===1?'INPUT':pipeMode===2?'OUTPUT':'AUTOMATIC'} · Shift + Right-click`;
   // Looking away (or the block breaking) resets progress, as on the server.

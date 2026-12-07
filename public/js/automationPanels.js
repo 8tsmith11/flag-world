@@ -1,10 +1,14 @@
 // Machine screens for the automation blocks, built into a MachineView
 // (machinePanels.js): the Steam Assembler (choose a recipe and the output
-// side; its output buffer slot) and the Blueprint Workbench (the selection box, name, tip and
-// "clear empty space", Save, the Library tab and, in creative, Save to
-// Library). Controls go out through the view's sendAction.
+// side; its output buffer slot) and the Blueprint Workbench (Capture: the
+// selection box, name, tip and "clear empty space", Save and, in creative,
+// Save to Library; Library; Build: the Blueprint slot and the build job).
+// Controls go out through the view's sendAction; the Build tab's Place asks
+// main.js to pick the corner in the world (mv.pickJob).
 import { BLOCK } from '/shared/blocks.js';
 import { getItemDef } from '/shared/items.js';
+import { ITEM } from '/shared/itemIds.js';
+import { turnedSize } from '/shared/blueprints.js';
 import { RECIPES, BLUEPRINT_SAVE_COST } from '/shared/recipes.js';
 import { ASSEMBLER, BLUEPRINT } from '/shared/config.js';
 import { itemIcon, renderStack } from './itemIcon.js';
@@ -109,9 +113,10 @@ export function buildAssembler(mv) {
     steamPerCraft: ASSEMBLER.steamPerCraft, made: 0, status: '' });
 }
 
-// The workbench's selection box in the world, for the outline (main.js).
-export function benchBox(view, at) {
-  if (!view?.size || !at) return null;
+// The workbench's selection box in the world, for the outline (main.js):
+// only on the Capture tab.
+export function benchBox(view, at, tab = 'capture') {
+  if (!view?.size || !at || tab !== 'capture') return null;
   const [ox, oy, oz] = view.offset, [sx, sy, sz] = view.size;
   return { x0: at.x + ox, y0: at.y + oy, z0: at.z + oz, x1: at.x + ox + sx - 1, y1: at.y + oy + sy - 1, z1: at.z + oz + sz - 1 };
 }
@@ -119,16 +124,19 @@ export function benchBox(view, at) {
 export function buildBlueprintBench(mv) {
   head(mv, BLOCK.BLUEPRINT_BENCH, 'Blueprint Workbench');
   const tabs = el('div', 'drawbridge-row');
-  const saveTab = el('div', 'blueprint-tab'), libraryTab = el('div', 'blueprint-tab');
-  const tabButtons = [['Save', saveTab], ['Library', libraryTab]].map(([label, panel]) => button(label, () => {
-    for (const [b, p] of tabButtons) { b.classList.toggle('selected', p === panel); p.hidden = p !== panel; }
-  }, 'drawbridge-dir'));
-  tabButtons.forEach((b, i) => { tabButtons[i] = [b, i ? libraryTab : saveTab]; });
-  tabs.append(...tabButtons.map(([b]) => b));
-  mv.root.append(tabs, saveTab, libraryTab);
-  libraryTab.hidden = true; tabButtons[0][0].classList.add('selected');
+  const saveTab = el('div', 'blueprint-tab'), libraryTab = el('div', 'blueprint-tab'), buildTab = el('div', 'blueprint-tab');
+  const panels = { capture: ['Capture', saveTab], library: ['Library', libraryTab], build: ['Build', buildTab] };
+  const tabButtons = {};
+  const showTab = (name) => {
+    mv.benchTab = mv.lastBenchTab = name;
+    for (const [key, [, panel]] of Object.entries(panels)) { tabButtons[key].classList.toggle('selected', key === name); panel.hidden = key !== name; }
+  };
+  for (const [key, [label]] of Object.entries(panels)) tabButtons[key] = button(label, () => showTab(key), 'drawbridge-dir');
+  tabs.append(...Object.values(tabButtons));
+  mv.root.append(tabs, saveTab, libraryTab, buildTab);
+  showTab(mv.lastBenchTab ?? 'capture');
 
-  // ---- Save ----
+  // ---- Capture ----
   saveTab.append(el('p', 'machine-about', 'Saves the blocks inside the blue box as a Blueprint item. The box is placed from this workbench: '
     + `move it with Offset and size it (up to ${BLUEPRINT.maxSize} on each side).`));
   const send = (offset, size) => mv.sendAction('box', { offset, size });
@@ -170,6 +178,39 @@ export function buildBlueprintBench(mv) {
   const actions = el('div', 'drawbridge-row'); actions.append(saveButton, libraryButton);
   saveTab.append(offset.row, size.row, nameInput, tipInput, clearLabel, actions, message);
 
+  // ---- Build ----
+  buildTab.append(el('p', 'machine-about', 'Put a Blueprint here and place it: Builder monkeys that target this workbench build it, '
+    + `each with materials from its own supply chest. The build must start within ${BLUEPRINT.jobRange} blocks of the workbench.`));
+  const slotRow = el('div', 'drawbridge-row blueprint-build-slot');
+  const slot = mv.slot(0, 'Blueprint', ITEM.BLUEPRINT, 'The Blueprint to build (only Blueprints go here)');
+  const bpInfo = el('div', 'blueprint-info');
+  slotRow.append(slot, bpInfo);
+  const sendJob = (change) => {
+    const job = mv.view?.job;
+    if (!job) return;
+    const next = { x: job.x, y: job.y, z: job.z, rot: job.rot, mirror: job.mirror };
+    change(next);
+    mv.sendAction('job', next);
+  };
+  const placeRow = el('div', 'drawbridge-row');
+  const placeButton = button('Place', () => mv.pickJob?.(), 'drawbridge-go', 'Click the block the blueprint\'s lowest corner should stand on (walk there first if it\'s far)');
+  const turnButtons = [button('⟲', () => sendJob((j) => { j.rot = (j.rot + 3) % 4; }), 'drawbridge-dir', 'Turn a quarter turn left'),
+    button('⟳', () => sendJob((j) => { j.rot = (j.rot + 1) % 4; }), 'drawbridge-dir', 'Turn a quarter turn right'),
+    button('Mirror', () => sendJob((j) => { j.mirror = !j.mirror; }), 'drawbridge-dir', 'Flip it east to west')];
+  placeRow.append(placeButton, ...turnButtons);
+  const nudgeRow = el('div', 'drawbridge-row');
+  nudgeRow.title = 'Nudge the placement one block';
+  const nudges = [['W', -1, 0, 0], ['E', 1, 0, 0], ['N', 0, 0, -1], ['S', 0, 0, 1], ['Down', 0, -1, 0], ['Up', 0, 1, 0]]
+    .map(([label, dx, dy, dz]) => button(label, () => sendJob((j) => { j.x += dx; j.y += dy; j.z += dz; }), 'drawbridge-dir'));
+  nudgeRow.append(el('span', 'blueprint-label', 'Nudge'), ...nudges);
+  const confirmRow = el('div', 'drawbridge-row');
+  const confirmButton = button('Confirm and build', () => mv.sendAction('confirm', !mv.view?.job?.confirmed), 'drawbridge-go',
+    'Ghost blocks show the plan while this screen (or one of its Builders\' screens) is open: blue to build, red blocked, green built.');
+  const cancelButton = button('Remove job', () => mv.sendAction('cancel'), 'drawbridge-dir', 'Forget the placement (nothing built is undone)');
+  confirmRow.append(confirmButton, cancelButton);
+  const jobText = el('p', 'machine-note', ''), buildMessage = el('p', 'quest-message', '');
+  buildTab.append(slotRow, placeRow, nudgeRow, confirmRow, jobText, buildMessage);
+
   // ---- Library ----
   libraryTab.append(el('p', 'machine-about', 'Ready-made blueprints. Hover one to see what it is for.'));
   const library = el('ul', 'machine-recipes blueprint-library');
@@ -187,7 +228,26 @@ export function buildBlueprintBench(mv) {
     if (document.activeElement !== tipInput) tipInput.value = view.tip ?? '';
     clear.checked = !!view.clear;
     libraryButton.hidden = !mv.isCreative?.();
-    message.textContent = view.message ?? '';
+    message.textContent = mv.benchTab === 'capture' ? view.message ?? '' : '';
+    buildMessage.textContent = mv.benchTab === 'build' ? view.message ?? '' : '';
+    // Build tab.
+    if (mv.cells[0]) {
+      renderStack(mv.cells[0], view.slots?.[0] ?? null);
+      if (!view.slots?.[0]) { const ghost = itemIcon(ITEM.BLUEPRINT); ghost.classList.add('ghost'); mv.cells[0].append(ghost); }
+    }
+    const bp = view.blueprint, job = view.job;
+    bpInfo.replaceChildren(...(bp ? [el('strong', '', bp.name), el('span', 'machine-note', ` ${turnedSize(bp.size, job?.rot ?? 0).join('×')}`),
+      el('div', 'machine-note', `Each copy takes: ${bp.materials.map(({ item, count }) => `${count} ${name(item)}`).join(', ') || 'nothing'}`)]
+      : [el('span', 'machine-note', 'No Blueprint')]));
+    if (bp) bpInfo.title = bp.tip || bp.name;
+    placeButton.textContent = job ? 'Move' : 'Place';
+    placeButton.disabled = !bp;
+    for (const b of [...turnButtons, ...nudges, confirmButton, cancelButton]) b.disabled = !job;
+    confirmButton.textContent = job?.confirmed ? 'Building ✓ (click to pause)' : 'Confirm and build';
+    jobText.textContent = !bp ? 'Put a Blueprint in the slot.' : !job ? 'Not placed yet.'
+      : `Corner at ${job.x}, ${job.y}, ${job.z}${job.rot ? `, turned ${job.rot * 90}°` : ''}${job.mirror ? ', mirrored' : ''}.`
+        + (job.confirmed ? ' Builders that target this workbench are building it.' : ' Confirm it to start building.');
+    if (bp?.clear) jobText.textContent += ' Clear empty space is on: Builders with a hammer clear the box.';
     const key = JSON.stringify(view.library ?? []);
     if (key !== libraryKey) {
       libraryKey = key;
@@ -204,5 +264,6 @@ export function buildBlueprintBench(mv) {
       if (!library.children.length) library.append(el('li', 'machine-note', 'The library is empty.'));
     }
   };
-  mv.custom({ offset: [...BLUEPRINT.defaultOffset], size: [...BLUEPRINT.defaultSize], name: '', tip: '', clear: false, library: [] });
+  mv.custom({ slots: [null], offset: [...BLUEPRINT.defaultOffset], size: [...BLUEPRINT.defaultSize], name: '', tip: '', clear: false,
+    library: [], job: null, blueprint: null });
 }

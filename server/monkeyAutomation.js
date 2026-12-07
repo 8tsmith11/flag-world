@@ -23,8 +23,10 @@
 // many grown cows: it culls the oldest (Cow.born) with its tool, keeping the
 // drops for its deposit. It never targets a calf.
 //
-// Builder: builds the Blueprint in its inventory at its confirmed placement
-// (config.build), one layer at a time from the bottom: in a layer it first
+// Builder: builds the confirmed job of the Blueprint Workbench it targets
+// (config.bench; the Blueprint and its placement live in the bench, see
+// server/blueprints.js; only its own team's bench), one layer at a time
+// from the bottom: in a layer it first
 // breaks what doesn't belong (only with a hammer and the blueprint's clear
 // flag), then places what it has materials for. Materials come from its
 // supply chest; when the layer's are missing everywhere it waits at home and
@@ -297,13 +299,23 @@ export const automationRoles = {
 
   // ---- Builder ----
 
-  // The blueprint it carries: { id, bp } or null.
-  blueprintOf(m) {
-    for (const s of m.inventory.slots) {
-      const id = this.game.blueprints?.idOf(s);
-      if (id) return { id, bp: this.game.blueprints.get(id) };
+  // A workbench changed: its Builders' screens show the new job.
+  benchChanged(benchKey) {
+    for (const p of this.game.players.values()) {
+      const m = p.monkeyViewing != null && this.game.npcs.get(p.monkeyViewing);
+      if (m?.config?.role === 'builder' && m.config.bench && key(m.config.bench) === benchKey) this.view(p, m);
     }
-    return null;
+  },
+  // The workbench it targets, if it is still there and its team's.
+  benchOf(m) {
+    const c = m.config.bench && this.container(m.config.bench);
+    return c?.kind === 'blueprintBench' && (c.team == null || c.team === m.team) ? c : null;
+  },
+  // The job it builds: { id, bp, job } or why it can't (a status).
+  benchJob(m) {
+    if (!m.config.bench) return 'Select a blueprint workbench';
+    const bench = this.benchOf(m);
+    return bench ? bench.activeJob() : 'Its blueprint workbench is missing';
   },
   canClear(m, bp) { return !!bp.clear && getItemDef(m.tool?.item).tool === 'hammer'; },
   // Whether a block may be built over (air, liquids, loose plants).
@@ -338,10 +350,9 @@ export const automationRoles = {
     return { layer, needs };
   },
   builderWork(m) {
-    const found = this.blueprintOf(m), place = m.config.build, g = this.game;
-    if (!found) { m.status = 'Give it a Blueprint'; m.buildNeeds = null; return null; }
-    if (!place) { m.status = 'Place the blueprint'; return null; }
-    if (!place.confirmed) { m.status = 'Confirm the placement'; return null; }
+    const found = this.benchJob(m), g = this.game;
+    if (typeof found === 'string') { m.status = found; m.buildNeeds = null; return null; }
+    const place = found.job;
     if (!m.config.supply) { m.status = 'Select a supply chest'; return null; }
     const sig = JSON.stringify([found.id, place]);
     if (m.build?.sig !== sig) m.build = { sig, cells: placementCells(found.bp, place) };
@@ -408,10 +419,12 @@ export const automationRoles = {
     return true;
   },
   // The data the monkey screen needs for ghost blocks and the placement panel.
+  // (The bench's Blueprint and job, or why there is none.)
   builderView(m) {
-    const found = this.blueprintOf(m);
-    if (!found) return null;
+    const bench = this.benchOf(m), found = bench?.blueprint();
+    if (!found) return { problem: this.benchJob(m) };
     const { bp } = found;
-    return { id: found.id, name: bp.name, tip: bp.tip, size: bp.size, clear: bp.clear, blocks: bp.blocks, canClear: this.canClear(m, bp) };
+    return { id: found.id, name: bp.name, tip: bp.tip, size: bp.size, clear: bp.clear, blocks: bp.blocks, canClear: this.canClear(m, bp),
+      job: bench.job, problem: typeof bench.activeJob() === 'string' ? bench.activeJob() : null };
   },
 };

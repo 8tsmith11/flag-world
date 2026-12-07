@@ -104,6 +104,12 @@ export function placementCells(bp, place, blocks = decodeCells(bp.blocks)) {
   return out;
 }
 
+// The world box a placement covers: { x0, y0, z0, x1, y1, z1 } (inclusive).
+export function jobBox(bp, place) {
+  const [sx, sy, sz] = turnedSize(bp.size, ((place.rot ?? 0) % 4 + 4) % 4);
+  return { x0: place.x, y0: place.y, z0: place.z, x1: place.x + sx - 1, y1: place.y + sy - 1, z1: place.z + sz - 1 };
+}
+
 // What one copy of the blueprint takes to build: [{ item, count }].
 export function blueprintMaterials(bp) {
   const counts = new Map();

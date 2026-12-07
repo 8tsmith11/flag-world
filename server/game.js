@@ -39,7 +39,7 @@ import { clickSlot, sortSlots } from './inventory.js';
 import { Arrow } from './arrow.js';
 import { RiftOrbProjectile } from './riftOrb.js';
 import { Cow, Herd, COW_BOX } from './cow.js';
-import { COW_BABY } from '../shared/config.js';
+import { COW_BABY, BLUEPRINT } from '../shared/config.js';
 import { Dragon, DRAGON_BOX, dragonSmashable } from './dragon.js';
 import { invalidateDragonSurface } from './dragonSurface.js';
 import { Crawler, CRAWLER_BOX } from './crawler.js';
@@ -169,6 +169,9 @@ function sendTo(socket, msg) {
 function isLocalAddress(address) {
   return address === '::1' || /^127\./.test(address ?? '') || /^::ffff:127\./.test(address ?? '');
 }
+
+// Containers only the team that placed them can open or use (kind -> name).
+const TEAM_LOCKED = { drawbridge: 'drawbridge', blueprintBench: 'workbench' };
 
 export class Game {
   constructor() {
@@ -1230,7 +1233,7 @@ export class Game {
     if (id === BLOCK.SPIKE_BARRICADE) this.spikes.placed(x, y, z, team);
     const tile = this.world.tileEntities.get(`${x},${y},${z}`);
     if (tile?.kind === 'drawbridge') { tile.team = team; tile.dir = dir; }
-    if (tile?.kind === 'assembler') tile.team = team;
+    if (tile?.kind === 'assembler' || tile?.kind === 'blueprintBench') tile.team = team;
     this.teamProgress.placed(team, id);
     return true;
   }
@@ -1435,9 +1438,9 @@ export class Game {
     if (turretType(def.block)) this.turretController.place(pos.x, pos.y, pos.z, def.block, player.team);
     if (def.block === BLOCK.SPIKE_BARRICADE) this.spikes.placed(pos.x, pos.y, pos.z, player.team);
     for (const [x, y, z] of cells) this.signals.placed(x, y, z, player.team);
-    if (def.block === BLOCK.STEAM_ASSEMBLER) {
-      const assembler = this.world.tileEntities.get(`${pos.x},${pos.y},${pos.z}`);
-      if (assembler) assembler.team = player.team;
+    if (def.block === BLOCK.STEAM_ASSEMBLER || def.block === BLOCK.BLUEPRINT_BENCH) {
+      const tile = this.world.tileEntities.get(`${pos.x},${pos.y},${pos.z}`);
+      if (tile) tile.team = player.team;
     }
     if (def.block === BLOCK.DRAWBRIDGE) {
       // Owned by the placer's team; it extends the way they were facing.
@@ -1616,9 +1619,9 @@ export class Game {
     const container = this.world.tileEntities.get(key);
     if (!container) return;
     container.populate?.(this.seed, pos.x, pos.y, pos.z);
-    // A drawbridge only opens for the team that placed it.
-    if (container.kind === 'drawbridge' && container.team !== null && container.team !== player.team) {
-      this.send(player, { type: S2C.NOTICE, text: 'This drawbridge belongs to another team.', kind: 'danger' });
+    // A drawbridge or blueprint workbench only opens for the team that placed it.
+    if (TEAM_LOCKED[container.kind] && container.team != null && container.team !== player.team) {
+      this.send(player, { type: S2C.NOTICE, text: `This ${TEAM_LOCKED[container.kind]} belongs to another team.`, kind: 'danger' });
       return;
     }
     player.viewing = key;
@@ -1628,13 +1631,30 @@ export class Game {
   // A control on the machine screen the player has open (a drawbridge's
   // extend/retract, length and direction). Replies with the machine's view.
   machineAction(player, msg) {
+    if (msg.at && msg.action === 'job') { this.remoteJob(player, msg); return; }
     const container = this.viewedContainer(player);
     if (player.dead || !container?.command || typeof msg.action !== 'string') return;
-    if (container.kind === 'drawbridge' && container.team !== null && container.team !== player.team) return;
+    if (TEAM_LOCKED[container.kind] && container.team != null && container.team !== player.team) return;
     const [x, y, z] = player.viewing.split(',').map(Number);
     const node = this.fluids.nodes.get(player.viewing) ?? { x, y, z };
     const error = container.command(this, node, msg.action, msg.value, player);
     this.send(player, { type: S2C.CONTAINER, x, y, z, ...container.view(), ...(error ? { message: error } : {}) });
+  }
+
+  // Placing a workbench's build job from out in the world (the Build tab's
+  // Place picks the corner block wherever the player walked to): the bench
+  // at msg.at, if it is the player's team's and the player is near the
+  // bench's job range. Answers with a notice (and the bench's view if open).
+  remoteJob(player, msg) {
+    const pos = parseBlockPos(this.world, msg.at);
+    if (player.dead || !pos) return;
+    const key = `${pos.x},${pos.y},${pos.z}`, bench = this.world.tileEntities.get(key);
+    if (bench?.kind !== 'blueprintBench' || bench.team != null && bench.team !== player.team) return;
+    const reach = BLUEPRINT.jobRange + BLUEPRINT.maxSize;
+    if (Math.max(Math.abs(player.state.x - pos.x - 0.5), Math.abs(player.state.z - pos.z - 0.5)) > reach) return;
+    const error = bench.command(this, pos, 'job', msg.value, player);
+    this.send(player, { type: S2C.NOTICE, text: error ?? 'Blueprint placed: confirm it at the workbench (Build tab).', kind: error ? 'danger' : 'info' });
+    if (player.viewing === key) this.send(player, { type: S2C.CONTAINER, ...pos, ...bench.view() });
   }
 
   // The container the player has open, if it still exists and is in reach.
@@ -1674,6 +1694,9 @@ export class Game {
         this.send(player, { type: S2C.CONTAINER, x, y, z, ...container.view() });
       }
     }
+    // Builders' screens show their workbench's job.
+    for (const [key, container] of this.world.tileEntities.activeEntries())
+      if (container.dirty && container.kind === 'blueprintBench') this.monkeys.benchChanged?.(key);
     for (const container of this.world.tileEntities.activeValues()) container.dirty = false;
   }
 

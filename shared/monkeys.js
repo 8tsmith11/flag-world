@@ -21,7 +21,7 @@ export const ROLE_INFO={
   fisherman:{name:'Fisherman',tip:'Takes bait from its sources, stands on its fishing spot and casts a short way out in its direction, into water, lava or the void below. It reels in every bite, but fishes at a tenth of your speed (faster with a Swift rod), and after each catch walks it to its destinations before casting again (or, with Collect drops off, leaves it at its feet for a collector monkey). Give it a fishing rod.'},
   operator:{name:'Operator',tip:`Walks around its targets (up to ${OPERATOR.maxTargets}) in order and right clicks each with the tool in its tool slot: bare hands open and close doors, flip levers, press buttons, run your drawbridges and harvest ripe crops; a lighter lights TNT; a hoe tills soil; a bucket scoops up a source and a full one pours on top of the target. Anything it picks up goes to its deposit. It runs nonstop: switch it with a Monkey Signal.`},
   rancher:{name:'Rancher',tip:'Keeps the cows in its pen at the herd size you set. With too few grown cows it feeds pairs wheat from its supply so they breed; with too many it culls the oldest and puts the beef and leather in its deposit. It never hurts calves.'},
-  builder:{name:'Builder',tip:'Builds the Blueprint in its inventory where you place it, bottom layer first, with blocks from its supply chest. It goes home while materials run out, keeps checking the build and replaces missing blocks. With a hammer and the blueprint\'s "clear empty space" on, it also breaks what doesn\'t belong inside the box.'},
+  builder:{name:'Builder',tip:'Builds the job of the Blueprint Workbench you pick (put a Blueprint in the workbench and place it in its Build tab), bottom layer first, with blocks from its own supply chest. Several Builders on one workbench share the job. It goes home while materials run out, keeps checking the build and replaces missing blocks. With a hammer and the blueprint\'s "clear empty space" on, it also breaks what doesn\'t belong inside the box.'},
   guard:{name:'Guard',tip:'Walks its patrol points in order and back to the first (or stands at a single point). Attacks enemy players and monkeys, goblins and hostile creatures it sees, but never chases far from its route. Give it a sword, axe or bow and armor.'},
   lookout:{name:'Lookout',tip:`Stands at its post and watches. When it sees an enemy player or goblin (up to ${D.lookout.range} blocks, ${D.lookout.spyglassRange} with a spyglass in its tool slot) it warns your whole team. With a spyglass it also says who it saw.`},
 };
@@ -40,7 +40,7 @@ export const MONKEY_FIELDS={
   targets:{name:'Targets',list:true,color:OPERATOR.color,max:OPERATOR.maxTargets,tip:'Blocks it right clicks, in the order you pick them, then round again.'},
   deposit:{name:'Deposit',color:0x3d8bff,tip:'A chest for whatever it picks up. Optional.'},
   supply:{name:'Supply',color:0xff9a2e,tip:'The chest it takes materials (or wheat) from.'},
-  build:{name:'Placement',color:0x3d8bff,tip:'Where the blueprint goes: click the block its lowest corner stands on.'},
+  bench:{name:'Blueprint workbench',color:0x3d8bff,tip:'The Blueprint Workbench whose build job it works on (the Blueprint and where it goes are set at the workbench).'},
   fishSpot:{name:'Fishing spot',color:0x5ac8fa,tip:'The block it stands on to fish. It casts about one block out from here, in its casting direction: put water, lava or open void below that.'},
 };
 // Fisherman casting directions (FACING_DIRS order).
@@ -58,7 +58,7 @@ export function monkeyFields(config) {
     case 'farmer': return config.collect===false?['cornerA','cornerB']:['cornerA','cornerB','dests'];
     case 'operator': return ['targets','deposit'];
     case 'rancher': return ['cornerA','cornerB','supply','deposit'];
-    case 'builder': return ['supply'];
+    case 'builder': return ['bench','supply'];
     case 'fisherman': return ['fishSpot','sources','dests'];
     case 'guard': return ['waypoints'];
     case 'lookout': return ['post'];
@@ -92,7 +92,7 @@ export const MONKEY_GAMES=['simon','memory','cups'];
 export const defaultMonkeyConfig=()=>({role:'idle',sources:[],dests:[],sites:[],blocks:[],cornerA:null,cornerB:null,home:null,
   quarry:{shape:'box',axis:'down',depth:4,radius:3,returnAt:32},radius:C.defaultRadius,filter:{mode:'blacklist',items:[]},
   waypoints:[],post:null,collect:true,surplus:'discard',destSlots:{},destFilters:{},fishSpot:null,castDir:0,
-  targets:[],deposit:null,supply:null,herdSize:RANCHER.defaultHerd,build:null});
+  targets:[],deposit:null,supply:null,herdSize:RANCHER.defaultHerd,bench:null});
 // Fields that are optional selections (the rest of monkeyFields are needed).
 export const OPTIONAL_FIELDS=['home','deposit'];
 // A Rancher's pen: the box between its corners, from one below the lower

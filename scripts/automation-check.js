@@ -11,7 +11,8 @@ import { Game } from '../server/game.js';
 import { TEAMS } from '../shared/protocol.js';
 import { BLOCK, doorBlock, doorState, getBlockDef } from '../shared/blocks.js';
 import { ITEM } from '../shared/items.js';
-import { TICK_RATE, SIGNALS, COW_BABY, ASSEMBLER, EXPLOSIVES, MONKEY_WORK, RANCHER } from '../shared/config.js';
+import { TICK_RATE, SIGNALS, COW_BABY, ASSEMBLER, EXPLOSIVES, MONKEY_WORK, RANCHER, BLUEPRINT } from '../shared/config.js';
+import { ENEMY_GROUND } from '../server/blueprints.js';
 import { signalBlock, signalInfo } from '../shared/signals.js';
 import { defaultMonkeyConfig } from '../shared/monkeys.js';
 import { placementCells, blueprintMatches, decodeCells, turnBlock, turnCell } from '../shared/blueprints.js';
@@ -50,6 +51,17 @@ const monkey = (dx, dz, config) => {
   game.npcs.set(m.id, m);
   game.monkeys.applyConfig(m, { ...defaultMonkeyConfig(), ...config });
   return m;
+};
+// A host-team Blueprint Workbench at p holding blueprint `id`, with a confirmed job at `place`.
+const benchWith = (p, id, place) => {
+  game.placeBuilt(p.x, p.y, p.z, BLOCK.BLUEPRINT_BENCH, host.team);
+  const wb = world.tileEntities.get(`${p.x},${p.y},${p.z}`);
+  wb.slots[0] = game.blueprints.stack(id);
+  if (place) {
+    const error = wb.command(game, p, 'job', place, host) ?? wb.command(game, p, 'confirm', true, host);
+    assert.equal(error, null, `the bench refused the job: ${error}`);
+  }
+  return wb;
 };
 const clearArea = (x0, z0, x1, z1) => { for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) for (let y = 1; y <= 12; y++) set(P(x, z, y), BLOCK.AIR); };
 
@@ -722,9 +734,11 @@ let custom;
   const supply = chestAt(P(12, 12));
   supply.slots[0] = { item: BLOCK.STONE, count: 5 }; supply.slots[1] = { item: ITEM.DOOR, count: 2 };
   set(P(15, 15), BLOCK.DIRT);                     // in the way, where the floor goes
-  const home = P(9, 21, 0);
-  const m = monkey(12, 18, { role: 'builder', supply: P(12, 12), build: place, home });
+  const home = P(9, 21, 0), benchAt = P(10, 12);
+  const wb = benchWith(benchAt, custom, place);
+  const m = monkey(12, 18, { role: 'builder', supply: P(12, 12), bench: benchAt, home });
   const atHome = () => Math.hypot(m.state.x - home.x - 0.5, m.state.z - home.z - 0.5) <= 1.5;
+  // A Blueprint in the builder's own inventory does nothing.
   m.inventory.add(ITEM.BLUEPRINT, 1, game.blueprints.stack(custom).mods);
   const cells = placementCells(bp, place);
   const built = () => cells.filter((c) => c.id && blueprintMatches(get(c), c.id)).length;
@@ -758,26 +772,69 @@ let custom;
   assert.equal(get(holes[2]), BLOCK.AIR, 'a switched-off builder made a new supply trip');
   set(P(10, 21), BLOCK.AIR); set(P(11, 21), BLOCK.AIR);
   assert.ok(run(TICK_RATE * 30, () => get(holes[2]) === BLOCK.STONE), 'the builder did not get back to work');
-  // One builder per placement.
-  const other = monkey(12, 20, { role: 'idle' });
-  game.monkeys.action(host, { id: other.id, action: 'configure', revision: other.revision,
-    config: { ...defaultMonkeyConfig(), role: 'builder', supply: P(12, 12), build: place } });
-  assert.notEqual(other.config.role, 'builder', 'two builders took the same placement');
-  game.npcs.delete(other.id);
+  // Pausing the job at the bench stops it; a new Blueprint takes the confirmation back.
+  wb.command(game, benchAt, 'confirm', false, host);
+  run(TICK_RATE * 2);
+  assert.match(m.status, /Confirm/, `a builder with its bench paused: ${m.status}`);
   // Clear empty space with a hammer: junk inside the box is broken and goes back to the supply.
   const clearBp = { ...bp, clear: true };
   game.blueprints.custom.set('ctest', clearBp);
   const junkAt = cells.find((c) => c.id === BLOCK.AIR) ?? placementCells(clearBp, place).find((c) => c.id === BLOCK.AIR);
-  m.inventory.slots.fill(null); m.inventory.add(ITEM.BLUEPRINT, 1, game.blueprints.stack('ctest').mods);
+  m.inventory.slots.fill(null);
+  wb.slots[0] = null;
+  assert.ok(wb.insert(game.blueprints.stack('ctest')), 'shift-clicking a Blueprint into the bench failed');
+  assert.ok(!wb.job.confirmed, 'a new Blueprint kept the job confirmed');
+  assert.equal(wb.command(game, benchAt, 'confirm', true, host), null);
   m.gear[0] = { item: ITEM.IRON_HAMMER, count: 1 };
   set(junkAt, BLOCK.DIRT);
   assert.ok(run(TICK_RATE * 40, () => get(junkAt) === BLOCK.AIR), `the builder did not clear the box (${m.status})`);
   assert.ok(run(TICK_RATE * 30, () => count(supply.slots, BLOCK.DIRT) > 0), 'cleared blocks did not go back to the supply');
   // The screen gets what ghost blocks need.
   const view = game.monkeys.builderView(m);
-  assert.ok(view?.blocks && view.size && view.canClear, 'the builder view lacks the blueprint');
+  assert.ok(view?.blocks && view.size && view.canClear && view.job, 'the builder view lacks the blueprint and job');
+  // Saved builders from before benches drop their own placement.
+  const old = game.monkeys.parseConfig({ ...defaultMonkeyConfig(), role: 'builder', bench: undefined, build: place });
+  assert.ok(old && old.bench === null && !('build' in old), 'an old builder config kept its placement');
   game.npcs.delete(m.id);
-  clearArea(12, 12, 20, 20);
+  world.tileEntities.delete(`${benchAt.x},${benchAt.y},${benchAt.z}`);
+  clearArea(10, 12, 20, 20);
+}
+
+// ---- Blueprint Workbench: team lock, job range, never another team's island or keep ----
+{
+  const at = P(4, 30), key = `${at.x},${at.y},${at.z}`;
+  const wb = benchWith(at, custom, null);
+  assert.equal(wb.team, host.team, 'a placed bench has no team');
+  // Job range: the job's nearest column within BLUEPRINT.jobRange.
+  assert.match(wb.command(game, at, 'job', { x: at.x + BLUEPRINT.jobRange + 2, y: at.y, z: at.z }, host), /far/i, 'a job out of range was accepted');
+  assert.equal(wb.command(game, at, 'job', { x: at.x + BLUEPRINT.jobRange - 1, y: at.y, z: at.z }, host), null, 'a job in range was refused');
+  assert.equal(wb.command(game, at, 'job', { x: at.x + 2, y: at.y, z: at.z }, host), null);
+  // Team lock: another team can't open it or use its controls.
+  park(enemy, 4, 32);
+  game.openContainer(enemy, at);
+  assert.notEqual(enemy.viewing, key, 'another team opened the bench');
+  enemy.viewing = key;
+  game.machineAction(enemy, { action: 'cancel' });
+  assert.ok(wb.job, 'another team removed the bench\'s job');
+  enemy.viewing = null; park(enemy, 46, 46);
+  // A bench by the enemy keep: no job on it, no copying it.
+  const keep = world.keeps[game.occupiedTeams.indexOf(enemy.team)];
+  const y = keep.floorY + 1, near = { x: keep.cx + 30, y, z: keep.cz };
+  game.placeBuilt(near.x, near.y, near.z, BLOCK.BLUEPRINT_BENCH, host.team);
+  const far = world.tileEntities.get(`${near.x},${near.y},${near.z}`);
+  far.slots[0] = game.blueprints.stack(custom);
+  assert.equal(far.command(game, near, 'job', { x: keep.cx, y, z: keep.cz }, host), ENEMY_GROUND, 'a job on the enemy keep was accepted');
+  far.command(game, near, 'box', { offset: [-30, 0, -1], size: [3, 3, 3] });
+  host.inventory.slots.fill(null);
+  for (const { item, count: n } of BLUEPRINT_SAVE_COST) host.inventory.add(item, n);
+  assert.equal(far.command(game, near, 'save', null, host), ENEMY_GROUND, 'the enemy keep was copied');
+  // Remote placement (the Build tab's Place, picked out in the world).
+  park(host, 4, 40);
+  game.machineAction(host, { action: 'job', at, value: { x: at.x + 6, y: at.y, z: at.z + 2, rot: 1 } });
+  assert.ok(wb.job.x === at.x + 6 && wb.job.rot === 1 && !wb.job.confirmed, 'a remote placement was not taken');
+  park(host, 2, 46);
+  world.tileEntities.delete(`${near.x},${near.y},${near.z}`); world.setBlock(near.x, near.y, near.z, BLOCK.AIR);
+  world.tileEntities.delete(key); set(at, BLOCK.AIR);
 }
 
 // ---- Quarry lots: two monkeys share one pit, layer by layer; a strong tool takes what a weak one can't ----
@@ -867,7 +924,8 @@ let custom;
   const herd = new Herd(game.nextId++), calf = new Cow(game.nextId++, herd, ox + 40.5, Y + 1, oz + 30.5);
   const mom = new Cow(game.nextId++, herd, ox + 41.5, Y + 1, oz + 30.5);
   calf.makeCalf(game.tick, 1000, mom); game.cows.set(calf.id, calf); game.cows.set(mom.id, mom);
-  const op = monkey(20, 30, { role: 'operator', targets: [clock], herdSize: 7, build: { x: ox, y: Y, z: oz, rot: 2, mirror: true, confirmed: false } });
+  const op = monkey(20, 30, { role: 'operator', targets: [clock], herdSize: 7, bench: P(22, 40) });
+  benchWith(P(22, 40), custom, { x: ox + 24, y: Y + 1, z: oz + 40, rot: 2, mirror: true });
   const a = P(20, 40);
   game.placeBuilt(a.x, a.y, a.z, BLOCK.STEAM_ASSEMBLER, host.team);
   world.tileEntities.get(`${a.x},${a.y},${a.z}`).command(game, a, 'recipe', 'planks');
@@ -884,13 +942,16 @@ let custom;
   assert.equal(calves.length, 1, 'the calf was not saved');
   assert.ok(calves[0].mother && !calves[0].mother.baby, 'a loaded calf has no mother');
   const op2 = [...next.npcs.values()].find((n) => n instanceof WorkMonkey && n.config.role === 'operator');
-  assert.ok(op2 && op2.config.targets.length === 1 && op2.config.herdSize === 7 && op2.config.build?.rot === 2, 'monkey settings were not saved');
+  assert.ok(op2 && op2.config.targets.length === 1 && op2.config.herdSize === 7 && op2.config.bench?.x === ox + 22, 'monkey settings were not saved');
+  const bench2 = next.world.tileEntities.get(`${ox + 22},${Y + 1},${oz + 40}`);
+  assert.ok(bench2?.job?.rot === 2 && bench2.job.confirmed && next.blueprints.idOf(bench2.slots[0]) === custom && bench2.team === host.team,
+    'the bench\'s Blueprint, job or team was not saved');
   assert.equal(next.world.tileEntities.get(`${a.x},${a.y},${a.z}`)?.recipe, 'planks', 'the assembler\'s recipe was not saved');
   assert.ok(fs.existsSync(SAVE_DIR));
 }
 
 console.log('OK: wire (32-block range, gates restart it, two inputs on one line, same tick, cuts, no relays), doors (both halves, doorway, reinforced teams), TNT, powered blocks (through a wall, gates, team, no relay or fresh range, glass/chests/furnaces/leaves, plates, support removal), gates (AND, OR, XOR, NOT, '
-  + 'one tick late, delay keeping pulse length, latch, extender hold, retrigger, setting and save, looped NOT), button, pressure plate, day sensor, clock, Steam Assembler (chests, output side, steam, no signals; a furnace feeding it, two chained, output side never an input, buffer into a furnace\'s ports, buffer dropped), '
+  + 'one tick late, delay keeping pulse length, latch, extender hold, retrigger, setting and save, looped NOT), button, pressure plate, day sensor, clock, Blueprint Workbench (team lock, job range, never an enemy island or keep, remote placement, saved job), Steam Assembler (chests, output side, steam, no signals; a furnace feeding it, two chained, output side never an input, buffer into a furnace\'s ports, buffer dropped), '
   + 'Monkey Signal (sitting at home, guards still defend, rounds: courier load and one-pulse round, operator lap, farmer ripe crops, lumberjack tree, quarry batch, collector, fisherman line, rancher pair, builder trip), Operator (lever, door, harvest to deposit, whitelist, lighter, buckets), calves, '
   + 'Rancher (breeds to size, culls the oldest, spares calves), blueprints (saving, cost, chests, turning, library), Builder (materials, waiting at home, '
   + 'repairs, one per placement, clearing), saves');

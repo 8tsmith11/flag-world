@@ -564,11 +564,11 @@ are ignored. `waypoints` is a BlockPos list (up to 8, a guard's patrol
 points); `post` (lookout) is BlockPos or null; `targets` (operator) is a
 BlockPos list up to 16; `deposit` (operator, rancher; optional) and `supply`
 (rancher's wheat, builder's materials) are BlockPos or null; `herdSize`
-(rancher) is 1–16, default 4; `build` (builder) is null or `{x, y, z, rot
-0–3, mirror, confirmed}`: the blueprint's lowest corner, quarter turns
-clockwise and an east-west flip (`placementCells` in `shared/blueprints.js`),
-building only once confirmed; a builder can't confirm a placement (same
-corner) another builder of its team has confirmed.
+(rancher) is 1–16, default 4; `bench` (builder) is the BlockPos of the
+Blueprint Workbench whose job it builds, or null (the Blueprint and its
+placement live in the workbench; a saved builder from before workbench jobs
+loads with `bench: null` and its old `build` placement dropped). Any number
+of builders may share one workbench.
 `collect` (default true) is whether a lumberjack, quarry, farmer or fisherman
 keeps what it gathers (a fisherman with it off leaves each catch at its feet
 for a collector); `surplus` (`"discard"`, the default, or `"deliver"`;
@@ -650,15 +650,18 @@ drops go into its inventory.
   grown cows; grown cows above `herdSize`: it kills the oldest (`born`) with
   its tool's melee damage (bare hands 2), keeping the drops for `deposit`.
   It never targets calves. A count has to hold for 3 thinks before it acts.
-- Builder: builds the Blueprint in its inventory at `build`, the lowest
-  layer with work first: breaks what doesn't belong (only with a hammer and
-  the blueprint's `clear`), then places blocks it carries through
-  `Game.placeBuilt` (containers, teams, both door halves). It fetches the
-  build's materials from `supply`, waits at home while they're missing, and
+- Builder: builds the confirmed job of the workbench at `bench` (its own
+  team's), the lowest layer with work first: breaks what doesn't belong
+  (only with a hammer and the blueprint's `clear`), then places blocks it
+  carries through `Game.placeBuilt` (containers, teams, both door halves).
+  A Blueprint in its own inventory does nothing. It fetches the build's
+  materials from its own `supply`, waits at home while they're missing, and
   rechecks the finished build every 5 s, repairing it. Blocks it breaks go
-  back to `supply`. Configure views of a builder carry `blueprint: {id, name,
-  tip, size, clear, blocks, canClear}` (or null) for the client's ghost
-  blocks.
+  back to `supply`. Configure views of a builder carry `blueprint: {id,
+  name, tip, size, clear, blocks, canClear, job, problem}` from its
+  workbench (`problem`: why it isn't building, e.g. not confirmed), or just
+  `{problem}` without one, for the panel and the client's ghost blocks; they
+  are sent again whenever the workbench changes.
 - Monkey Signal: a monkey whose `home` block (or the cell above it) touches
   a Monkey Signal only works while one of them is powered. Switched off, it
   starts no new unit of work but finishes the one it's on, delivering what
@@ -745,11 +748,15 @@ view (with `message` when refused).
 
 ### `machineAction`
 
-Match players only, `{action, value?}`: a control on the machine screen you
-have open (in reach). Drawbridges (only for the team that placed one), Steam
-Assemblers and Blueprint Workbenches have controls. The reply is a fresh
-`container` view, with `message` when refused (or, for a workbench, to say
-what happened).
+Match players only, `{action, value?, at?}`: a control on the machine screen
+you have open (in reach). Drawbridges and Blueprint Workbenches (each only
+for the team that placed it), and Steam Assemblers have controls. The reply
+is a fresh `container` view, with `message` when refused (or, for a
+workbench, to say what happened). With `at` (a BlockPos) and action `job`,
+it places the build job of the workbench at `at` without having it open:
+the Build tab's Place picks the corner block out in the world, wherever the
+player walked to (within `jobRange + maxSize` blocks of the workbench). The
+reply is a `notice` (plus the `container` view if that workbench is open).
 
 | Action | Value | Behavior |
 |--------|-------|----------|
@@ -777,6 +784,16 @@ with it open):
 | `save` | — | Pays `BLUEPRINT_SAVE_COST` (2 planks, 1 charcoal) and gives a Blueprint of the box's blocks (refused if empty) |
 | `craft` | library key | Pays that library entry's cost and gives its Blueprint |
 | `library` | — | Creative only: writes the box, name, tip and clear flag into the built-in library (`server/blueprintLibrary.json`), replacing an entry of the same name |
+| `job` | `{x, y, z, rot?, mirror?}` | Places the build job of the Blueprint in its slot: the lowest corner, quarter turns clockwise (0–3) and an east-west flip (`placementCells` in `shared/blueprints.js`); unconfirmed. Refused without a Blueprint, beyond `BLUEPRINT.jobRange` (48: the job's nearest column from the workbench, horizontally), or touching another team's island or keep |
+| `confirm` | bool | Builders targeting this workbench build the job while confirmed (rechecks the job's range and ground) |
+| `cancel` | — | Removes the job (nothing built is undone) |
+
+`save` and `library` are refused ("Can't copy another team's island") when the
+box touches another team's island or keep. The workbench belongs to the team
+that placed it: other teams can't open it (a `notice` says so) or use its
+controls. Its one slot holds a Blueprint (only Blueprints go in; shift-click
+puts one in); a different Blueprint takes the job's confirmation back. The
+slot is saved and drops when the block breaks.
 
 ### `reclaim`
 
@@ -1571,6 +1588,7 @@ smelt, the half-done item starts over.
 | `steamStored`,`steamStorage`,`steamPerCraft` | number | Steam Assembler: its own steam store, its size and a craft's cost (`progress` is the current craft, 0..1) |
 | `offset`,`size`,`name`,`tip`,`clear`,`maxSize` | | Blueprint Workbench: the selection box (offset from the bench and size), name, tip, clear flag and the size cap |
 | `saveCost`,`library` | `{item,count}[]`, object[] | Blueprint Workbench: what saving costs; the library's entries `{key, name, tip, size, cost, materials}` |
+| `job`,`team`,`jobRange`,`blueprint` | object \| null, int \| null, int, object \| null | Blueprint Workbench: the build job `{x, y, z, rot, mirror, repeat, confirmed}`, its team, the job range and the Blueprint in its slot `{id, name, tip, size, clear, blocks, materials}` (`slots` is that one slot) |
 
 Alloy furnaces from older saves (`[a, b, fuel, output]`) are moved to the
 five-slot layout when loaded.
@@ -2212,8 +2230,11 @@ tuning is `SIGNALS`, `ASSEMBLER`, `COW_BABY`, `RANCHER`, `OPERATOR`,
   `c<n>` for ones saved in the match (saved with the match). Layouts record
   each cell's block in its plain state (doors closed, signals off, crops
   unripe); liquids, leaves, unbreakable and unobtainable blocks are left out.
-  The Blueprint Workbench (block 218, container `blueprintBench`) saves one
-  (see `machineAction`).
+  The Blueprint Workbench (block 218, container `blueprintBench`, locked to
+  its team) saves one, makes library ones, and hosts a build job: a
+  Blueprint in its slot placed nearby, which every Builder targeting the
+  workbench builds (see `machineAction`). Neither saving nor a job may touch
+  another team's island or keep.
 
 ## Explosives and defensive infrastructure
 

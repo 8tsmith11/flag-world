@@ -270,7 +270,11 @@ including the host, plays by opening `http://<host-ip>:3000`.
   layout id in its one `mods` entry, so every stack path keeps it. The
   built-in library is `server/blueprintLibrary.json` (creative "Save to
   Library" writes it; `node scripts/make-blueprint-library.js` regenerates
-  the starter set). Builders place through `Game.placeBuilt`, which does
+  the starter set). The workbench (team-locked) hosts the build job: a
+  Blueprint in its slot and a placement (`job`, within `BLUEPRINT.jobRange`);
+  Builders target a workbench (`config.bench`) and keep their own supply.
+  Captures and jobs never touch another team's island or keep
+  (`enemyGround`). Builders place through `Game.placeBuilt`, which does
   everything placing by hand does (containers, fluids, turrets, spikes,
   teams, both door halves): use it for anything else that places blocks for
   a team.

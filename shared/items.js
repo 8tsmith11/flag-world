@@ -176,8 +176,8 @@ export const ITEM_TIPS = {
     'Takes ingredients from the chests, furnaces and assemblers touching it, and passes what it makes to the inventory on its output side',
     'Pipe steam into it from a boiler. It runs on its own, with or without a signal'],
   [BLOCK.BLUEPRINT_BENCH]: ['Right click to save the blocks in a box beside it as a Blueprint',
-    'Its library crafts ready-made blueprints', 'Give a blueprint to a Builder monkey to build it'],
-  [ITEM.BLUEPRINT]: ['Give it to a Builder monkey, with a supply chest, to build it'],
+    'Its library crafts ready-made blueprints', 'Put a Blueprint in its Build tab and place it: Builder monkeys that work for it build it'],
+  [ITEM.BLUEPRINT]: ['Put it in a Blueprint Workbench\'s Build tab and place it: Builder monkeys that work for that workbench build it'],
   [BLOCK.DRAWBRIDGE]: ['Steam-powered: pipe steam from a boiler into it', 'Right click to set direction and length, add planks, and extend or retract',
     'Place it at the edge of a platform', 'Signals extend it while powered and retract it after'],
 };

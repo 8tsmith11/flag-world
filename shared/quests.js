@@ -120,7 +120,7 @@ export const QUESTS = [
     text: [`A copper ingot makes ${SIGNALS.craft.wirePerCopper} signal wire. Wire carries power up to ${SIGNALS.wireRange} blocks from levers, buttons, pressure plates, day sensors and clocks to doors, drawbridges, TNT and lamps; gates combine signals and start a fresh ${SIGNALS.wireRange}, and a Monkey Signal beside a monkey's home switches it on and off.`] },
   { id: 'blueprints', chapter: 'adventure', x: 4, y: 2, icon: ITEM.BLUEPRINT, title: 'Blueprints',
     goal: obtained(ITEM.BLUEPRINT), reward: items(ITEM.CHARCOAL, 4),
-    text: ['A Blueprint Workbench saves the blocks in a box beside it as a Blueprint, or makes a ready-made one. Give it to a Builder monkey with a supply chest and it builds it for you.'] },
+    text: ['A Blueprint Workbench saves the blocks in a box beside it as a Blueprint, or makes a ready-made one. Put one back in a workbench, place it, and Builder monkeys that work for that workbench build it from their supply chests.'] },
   { id: 'eels', chapter: 'beyond', x: 0, y: 2, icon: ITEM.RIFT_ORB, title: 'Void Eels',
     goal: event('kill:eel'), reward: items(ITEM.IRONBOUND_CRATE, 1),
     text: ['Something moves in the void below the islands, mostly after dark, and it doesn\'t like you hanging over the edge. Kill one.'] },
