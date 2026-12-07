@@ -15,7 +15,7 @@ import { TICK_RATE, SIGNALS, COW_BABY, ASSEMBLER, EXPLOSIVES, MONKEY_WORK, RANCH
 import { ENEMY_GROUND } from '../server/blueprints.js';
 import { signalBlock, signalInfo } from '../shared/signals.js';
 import { defaultMonkeyConfig } from '../shared/monkeys.js';
-import { placementCells, blueprintMatches, decodeCells, turnBlock, turnCell } from '../shared/blueprints.js';
+import { placementCells, blueprintMatches, decodeCells, encodeCells, turnBlock, turnCell } from '../shared/blueprints.js';
 import { BLUEPRINT_SAVE_COST } from '../shared/recipes.js';
 import { WorkMonkey } from '../server/monkeyWorkers.js';
 import { Chest, createContainer } from '../server/containers.js';
@@ -800,6 +800,54 @@ let custom;
   clearArea(10, 12, 20, 20);
 }
 
+// ---- Builders share a job in lots: own supplies, only what the lot needs, hammer clears, repairs ----
+{
+  clearArea(10, 0, 30, 10);
+  // A floor two lots wide (lot-aligned), 8 x 4, all stone.
+  const dx = 12 + (((-(ox + 12)) % BLUEPRINT.lot) + BLUEPRINT.lot) % BLUEPRINT.lot, dz = 2 + (((-(oz + 2)) % BLUEPRINT.lot) + BLUEPRINT.lot) % BLUEPRINT.lot;
+  const floor = new Uint8Array(8 * 4).fill(BLOCK.STONE);
+  const id = game.blueprints.addCustom({ name: 'Floor', tip: '', clear: false, size: [8, 1, 4], blocks: encodeCells(floor) });
+  const benchAt = P(dx - 2, dz), place = { x: ox + dx, y: Y + 1, z: oz + dz, rot: 0, mirror: false };
+  const wb = benchWith(benchAt, id, place);
+  const supplyA = chestAt(P(dx - 2, dz + 6)), supplyB = chestAt(P(dx + 9, dz + 6));
+  supplyA.slots[0] = { item: BLOCK.STONE, count: 64 }; supplyB.slots[0] = { item: BLOCK.STONE, count: 64 };
+  const a = monkey(dx - 1, dz + 6, { role: 'builder', bench: benchAt, supply: P(dx - 2, dz + 6) });
+  const b = monkey(dx + 8, dz + 6, { role: 'builder', bench: benchAt, supply: P(dx + 9, dz + 6) });
+  const cells = placementCells(game.blueprints.get(id), place);
+  const built = () => cells.filter((c) => get(c) === BLOCK.STONE).length;
+  let split = false, mostCarried = 0;
+  assert.ok(run(TICK_RATE * 90, () => {
+    if (a.claim && b.claim && a.claim.lot !== b.claim.lot) split = true;
+    mostCarried = Math.max(mostCarried, a.count((i) => i === BLOCK.STONE), b.count((i) => i === BLOCK.STONE));
+    return built() === cells.length;
+  }), `two builders built ${built()} of ${cells.length} (${a.status} / ${b.status})`);
+  assert.ok(split, 'two builders never worked different lots');
+  assert.ok(supplyA.slots[0]?.count < 64 && supplyB.slots[0]?.count < 64, 'a builder did not use its own supply chest');
+  assert.ok(mostCarried <= BLUEPRINT.lot * BLUEPRINT.lot, `a supply trip took ${mostCarried} stone for a lot of ${BLUEPRINT.lot * BLUEPRINT.lot}`);
+  assert.equal(count(supplyA.slots, BLOCK.STONE) + count(supplyB.slots, BLOCK.STONE) + a.count((i) => i === BLOCK.STONE) + b.count((i) => i === BLOCK.STONE),
+    128 - cells.length, 'stone went missing or came from nowhere');
+  // Lot repair: a broken block is noticed within the recheck time.
+  run(TICK_RATE * 2);
+  set(cells[5], BLOCK.AIR);
+  assert.ok(run(Math.ceil(TICK_RATE * (BLUEPRINT.recheckSeconds + 15)), () => get(cells[5]) === BLOCK.STONE), 'a broken block of a finished job was not repaired');
+  // Clearing: hammerless builders leave the junk to the one with a hammer.
+  const clearId = game.blueprints.addCustom({ name: 'Clear floor', tip: '', clear: true, size: [8, 2, 4],
+    blocks: encodeCells(Uint8Array.from({ length: 64 }, (_, i) => i < 32 ? BLOCK.STONE : BLOCK.AIR)) });
+  wb.slots[0] = game.blueprints.stack(clearId); wb.slotChanged(id);
+  assert.equal(wb.command(game, benchAt, 'confirm', true, host), null);
+  const junk = [P(dx + 1, dz + 1, 2), P(dx + 6, dz + 2, 2)];
+  for (const p of junk) set(p, BLOCK.DIRT);
+  run(TICK_RATE * 15);
+  assert.ok(junk.every((p) => get(p) === BLOCK.DIRT), 'hammerless builders cleared junk');
+  assert.match(`${a.status} ${b.status}`, /hammer|Built/, `hammerless builders' status: ${a.status} / ${b.status}`);
+  b.gear[0] = { item: ITEM.IRON_HAMMER, count: 1 };
+  assert.ok(run(TICK_RATE * 60, () => junk.every((p) => get(p) === BLOCK.AIR)), `the builder with a hammer did not clear (${b.status})`);
+  assert.ok(run(TICK_RATE * 30, () => count(supplyB.slots, BLOCK.DIRT) === 2), 'cleared junk did not go to the clearing builder\'s supply');
+  game.npcs.delete(a.id); game.npcs.delete(b.id);
+  for (const p of [benchAt, P(dx - 2, dz + 6), P(dx + 9, dz + 6)]) world.tileEntities.delete(`${p.x},${p.y},${p.z}`);
+  clearArea(10, 0, 30, 10);
+}
+
 // ---- Blueprint Workbench: team lock, job range, never another team's island or keep ----
 {
   const at = P(4, 30), key = `${at.x},${at.y},${at.z}`;
@@ -859,7 +907,7 @@ let custom;
     return set0(x, y, z, id);
   };
   const left = () => { let n = 0; for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) for (let y = 1; y <= top; y++) if (get(P(x, z, y)) !== BLOCK.AIR) n++; return n; };
-  const claimsNow = () => [...(game.monkeys.quarryLotTables.get(host.team)?.entries() ?? [])].filter(([, e]) => e.claims.size).map(([k]) => k);
+  const claimsNow = () => [...(game.monkeys.lots.tables.get(host.team)?.entries() ?? [])].filter(([, e]) => e.claims.size).map(([k]) => k);
   const done = run(TICK_RATE * 400, () => {
     if (claimsNow().length >= 2 && weak.task?.lot && strong.task?.lot && weak.task.lot !== strong.task.lot) both = true;
     return left() === 0 && !game.monkeys.carried(weak) && !game.monkeys.carried(strong);
@@ -951,7 +999,7 @@ let custom;
 }
 
 console.log('OK: wire (32-block range, gates restart it, two inputs on one line, same tick, cuts, no relays), doors (both halves, doorway, reinforced teams), TNT, powered blocks (through a wall, gates, team, no relay or fresh range, glass/chests/furnaces/leaves, plates, support removal), gates (AND, OR, XOR, NOT, '
-  + 'one tick late, delay keeping pulse length, latch, extender hold, retrigger, setting and save, looped NOT), button, pressure plate, day sensor, clock, Blueprint Workbench (team lock, job range, never an enemy island or keep, remote placement, saved job), Steam Assembler (chests, output side, steam, no signals; a furnace feeding it, two chained, output side never an input, buffer into a furnace\'s ports, buffer dropped), '
+  + 'one tick late, delay keeping pulse length, latch, extender hold, retrigger, setting and save, looped NOT), button, pressure plate, day sensor, clock, builders sharing a job in lots (own supplies, one lot of materials a trip, hammerless builders leaving the clearing, lot repair), Blueprint Workbench (team lock, job range, never an enemy island or keep, remote placement, saved job), Steam Assembler (chests, output side, steam, no signals; a furnace feeding it, two chained, output side never an input, buffer into a furnace\'s ports, buffer dropped), '
   + 'Monkey Signal (sitting at home, guards still defend, rounds: courier load and one-pulse round, operator lap, farmer ripe crops, lumberjack tree, quarry batch, collector, fisherman line, rancher pair, builder trip), Operator (lever, door, harvest to deposit, whitelist, lighter, buckets), calves, '
   + 'Rancher (breeds to size, culls the oldest, spares calves), blueprints (saving, cost, chests, turning, library), Builder (materials, waiting at home, '
   + 'repairs, one per placement, clearing), saves');

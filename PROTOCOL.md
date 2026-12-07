@@ -651,13 +651,20 @@ drops go into its inventory.
   its tool's melee damage (bare hands 2), keeping the drops for `deposit`.
   It never targets calves. A count has to hold for 3 thinks before it acts.
 - Builder: builds the confirmed job of the workbench at `bench` (its own
-  team's), the lowest layer with work first: breaks what doesn't belong
-  (only with a hammer and the blueprint's `clear`), then places blocks it
-  carries through `Game.placeBuilt` (containers, teams, both door halves).
-  A Blueprint in its own inventory does nothing. It fetches the build's
-  materials from its own `supply`, waits at home while they're missing, and
-  rechecks the finished build every 5 s, repairing it. Blocks it breaks go
-  back to `supply`. Configure views of a builder carry `blueprint: {id,
+  team's). The builders of one job share it in lots (`server/workLots.js`,
+  like the quarry's): world-aligned `BLUEPRINT.lot` x `lot` (4 x 4) columns
+  one block tall. Each column of lots goes bottom-up: only its lowest lot
+  with work some builder of the job can do is open. A builder claims the
+  open lot that scores best (the quarry's score), reserving only the cells
+  it can do itself: breaking what doesn't belong (with a hammer and the
+  blueprint's `clear`), placing what it carries or its own `supply` holds.
+  In its lot it breaks first, then places through `Game.placeBuilt`
+  (containers, teams, both door halves), fetching from `supply` only what
+  the lot needs. A claim ends like a quarry claim (lease, task, death, role,
+  team, tool) and when the builder's `bench` changes. A Blueprint in its
+  own inventory does nothing. With nothing it can do it waits at home; the
+  job's lots are rechecked every `BLUEPRINT.recheckSeconds` (5 s), which
+  repairs finished parts. Blocks it breaks go back to `supply`. Configure views of a builder carry `blueprint: {id,
   name, tip, size, clear, blocks, canClear, job, problem}` from its
   workbench (`problem`: why it isn't building, e.g. not confirmed), or just
   `{problem}` without one, for the panel and the client's ghost blocks; they

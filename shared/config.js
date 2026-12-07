@@ -1076,8 +1076,9 @@ export const MONKEY_SIGNAL = { alertRange: 4 };
 // and look the finished build over again every recheckSeconds.
 // jobRange: how far (horizontally, to the nearest column of the job) a
 // workbench's build job may be from the workbench.
+// Builders share a job in lots of lot x lot columns, one block tall.
 export const BLUEPRINT = {
-  jobRange: 48,
+  jobRange: 48, lot: 4,
   maxSize: 32, maxName: 32, maxTip: 160, defaultSize: [5, 4, 5], defaultOffset: [1, 0, 1],
   recheckSeconds: 5, placeColor: 0x3d8bff, blockedColor: 0xff3b30, builtColor: 0x30d158,
 };

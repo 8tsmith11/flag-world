@@ -20,7 +20,7 @@ import { BLOCK, isSolid, isLiquid, getBlockDef, canBreak, breakTicks, blockDrops
   CROPS, isDoor, isLadder } from '../shared/blocks.js';
 import { ITEM, getItemDef, registeredItemIds } from '../shared/items.js';
 import { breakingStats } from '../shared/tools.js';
-import { MONKEY_WORK as C, TICK_RATE, TICK_DT } from '../shared/config.js';
+import { MONKEY_WORK as C, TICK_RATE, TICK_DT, CROUCH_MAX_DROP } from '../shared/config.js';
 import { NPC_KIND } from '../shared/npcs.js';
 import { MONKEY_ROLES, MONKEY_NAMES, MONKEY_FIELDS, defaultMonkeyConfig, monkeyFilter, monkeyRange,
   quarryCells, quarryLots, quarryLotKeysAt, farmBox, QUARRY_OPTIONS, GATHERING_ROLES, SLOT_OPTIONS, MONKEY_GAMES } from '../shared/monkeys.js';
@@ -35,6 +35,7 @@ import { rodStats, isBait } from '../shared/fishing.js';
 import { FACING_DIRS } from '../shared/blocks.js';
 import { automationRoles, extraToolItems } from './monkeyAutomation.js';
 import { takeSlots, insertSlots, insertInto } from './containerPorts.js';
+import { WorkLots, lotScore } from './workLots.js';
 import { RANCHER, BLUEPRINT } from '../shared/config.js';
 
 const key=p=>`${p.x},${p.y},${p.z}`;
@@ -85,9 +86,9 @@ export class MonkeyWorkers {
   constructor(game,random=Math.random) {
     this.game=game;this.random=random;this.sessions=new Map();this.nextSession=1;
     this.pathBudget=C.pathsPerTick;this.pathSearches=0;
-    // Quarry lots per team: lot key -> {claims: monkey id -> {until,
-    // strength, cells, at}, hardFor, hardUntil}. Not saved.
-    this.quarryLotTables=new Map();
+    // Shared work lots (server/workLots.js): quarry lots per team, build
+    // lots per workbench job. Not saved.
+    this.lots=new WorkLots(game);
   }
 
   // ---- Spawning ----
@@ -184,10 +185,7 @@ export class MonkeyWorkers {
   // Targets it gave up on near the change may be reachable now: try again.
   changed(x,y,z) {
     // A lot that held only blocks too hard for some tools may not any more.
-    for(const t of this.quarryLotTables.values()) {
-      if(!t.size)continue;
-      for(const k of quarryLotKeysAt({x,y,z})){const e=t.get(k);if(e)e.hardFor=-1;}
-    }
+    this.lots.forget(quarryLotKeysAt({x,y,z}));
     for(const m of this.game.npcs.values()) {
       if(!(m instanceof WorkMonkey))continue;
       if(m.routeBounds&&inside(m.routeBounds,{x,y,z})){m.path=[];m.pathKey=null;m.routeBounds=null;}
@@ -569,8 +567,9 @@ export class MonkeyWorkers {
     if(this.pathBudget<=0)return 'waiting';
     this.pathBudget--;this.pathSearches++;
     const start=this.cellOf(m),spot=spots[0];
+    // Drops it can walk off are the edge guard's (CROUCH_MAX_DROP); deeper ones are climbed down.
     const path=findPath(this.game.world,start,spot,{height:Math.ceil(C.box.height),halfWidth:C.box.halfW,
-      maxNodes:C.pathNodes,goalHeight:true,climb:C.climbHeight,maxDrop:2});
+      maxNodes:C.pathNodes,goalHeight:true,climb:C.climbHeight,maxDrop:CROUCH_MAX_DROP});
     const end=path.at(-1)??start;
     if(key(end)!==key(spot)) {
       m.badSpots.set(key(spot),now+C.badSpotTicks);
@@ -724,8 +723,9 @@ export class MonkeyWorkers {
     const spot=spots[0]??this.spotsNear(m,p)[0];if(!spot)return 'failed';
     this.pathBudget--;
     const start=this.cellOf(m);
+    // Drops it can walk off are the edge guard's (CROUCH_MAX_DROP); deeper ones are climbed down.
     const path=findPath(this.game.world,start,spot,{height:Math.ceil(C.box.height),halfWidth:C.box.halfW,
-      maxNodes:C.pathNodes,goalHeight:true,climb:C.climbHeight,maxDrop:2});
+      maxNodes:C.pathNodes,goalHeight:true,climb:C.climbHeight,maxDrop:CROUCH_MAX_DROP});
     if(key(path.at(-1)??start)!==key(spot))return 'failed';
     m.path=path.map(n=>({...n,grounded:!n.climb}));m.pathKey=goal;m.arrived=!path.length;
     return 'going';
@@ -1054,29 +1054,15 @@ export class MonkeyWorkers {
   }
   // ---- Quarry lots (several quarry monkeys share an area) ----
 
-  lotEntry(team,k) {
-    let t=this.quarryLotTables.get(team);if(!t)this.quarryLotTables.set(team,t=new Map());
-    let e=t.get(k);if(!e)t.set(k,e={claims:new Map(),hardFor:-1,hardUntil:0});
-    return e;
-  }
-  // A claim counts while leased and its monkey is still a quarry monkey of
-  // the team holding a tool of the same strength (so death, a team or role
+  // A quarry claim counts while its monkey is still a quarry monkey of the
+  // team holding a tool of the same strength (so death, a team or role
   // change and a tool change all end it, besides releaseClaim).
   liveClaim(team,id,c) {
-    if(this.game.tick>=c.until)return false;
     const o=this.game.npcs.get(id);
     return !!o&&!o.dead&&o.team===team&&o.config?.role==='quarry'&&breakingStats(o.tool).strength===c.strength;
   }
-  releaseClaim(m) {
-    if(m.claim===undefined||m.claim===null)return;
-    const t=this.quarryLotTables.get(m.claim.team),e=t?.get(m.claim.lot);
-    if(e){e.claims.delete(m.id);if(!e.claims.size&&this.game.tick>=e.hardUntil)t.delete(m.claim.lot);}
-    m.claim=null;
-  }
-  renewClaim(m,lot) {
-    const c=this.quarryLotTables.get(m.team)?.get(lot)?.claims.get(m.id);
-    if(c)c.until=this.game.tick+C.quarryLot.leaseTicks;
-  }
+  releaseClaim(m) {this.lots.release(m);}
+  renewClaim(m,lot) {this.lots.renew(m,lot);}
   // The team's quarry monkeys that are working (not switched off), their
   // lots up to date. Once per tick per team.
   quarryCrew(team) {
@@ -1134,7 +1120,7 @@ export class MonkeyWorkers {
     return holds;
   }
   quarryWork(m) {
-    const q=this.quarryArea(m),g=this.game,w=g.world,tick=g.tick,L=C.quarryLot;
+    const q=this.quarryArea(m),g=this.game,w=g.world,tick=g.tick;
     if(!q.cells.length){m.status=m.config.quarry.shape==='blocks'?'Select blocks to break':'Select the area';return null;}
     if(!m.mayStart)return null;
     if(!this.room(m)){m.status='Inventory is full';return null;}
@@ -1142,20 +1128,14 @@ export class MonkeyWorkers {
     const strength=breakingStats(m.tool).strength,crew=this.quarryCrew(m.team);
     const othersStrength=crew.reduce((n,o)=>o===m?n:Math.max(n,breakingStats(o.tool).strength),-Infinity);
     // Other monkeys' claims: the cells they reserved, and where they dig.
-    const reserved=new Set(),claimed=[];
-    for(const e of this.quarryLotTables.get(m.team)?.values()??[])for(const [id,c] of e.claims) {
-      if(id===m.id)continue;
-      if(!this.liveClaim(m.team,id,c)){e.claims.delete(id);continue;}
-      for(const k of c.cells)reserved.add(k);
-      claimed.push(c.at);
-    }
+    const {reserved,claimed}=this.lots.others(m.team,m,(id,c)=>this.liveClaim(m.team,id,c));
     const memo=new Map(),s=m.state;
     let best=null,tooHard=false,pending=false;
     for(const lot of q.lots) {
       if(lot.clearUntil>tick)continue;
       const above=q.lotMap.get(lot.above);
       if(above&&this.lotHolds(above,crew,memo)){pending=true;continue;}
-      const e=this.quarryLotTables.get(m.team)?.get(lot.key);
+      const e=this.lots.get(m.team,lot.key);
       if(e&&tick<e.hardUntil&&strength<=e.hardFor){tooHard=true;continue;}
       const mine=[];let empty=true,hard=false,breakable=false,onlyMine=false;
       for(const c of lot.cells) {
@@ -1174,13 +1154,9 @@ export class MonkeyWorkers {
       if(hard)tooHard=true;
       // The lot remembers the strength that couldn't finish it: tools no
       // stronger pass it by for a while.
-      if(hard&&!breakable){const h=this.lotEntry(m.team,lot.key);h.hardFor=Math.max(h.hardFor,strength);h.hardUntil=tick+C.quarryWrapTicks;}
+      if(hard&&!breakable){const h=this.lots.entry(m.team,lot.key);h.hardFor=Math.max(h.hardFor,strength);h.hardUntil=tick+C.quarryWrapTicks;}
       if(!mine.length)continue;
-      const c0=mine[0];
-      let score=Math.hypot(c0.x+0.5-s.x,c0.z+0.5-s.z)+Math.abs(c0.y-s.y)*L.climbWeight+lot.layer*L.layerWeight;
-      for(const p of claimed){const d=distance(p,c0);if(d<L.claimRange)score+=L.claimPenalty*(1-d/L.claimRange);}
-      if(onlyMine)score-=L.onlyMineBonus;
-      if(lot.key===q.lastLot)score-=L.lastLotBonus;
+      const score=lotScore(s,mine[0],lot.layer,claimed,{onlyMine,last:lot.key===q.lastLot});
       if(!best||score<best.score)best={lot,mine,score};
     }
     if(!best) {
@@ -1190,11 +1166,10 @@ export class MonkeyWorkers {
     }
     // Claim the lot: every cell in it its tool can break that no one else has.
     const {lot,mine}=best,first=mine[0];
-    this.releaseClaim(m);
     const cells=new Set(lot.cells.filter(c=>{const id=w.getBlock(c.x,c.y,c.z);return id!==BLOCK.AIR&&!isLiquid(id)&&canBreak(id,strength);})
       .map(key).filter(k=>!reserved.has(k)));
-    this.lotEntry(m.team,lot.key).claims.set(m.id,{until:tick+L.leaseTicks,strength,cells,at:first});
-    m.claim={team:m.team,lot:lot.key};q.lastLot=lot.key;
+    this.lots.claim(m,m.team,lot.key,{strength,cells,at:first});
+    q.lastLot=lot.key;
     // This block and the next few of the lot in reach from the same spot
     // (reach is re-checked as each one comes up).
     const batch=mine.filter(c=>distance(c,first)<=2).slice(0,8);

@@ -110,6 +110,33 @@ export function jobBox(bp, place) {
   return { x0: place.x, y0: place.y, z0: place.z, x1: place.x + sx - 1, y1: place.y + sy - 1, z1: place.z + sz - 1 };
 }
 
+// The local cell (x, z) of a box `size` that ends up at offset (u, v) from
+// the placement corner: turnCell backwards.
+export function localCell(size, u, v, rot, mirror) {
+  let w = rot % 2 ? size[2] : size[0];
+  for (let i = 0; i < rot; i++) { [u, v] = [v, w - 1 - u]; w = w === size[0] ? size[2] : size[0]; }
+  return { x: mirror ? size[0] - 1 - u : u, z: v };
+}
+// A job's plan without listing its cells: { box, want(x, y, z) }. want is
+// the block id the job wants at a world cell (AIR where a clearing
+// blueprint wants empty space), or null where it doesn't care (outside the
+// box, or air without "clear empty space").
+export function jobPlan(bp, place, blocks = decodeCells(bp.blocks)) {
+  const rot = ((place.rot ?? 0) % 4 + 4) % 4, mirror = !!place.mirror, size = bp.size, box = jobBox(bp, place);
+  const turned = new Map();
+  const turnedId = (id) => { let t = turned.get(id); if (t === undefined) turned.set(id, t = turnBlock(id, rot, mirror)); return t; };
+  return {
+    box,
+    want(x, y, z) {
+      if (x < box.x0 || x > box.x1 || y < box.y0 || y > box.y1 || z < box.z0 || z > box.z1) return null;
+      const l = localCell(size, x - box.x0, z - box.z0, rot, mirror);
+      const id = blocks[cellIndex(size, l.x, y - box.y0, l.z)];
+      if (id === BLOCK.AIR) return bp.clear ? BLOCK.AIR : null;
+      return turnedId(id);
+    },
+  };
+}
+
 // What one copy of the blueprint takes to build: [{ item, count }].
 export function blueprintMaterials(bp) {
   const counts = new Map();

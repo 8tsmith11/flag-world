@@ -173,9 +173,12 @@ including the host, plays by opening `http://<host-ip>:3000`.
   lists (`config.destFilters`, `routes`) in `server/monkeyWorkers.js`. New
   config fields must default when a saved config lacks them (`parseConfig`).
   Quarry monkeys of a team share their areas in world-aligned lots
-  (`quarryLots` in `shared/monkeys.js`; claims in
-  `MonkeyWorkers.quarryLotTables`, leased, never saved): strict layer
-  order, a claim reserves only the cells its tool can break.
+  (`quarryLots` in `shared/monkeys.js`; claims in `server/workLots.js`,
+  `MonkeyWorkers.lots`, leased, never saved): strict layer order, a claim
+  reserves only the cells its tool can break. Builders of one workbench job
+  share it the same way (4x4x1 lots, each lot column bottom-up, claims only
+  on cells they can do; `builderWork`). Anything new that several monkeys
+  share should use `WorkLots`.
   Monkey Signal rounds: tasks that begin a unit of work carry `starts: true`
   and role work checks `m.mayStart`; `nextTask` refuses them while
   switched off unless `m.wake` (set when the signal comes on, read only
@@ -477,6 +480,7 @@ server/
   signals.js                 Signal wire networks, sources, gates and reactors
   assembler.js               Steam Assembler container: recipe from adjacent inventories on steam, output buffer
   containerPorts.js          Which container slots automation takes from and puts into (monkeys, assembler)
+  workLots.js                Shared work lots: leased claims (quarry pits, builder jobs) and the lot score
   blueprints.js              Blueprint registry and library, Blueprint Workbench container
   blueprintLibrary.json      Built-in premade blueprints (data; creative Save to Library writes it)
   quests.js                  Team quest books: completion, rewards, seen marks, depot requests
