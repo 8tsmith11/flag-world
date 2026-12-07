@@ -15,7 +15,7 @@ import { TICK_RATE, SIGNALS, COW_BABY, ASSEMBLER, EXPLOSIVES, MONKEY_WORK, RANCH
 import { ENEMY_GROUND } from '../server/blueprints.js';
 import { signalBlock, signalInfo } from '../shared/signals.js';
 import { defaultMonkeyConfig } from '../shared/monkeys.js';
-import { placementCells, blueprintMatches, decodeCells, encodeCells, turnBlock, turnCell } from '../shared/blueprints.js';
+import { placementCells, blueprintMatches, decodeCells, encodeCells, turnBlock, turnCell, jobPlan, repeatSize } from '../shared/blueprints.js';
 import { BLUEPRINT_SAVE_COST } from '../shared/recipes.js';
 import { WorkMonkey } from '../server/monkeyWorkers.js';
 import { Chest, createContainer } from '../server/containers.js';
@@ -848,6 +848,48 @@ let custom;
   clearArea(10, 0, 30, 10);
 }
 
+// ---- Repeats: copies along the blueprint's own axes, gaps, turned; a far copy built right ----
+{
+  // jobPlan with repeats equals the same job drawn as one big blueprint.
+  const size = [3, 2, 2], cells = Uint8Array.from({ length: 12 }, (_, i) => [BLOCK.STONE, BLOCK.PLANKS, BLOCK.AIR, BLOCK.GLASS][i % 4]);
+  const bp = { size, clear: false, blocks: encodeCells(cells) };
+  for (const repeat of [{ count: [3, 1, 2], gap: [0, 0, 0] }, { count: [2, 2, 3], gap: [2, 1, 1] }]) {
+    const total = repeatSize(bp, repeat), big = new Uint8Array(total[0] * total[1] * total[2]);
+    for (let y = 0; y < total[1]; y++) for (let z = 0; z < total[2]; z++) for (let x = 0; x < total[0]; x++) {
+      const p = [x, y, z].map((v, i) => v % (size[i] + repeat.gap[i]));
+      if (p.every((v, i) => v < size[i])) big[x + total[0] * (z + total[2] * y)] = cells[p[0] + size[0] * (p[2] + size[2] * p[1])];
+    }
+    for (const rot of [0, 1, 3]) for (const mirror of [false, true]) {
+      const place = { x: 3, y: 1, z: -2, rot, mirror }, a = jobPlan(bp, { ...place, repeat }), b = jobPlan({ size: total, clear: false, blocks: encodeCells(big) }, place);
+      assert.deepEqual(a.box, b.box, 'a repeated job has the wrong box');
+      for (let x = a.box.x0; x <= a.box.x1; x++) for (let y = a.box.y0; y <= a.box.y1; y++) for (let z = a.box.z0; z <= a.box.z1; z++)
+        assert.equal(a.want(x, y, z), b.want(x, y, z), `repeat ${JSON.stringify(repeat)} rot ${rot}${mirror ? ' mirrored' : ''}: wrong block at ${x},${y},${z}`);
+    }
+  }
+  // A builder builds a turned, gapped row of copies, the far one included.
+  clearArea(10, 0, 30, 12);
+  const id = game.blueprints.addCustom({ name: 'Tile', tip: '', clear: false, size: [2, 1, 2], blocks: encodeCells(Uint8Array.from([BLOCK.STONE, BLOCK.PLANKS, BLOCK.GLASS, BLOCK.STONE])) });
+  const benchAt = P(10, 1), place = { x: ox + 14, y: Y + 1, z: oz + 2, rot: 1, mirror: true };
+  const wb = benchWith(benchAt, id, place);
+  assert.equal(wb.command(game, benchAt, 'repeat', { count: [3, 1, 2], gap: [1, 0, 2] }, host), null);
+  assert.match(wb.command(game, benchAt, 'repeat', { count: [16, 1, 16], gap: [16, 0, 16] }, host), /big/i, 'a job over the footprint cap was accepted');
+  assert.equal(wb.command(game, benchAt, 'confirm', true, host), null);
+  const supply = chestAt(P(11, 9));
+  supply.slots[0] = { item: BLOCK.STONE, count: 32 }; supply.slots[1] = { item: BLOCK.PLANKS, count: 32 }; supply.slots[2] = { item: BLOCK.GLASS, count: 32 };
+  const m = monkey(12, 9, { role: 'builder', bench: benchAt, supply: P(11, 9) });
+  const plan = jobPlan(game.blueprints.get(id), wb.job), wanted = [];
+  for (let x = plan.box.x0; x <= plan.box.x1; x++) for (let z = plan.box.z0; z <= plan.box.z1; z++) { const w = plan.want(x, Y + 1, z); if (w !== null) wanted.push({ x, y: Y + 1, z, id: w }); }
+  assert.equal(wanted.length, 24, 'six copies of a 2x2 tile are 24 blocks');
+  const done = () => wanted.filter((c) => get(c) === c.id).length;
+  assert.ok(run(TICK_RATE * 120, () => done() === wanted.length), `repeated job built ${done()} of ${wanted.length} (${m.status})`);
+  // Nothing in the gaps.
+  for (let x = plan.box.x0; x <= plan.box.x1; x++) for (let z = plan.box.z0; z <= plan.box.z1; z++)
+    if (plan.want(x, Y + 1, z) === null) assert.equal(get({ x, y: Y + 1, z }), BLOCK.AIR, 'a builder built in a gap');
+  game.npcs.delete(m.id);
+  for (const p of [benchAt, P(11, 9)]) world.tileEntities.delete(`${p.x},${p.y},${p.z}`);
+  clearArea(10, 0, 30, 12);
+}
+
 // ---- Blueprint Workbench: team lock, job range, never another team's island or keep ----
 {
   const at = P(4, 30), key = `${at.x},${at.y},${at.z}`;
@@ -999,7 +1041,7 @@ let custom;
 }
 
 console.log('OK: wire (32-block range, gates restart it, two inputs on one line, same tick, cuts, no relays), doors (both halves, doorway, reinforced teams), TNT, powered blocks (through a wall, gates, team, no relay or fresh range, glass/chests/furnaces/leaves, plates, support removal), gates (AND, OR, XOR, NOT, '
-  + 'one tick late, delay keeping pulse length, latch, extender hold, retrigger, setting and save, looped NOT), button, pressure plate, day sensor, clock, builders sharing a job in lots (own supplies, one lot of materials a trip, hammerless builders leaving the clearing, lot repair), Blueprint Workbench (team lock, job range, never an enemy island or keep, remote placement, saved job), Steam Assembler (chests, output side, steam, no signals; a furnace feeding it, two chained, output side never an input, buffer into a furnace\'s ports, buffer dropped), '
+  + 'one tick late, delay keeping pulse length, latch, extender hold, retrigger, setting and save, looped NOT), button, pressure plate, day sensor, clock, builders sharing a job in lots (own supplies, one lot of materials a trip, hammerless builders leaving the clearing, lot repair), repeats (gap 0 and gaps, turned and mirrored, a far copy built, footprint cap), Blueprint Workbench (team lock, job range, never an enemy island or keep, remote placement, saved job), Steam Assembler (chests, output side, steam, no signals; a furnace feeding it, two chained, output side never an input, buffer into a furnace\'s ports, buffer dropped), '
   + 'Monkey Signal (sitting at home, guards still defend, rounds: courier load and one-pulse round, operator lap, farmer ripe crops, lumberjack tree, quarry batch, collector, fisherman line, rancher pair, builder trip), Operator (lever, door, harvest to deposit, whitelist, lighter, buckets), calves, '
   + 'Rancher (breeds to size, culls the oldest, spares calves), blueprints (saving, cost, chests, turning, library), Builder (materials, waiting at home, '
   + 'repairs, one per placement, clearing), saves');

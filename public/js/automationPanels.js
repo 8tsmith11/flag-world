@@ -8,7 +8,7 @@
 import { BLOCK } from '/shared/blocks.js';
 import { getItemDef } from '/shared/items.js';
 import { ITEM } from '/shared/itemIds.js';
-import { turnedSize } from '/shared/blueprints.js';
+import { turnedSize, repeatSize } from '/shared/blueprints.js';
 import { RECIPES, BLUEPRINT_SAVE_COST } from '/shared/recipes.js';
 import { ASSEMBLER, BLUEPRINT } from '/shared/config.js';
 import { itemIcon, renderStack } from './itemIcon.js';
@@ -203,13 +203,33 @@ export function buildBlueprintBench(mv) {
   const nudges = [['W', -1, 0, 0], ['E', 1, 0, 0], ['N', 0, 0, -1], ['S', 0, 0, 1], ['Down', 0, -1, 0], ['Up', 0, 1, 0]]
     .map(([label, dx, dy, dz]) => button(label, () => sendJob((j) => { j.x += dx; j.y += dy; j.z += dz; }), 'drawbridge-dir'));
   nudgeRow.append(el('span', 'blueprint-label', 'Nudge'), ...nudges);
+  // Repeats: copies side by side along the blueprint's own axes (they turn
+  // with it), each axis a count and a gap.
+  const repeatValues = [];
+  const sendRepeat = (axis, field, d) => {
+    const r = mv.view?.job?.repeat ?? { count: [1, 1, 1], gap: [0, 0, 0] };
+    const next = { count: [...r.count], gap: [...r.gap] };
+    const max = field === 'count' ? BLUEPRINT.maxRepeat : BLUEPRINT.maxGap, min = field === 'count' ? 1 : 0;
+    next[field][axis] = Math.max(min, Math.min(max, next[field][axis] + d));
+    mv.sendAction('repeat', next);
+  };
+  const repeatRows = ['Width', 'Height', 'Depth'].map((label, axis) => {
+    const row = el('div', 'drawbridge-row blueprint-repeat');
+    row.title = `Copies side by side along the blueprint's ${label.toLowerCase()} (they turn with it), and the gap between them`;
+    const count = el('span', 'drawbridge-length', '1'), gap = el('span', 'drawbridge-length', '0');
+    row.append(el('span', 'blueprint-label', label), el('span', '', '×'), button('−', () => sendRepeat(axis, 'count', -1)), count,
+      button('+', () => sendRepeat(axis, 'count', 1)), el('span', '', 'gap'), button('−', () => sendRepeat(axis, 'gap', -1)), gap,
+      button('+', () => sendRepeat(axis, 'gap', 1)));
+    repeatValues.push({ count, gap, buttons: [...row.querySelectorAll('button')] });
+    return row;
+  });
   const confirmRow = el('div', 'drawbridge-row');
   const confirmButton = button('Confirm and build', () => mv.sendAction('confirm', !mv.view?.job?.confirmed), 'drawbridge-go',
     'Ghost blocks show the plan while this screen (or one of its Builders\' screens) is open: blue to build, red blocked, green built.');
   const cancelButton = button('Remove job', () => mv.sendAction('cancel'), 'drawbridge-dir', 'Forget the placement (nothing built is undone)');
   confirmRow.append(confirmButton, cancelButton);
   const jobText = el('p', 'machine-note', ''), buildMessage = el('p', 'quest-message', '');
-  buildTab.append(slotRow, placeRow, nudgeRow, confirmRow, jobText, buildMessage);
+  buildTab.append(slotRow, placeRow, nudgeRow, el('div', 'blueprint-label', 'Repeat'), ...repeatRows, confirmRow, jobText, buildMessage);
 
   // ---- Library ----
   libraryTab.append(el('p', 'machine-about', 'Ready-made blueprints. Hover one to see what it is for.'));
@@ -235,10 +255,16 @@ export function buildBlueprintBench(mv) {
       renderStack(mv.cells[0], view.slots?.[0] ?? null);
       if (!view.slots?.[0]) { const ghost = itemIcon(ITEM.BLUEPRINT); ghost.classList.add('ghost'); mv.cells[0].append(ghost); }
     }
-    const bp = view.blueprint, job = view.job;
-    bpInfo.replaceChildren(...(bp ? [el('strong', '', bp.name), el('span', 'machine-note', ` ${turnedSize(bp.size, job?.rot ?? 0).join('×')}`),
-      el('div', 'machine-note', `Each copy takes: ${bp.materials.map(({ item, count }) => `${count} ${name(item)}`).join(', ') || 'nothing'}`)]
+    const bp = view.blueprint, job = view.job, repeat = job?.repeat ?? { count: [1, 1, 1], gap: [0, 0, 0] };
+    const copies = repeat.count[0] * repeat.count[1] * repeat.count[2];
+    bpInfo.replaceChildren(...(bp ? [el('strong', '', bp.name),
+      el('span', 'machine-note', ` ${turnedSize(repeatSize(bp, job?.repeat), job?.rot ?? 0).join('×')}${copies > 1 ? ` · ${copies} copies` : ''}`),
+      el('div', 'machine-note', `${copies > 1 ? 'Takes' : 'Each copy takes'}: ${bp.materials.map(({ item, count }) => `${count * copies} ${name(item)}`).join(', ') || 'nothing'}`)]
       : [el('span', 'machine-note', 'No Blueprint')]));
+    repeatValues.forEach(({ count, gap, buttons }, axis) => {
+      count.textContent = `${repeat.count[axis]}`; gap.textContent = `${repeat.gap[axis]}`;
+      for (const b of buttons) b.disabled = !job;
+    });
     if (bp) bpInfo.title = bp.tip || bp.name;
     placeButton.textContent = job ? 'Move' : 'Place';
     placeButton.disabled = !bp;

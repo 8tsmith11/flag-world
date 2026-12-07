@@ -227,11 +227,11 @@ export class MonkeyScreen {
     return box;
   }
   // Ghost blocks of its workbench's job while this screen is open.
-  ghosts(world) {
+  ghosts(world,viewer) {
     const bp=this.data?.blueprint;
     if(this.draft?.role!=='builder'||!bp?.job)return null;
     this.jobGhosts??=new JobGhosts();
-    return this.jobGhosts.cells(world,bp,bp.job,bp.canClear);
+    return this.jobGhosts.cells(world,bp,bp.job,bp.canClear,viewer);
   }
   // Fisherman: which way it casts from its fishing spot (drawn as a line on
   // the spot while selecting).

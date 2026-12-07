@@ -791,7 +791,8 @@ with it open):
 | `save` | — | Pays `BLUEPRINT_SAVE_COST` (2 planks, 1 charcoal) and gives a Blueprint of the box's blocks (refused if empty) |
 | `craft` | library key | Pays that library entry's cost and gives its Blueprint |
 | `library` | — | Creative only: writes the box, name, tip and clear flag into the built-in library (`server/blueprintLibrary.json`), replacing an entry of the same name |
-| `job` | `{x, y, z, rot?, mirror?}` | Places the build job of the Blueprint in its slot: the lowest corner, quarter turns clockwise (0–3) and an east-west flip (`placementCells` in `shared/blueprints.js`); unconfirmed. Refused without a Blueprint, beyond `BLUEPRINT.jobRange` (48: the job's nearest column from the workbench, horizontally), or touching another team's island or keep |
+| `job` | `{x, y, z, rot?, mirror?, repeat?}` | Places the build job of the Blueprint in its slot: the lowest corner, quarter turns clockwise (0–3) and an east-west flip (`placementCells` in `shared/blueprints.js`); `repeat` as below (left out: kept); unconfirmed. Refused without a Blueprint, beyond `BLUEPRINT.jobRange` (48: the job's nearest column from the workbench, horizontally), touching another team's island or keep, or over the size caps |
+| `repeat` | `{count: [nx, ny, nz], gap: [gx, gy, gz]}` or null | Copies of the blueprint side by side along its own width, height and depth (so they turn and mirror with it), `gap` blocks apart; counts 1–16 (`maxRepeat`), gaps 0–16 (`maxGap`); the whole job at most 128 across (`maxFootprint`) and 64 tall (`maxJobHeight`). Unconfirms. All ones is a single copy (`repeat: null`) |
 | `confirm` | bool | Builders targeting this workbench build the job while confirmed (rechecks the job's range and ground) |
 | `cancel` | — | Removes the job (nothing built is undone) |
 
@@ -1595,7 +1596,7 @@ smelt, the half-done item starts over.
 | `steamStored`,`steamStorage`,`steamPerCraft` | number | Steam Assembler: its own steam store, its size and a craft's cost (`progress` is the current craft, 0..1) |
 | `offset`,`size`,`name`,`tip`,`clear`,`maxSize` | | Blueprint Workbench: the selection box (offset from the bench and size), name, tip, clear flag and the size cap |
 | `saveCost`,`library` | `{item,count}[]`, object[] | Blueprint Workbench: what saving costs; the library's entries `{key, name, tip, size, cost, materials}` |
-| `job`,`team`,`jobRange`,`blueprint` | object \| null, int \| null, int, object \| null | Blueprint Workbench: the build job `{x, y, z, rot, mirror, repeat, confirmed}`, its team, the job range and the Blueprint in its slot `{id, name, tip, size, clear, blocks, materials}` (`slots` is that one slot) |
+| `job`,`team`,`jobRange`,`blueprint` | object \| null, int \| null, int, object \| null | Blueprint Workbench: the build job `{x, y, z, rot, mirror, repeat, confirmed}` (`repeat` null or `{count, gap}`), its team, the job range and the Blueprint in its slot `{id, name, tip, size, clear, blocks, materials}` (`slots` is that one slot) |
 
 Alloy furnaces from older saves (`[a, b, fuel, output]`) are moved to the
 five-slot layout when loaded.

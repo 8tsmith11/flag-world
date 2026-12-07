@@ -104,9 +104,25 @@ export function placementCells(bp, place, blocks = decodeCells(bp.blocks)) {
   return out;
 }
 
-// The world box a placement covers: { x0, y0, z0, x1, y1, z1 } (inclusive).
+// Repeats: a placement may carry repeat { count: [nx, ny, nz], gap: [gx,
+// gy, gz] }, copies of the blueprint side by side along its own axes (so
+// they turn with it), gap blocks apart. The whole row is turned and
+// mirrored as one box. A clean repeat, or null for a single copy (counts
+// 1..BLUEPRINT.maxRepeat, gaps 0..BLUEPRINT.maxGap).
+export function cleanRepeat(repeat) {
+  const ints = (a, lo, hi) => Array.isArray(a) && a.length === 3 && a.every((n) => Number.isInteger(n) && n >= lo && n <= hi);
+  if (!repeat || !ints(repeat.count, 1, BLUEPRINT.maxRepeat) || !ints(repeat.gap ?? [0, 0, 0], 0, BLUEPRINT.maxGap)) return null;
+  if (repeat.count.every((n) => n === 1)) return null;
+  return { count: [...repeat.count], gap: [...(repeat.gap ?? [0, 0, 0])] };
+}
+// The size of the whole (repeated) job before turning.
+export function repeatSize(bp, repeat) {
+  const count = repeat?.count ?? [1, 1, 1], gap = repeat?.gap ?? [0, 0, 0];
+  return bp.size.map((s, i) => count[i] * s + (count[i] - 1) * gap[i]);
+}
+// The world box a placement covers (every copy): { x0, y0, z0, x1, y1, z1 } (inclusive).
 export function jobBox(bp, place) {
-  const [sx, sy, sz] = turnedSize(bp.size, ((place.rot ?? 0) % 4 + 4) % 4);
+  const [sx, sy, sz] = turnedSize(repeatSize(bp, place.repeat), ((place.rot ?? 0) % 4 + 4) % 4);
   return { x0: place.x, y0: place.y, z0: place.z, x1: place.x + sx - 1, y1: place.y + sy - 1, z1: place.z + sz - 1 };
 }
 
@@ -117,20 +133,25 @@ export function localCell(size, u, v, rot, mirror) {
   for (let i = 0; i < rot; i++) { [u, v] = [v, w - 1 - u]; w = w === size[0] ? size[2] : size[0]; }
   return { x: mirror ? size[0] - 1 - u : u, z: v };
 }
-// A job's plan without listing its cells: { box, want(x, y, z) }. want is
-// the block id the job wants at a world cell (AIR where a clearing
-// blueprint wants empty space), or null where it doesn't care (outside the
-// box, or air without "clear empty space").
+// A job's plan without listing its cells (repeats can cover a lot of
+// ground): { box, want(x, y, z) }. want is the block id the job wants at a
+// world cell (AIR where a clearing blueprint wants empty space), or null
+// where it doesn't care (outside the box, in a gap between copies, or air
+// without "clear empty space").
 export function jobPlan(bp, place, blocks = decodeCells(bp.blocks)) {
   const rot = ((place.rot ?? 0) % 4 + 4) % 4, mirror = !!place.mirror, size = bp.size, box = jobBox(bp, place);
+  const total = repeatSize(bp, place.repeat), gap = place.repeat?.gap ?? [0, 0, 0];
+  const period = size.map((s, i) => s + gap[i]);
   const turned = new Map();
   const turnedId = (id) => { let t = turned.get(id); if (t === undefined) turned.set(id, t = turnBlock(id, rot, mirror)); return t; };
   return {
     box,
     want(x, y, z) {
       if (x < box.x0 || x > box.x1 || y < box.y0 || y > box.y1 || z < box.z0 || z > box.z1) return null;
-      const l = localCell(size, x - box.x0, z - box.z0, rot, mirror);
-      const id = blocks[cellIndex(size, l.x, y - box.y0, l.z)];
+      const l = localCell(total, x - box.x0, z - box.z0, rot, mirror);
+      const lx = l.x % period[0], ly = (y - box.y0) % period[1], lz = l.z % period[2];
+      if (lx >= size[0] || ly >= size[1] || lz >= size[2]) return null;
+      const id = blocks[cellIndex(size, lx, ly, lz)];
       if (id === BLOCK.AIR) return bp.clear ? BLOCK.AIR : null;
       return turnedId(id);
     },

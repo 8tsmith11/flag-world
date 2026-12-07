@@ -22,8 +22,10 @@
 // Controls (machineAction): box { offset, size }, name, tip, clear, save
 // (pays BLUEPRINT_SAVE_COST, gives the Blueprint), craft <library key> (pays
 // that entry's cost), library (creative only: writes the selection into the
-// built-in library file), job { x, y, z, rot, mirror } (moves the job and
-// takes back its confirmation), confirm <bool>, cancel (no job).
+// built-in library file), job { x, y, z, rot, mirror, repeat? } (moves the
+// job and takes back its confirmation), repeat { count, gap } (copies side
+// by side, see cleanRepeat in shared/blueprints.js; the whole job at most
+// BLUEPRINT.maxFootprint across), confirm <bool>, cancel (no job).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { BLUEPRINT } from '../shared/config.js';
 import { KEEP_REACH } from '../shared/structures.js';
@@ -32,7 +34,7 @@ import { BLOCK } from '../shared/blocks.js';
 import { ITEM } from '../shared/itemIds.js';
 import { getItemDef } from '../shared/items.js';
 import { BLUEPRINT_SAVE_COST } from '../shared/recipes.js';
-import { blueprintBlock, encodeCells, decodeCells, cellIndex, blueprintMaterials, cleanText, blueprintName, jobBox }
+import { blueprintBlock, encodeCells, decodeCells, cellIndex, blueprintMaterials, cleanText, blueprintName, jobBox, cleanRepeat }
   from '../shared/blueprints.js';
 
 // Whether the world box (x0..x1, z0..z1, inclusive) touches an island or a
@@ -170,6 +172,8 @@ export class BlueprintBench {
   // Why a job at `place` can't be built from this bench (at node), or null.
   jobProblem(game, node, place, bp) {
     const box = jobBox(bp, place);
+    if (Math.max(box.x1 - box.x0, box.z1 - box.z0) + 1 > BLUEPRINT.maxFootprint) return `Too big: at most ${BLUEPRINT.maxFootprint} blocks across`;
+    if (box.y1 - box.y0 + 1 > BLUEPRINT.maxJobHeight) return `Too tall: at most ${BLUEPRINT.maxJobHeight} blocks`;
     const dx = Math.max(box.x0 - node.x, 0, node.x - box.x1), dz = Math.max(box.z0 - node.z, 0, node.z - box.z1);
     if (Math.max(dx, dz) > BLUEPRINT.jobRange) return `Too far from the workbench: build within ${BLUEPRINT.jobRange} blocks of it`;
     if (box.y0 < (game.world.minY ?? 0) || box.y1 >= game.world.sizeY) return 'Out of the world';
@@ -238,7 +242,15 @@ export class BlueprintBench {
       if (!found) return 'Put a Blueprint in the workbench first';
       const ok = (v) => Number.isInteger(v) && Math.abs(v) < 1e6;
       if (!value || !ok(value.x) || !ok(value.y) || !ok(value.z)) return 'Invalid placement';
-      const place = { x: value.x, y: value.y, z: value.z, rot: clampInt(value.rot, 0, 3, 0), mirror: !!value.mirror, repeat: null, confirmed: false };
+      const place = { x: value.x, y: value.y, z: value.z, rot: clampInt(value.rot, 0, 3, 0), mirror: !!value.mirror,
+        repeat: value.repeat === undefined ? this.job?.repeat ?? null : cleanRepeat(value.repeat), confirmed: false };
+      const problem = this.jobProblem(game, node, place, found.bp);
+      if (problem) return problem;
+      this.job = place;
+    } else if (action === 'repeat') {
+      const found = this.blueprint();
+      if (!this.job || !found) return 'Place the blueprint first';
+      const place = { ...this.job, repeat: cleanRepeat(value), confirmed: false };
       const problem = this.jobProblem(game, node, place, found.bp);
       if (problem) return problem;
       this.job = place;

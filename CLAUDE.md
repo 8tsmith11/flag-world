@@ -284,7 +284,10 @@ including the host, plays by opening `http://<host-ip>:3000`.
   Blueprint in its slot and a placement (`job`, within `BLUEPRINT.jobRange`);
   Builders target a workbench (`config.bench`) and keep their own supply.
   Captures and jobs never touch another team's island or keep
-  (`enemyGround`). Builders place through `Game.placeBuilt`, which does
+  (`enemyGround`). A job may repeat the blueprint along its own axes
+  (`job.repeat`, caps in `BLUEPRINT`); code reads a job through `jobPlan`
+  (the wanted block at a world cell), never a list of its cells, and ghost
+  blocks draw only lots near the viewer. Builders place through `Game.placeBuilt`, which does
   everything placing by hand does (containers, fluids, turrets, spikes,
   teams, both door halves): use it for anything else that places blocks for
   a team.

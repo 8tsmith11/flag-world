@@ -235,7 +235,7 @@ const benchPicker = {
   ghostCells() {
     const bp = this.view?.blueprint;
     const job = target ? this.placeAt(target) : this.view?.job;
-    return bp && job ? this.ghosts.cells(world, bp, job, !!bp.clear) : null;
+    return bp && job ? this.ghosts.cells(world, bp, { ...job, repeat: this.view?.job?.repeat ?? null }, !!bp.clear, camera.position) : null;
   },
 };
 inventoryScreen.machine.pickJob = () => benchPicker.start(inventoryScreen.at, inventoryScreen.machine.benchView);
@@ -1255,8 +1255,8 @@ function frame(now) {
   // its placement pick is open.
   const benchView = benchOpen ? inventoryScreen.machine.benchView : null;
   ghostBlocks.update(benchPicker.picking ? benchPicker.ghostCells()
-    : monkeyScreen.open || monkeyScreen.picking ? monkeyScreen.ghosts(world)
-      : benchView?.job && benchView.blueprint ? benchGhosts.cells(world, benchView.blueprint, benchView.job, !!benchView.blueprint.clear) : null);
+    : monkeyScreen.open || monkeyScreen.picking ? monkeyScreen.ghosts(world, camera.position)
+      : benchView?.job && benchView.blueprint ? benchGhosts.cells(world, benchView.blueprint, benchView.job, !!benchView.blueprint.clear, camera.position) : null);
   pipeModeHint.hidden=!(playing&&pipeMode!==undefined);
   if(!pipeModeHint.hidden)pipeModeHint.textContent=`${getBlockDef(world.getBlock(target.x+FLUID_FACES[pipeFace][0],target.y+FLUID_FACES[pipeFace][1],target.z+FLUID_FACES[pipeFace][2])).name.toUpperCase()} CONNECTION: ${pipeMode===1?'INPUT':pipeMode===2?'OUTPUT':'AUTOMATIC'} · Shift + Right-click`;
   // Looking away (or the block breaking) resets progress, as on the server.

@@ -4,28 +4,43 @@
 // air in the world show how they stand: blue still to be placed, red blocked
 // (something else is there that won't be cleared), green built; cells
 // buried in the world (touching no air) are plain blue. Colors come with the
-// cells (JobGhosts).
+// cells (JobGhosts). Only the job's lots within BLUEPRINT.ghostRadius of the
+// viewer are drawn (repeats can cover a lot of ground).
 import * as THREE from 'three';
 import { BLUEPRINT } from '/shared/config.js';
 import { BLOCK } from '/shared/blocks.js';
-import { placementCells, blueprintMatches, buildReplaceable, decodeCells } from '/shared/blueprints.js';
+import { jobPlan, blueprintMatches, buildReplaceable, decodeCells } from '/shared/blueprints.js';
 
+const MAX = 32 * 32 * 32;
 const AIR_SIDES = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 
-// The ghost cells of a job, recomputed at most every 300 ms and kept as the
-// same array while nothing changed (so GhostBlocks.update rebuilds only then).
+// The ghost cells of a job near the viewer, recomputed at most every 300 ms
+// (or when the viewer moves to another lot) and kept as the same array
+// while nothing changed (so GhostBlocks.update rebuilds only then).
 export class JobGhosts {
-  constructor() { this.blocks = new Map(); this.cache = null; }
-  // bp: { id, blocks, size, clear }, job: placement, canClear: clearing happens.
-  cells(world, bp, job, canClear) {
+  constructor() { this.blocks = new Map(); this.cache = null; this.plan = null; }
+  // bp: { id, blocks, size, clear }, job: placement, canClear: clearing
+  // happens, viewer: { x, y, z } (the camera).
+  cells(world, bp, job, canClear, viewer) {
     if (!bp || !job) return null;
-    const now = performance.now(), sig = JSON.stringify([bp.id, canClear, job]);
+    const L = BLUEPRINT.lot, R = BLUEPRINT.ghostRadius;
+    const vx = Math.floor((viewer?.x ?? job.x) / L), vz = Math.floor((viewer?.z ?? job.z) / L);
+    const now = performance.now(), sig = JSON.stringify([bp.id, canClear, job, vx, vz]);
     if (this.cache && this.cache.sig === sig && now - this.cache.at < 300) return this.cache.cells;
     if (!this.blocks.has(bp.id)) this.blocks.set(bp.id, decodeCells(bp.blocks));
-    const out = [];
+    const planSig = JSON.stringify([bp.id, job]);
+    if (this.plan?.sig !== planSig) this.plan = { sig: planSig, ...jobPlan(bp, job, this.blocks.get(bp.id)) };
+    const { box, want } = this.plan, out = [];
     const touchesAir = (c) => AIR_SIDES.some(([dx, dy, dz]) => world.getBlock(c.x + dx, c.y + dy, c.z + dz) === BLOCK.AIR);
-    for (const c of placementCells(bp, job, this.blocks.get(bp.id))) {
-      const cur = world.getBlock(c.x, c.y, c.z);
+    // The lots (whole columns of them) within R of the viewer's lot.
+    const lotEnd = (v) => Math.floor(v / L) * L + L - 1;
+    const x0 = Math.max(box.x0, vx * L - R), x1 = Math.min(box.x1, lotEnd(vx * L + R));
+    const z0 = Math.max(box.z0, vz * L - R), z1 = Math.min(box.z1, lotEnd(vz * L + R));
+    for (let y = box.y0; y <= box.y1; y++) for (let x = Math.floor(x0 / L) * L; x <= x1; x++) for (let z = Math.floor(z0 / L) * L; z <= z1; z++) {
+      if (x < box.x0 || z < box.z0 || out.length >= MAX) continue;
+      const id = want(x, y, z);
+      if (id === null) continue;
+      const c = { x, y, z, id }, cur = world.getBlock(x, y, z);
       let color;
       if (c.id === BLOCK.AIR) {
         if (buildReplaceable(cur)) continue;
@@ -40,8 +55,6 @@ export class JobGhosts {
     return out;
   }
 }
-
-const MAX = 32 * 32 * 32;
 
 export class GhostBlocks {
   constructor(scene) {

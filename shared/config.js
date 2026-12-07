@@ -1077,8 +1077,11 @@ export const MONKEY_SIGNAL = { alertRange: 4 };
 // jobRange: how far (horizontally, to the nearest column of the job) a
 // workbench's build job may be from the workbench.
 // Builders share a job in lots of lot x lot columns, one block tall.
+// Repeats: up to maxRepeat copies per axis, gaps up to maxGap, the whole
+// job at most maxFootprint across and maxJobHeight tall. Ghost blocks are
+// drawn only within ghostRadius of the viewer.
 export const BLUEPRINT = {
-  jobRange: 48, lot: 4,
+  jobRange: 48, lot: 4, maxRepeat: 16, maxGap: 16, maxFootprint: 128, maxJobHeight: 64, ghostRadius: 24,
   maxSize: 32, maxName: 32, maxTip: 160, defaultSize: [5, 4, 5], defaultOffset: [1, 0, 1],
   recheckSeconds: 5, placeColor: 0x3d8bff, blockedColor: 0xff3b30, builtColor: 0x30d158,
 };
