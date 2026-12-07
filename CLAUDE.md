@@ -168,6 +168,10 @@ including the host, plays by opening `http://<host-ip>:3000`.
   (`config.destSlots`, `SLOT_OPTIONS`) and courier/collector destination item
   lists (`config.destFilters`, `routes`) in `server/monkeyWorkers.js`. New
   config fields must default when a saved config lacks them (`parseConfig`).
+  Quarry monkeys of a team share their areas in world-aligned lots
+  (`quarryLots` in `shared/monkeys.js`; claims in
+  `MonkeyWorkers.quarryLotTables`, leased, never saved): strict layer
+  order, a claim reserves only the cells its tool can break.
   Monkey Signal rounds: tasks that begin a unit of work carry `starts: true`
   and role work checks `m.mayStart`; `nextTask` refuses them while
   switched off unless `m.wake` (set when the signal comes on, read only
@@ -531,7 +535,7 @@ public/
       drawbridgeEffects.js   Drawbridge sections sliding out and in, and an obstructed bridge's jog
 scripts/
   check.js                   `npm run check`
-  automation-check.js        Signals, gates, assembler, Monkey Signal, operator/rancher/builder, calves, blueprints
+  automation-check.js        Signals, gates, assembler, Monkey Signal rounds, operator/rancher/builder, calves, blueprints, quarry lots
   make-blueprint-library.js  Regenerates the premade blueprints in server/blueprintLibrary.json
 PROTOCOL.md                  WebSocket message reference
 ```

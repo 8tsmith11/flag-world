@@ -727,6 +727,84 @@ let custom;
   clearArea(12, 12, 20, 20);
 }
 
+// ---- Quarry lots: two monkeys share one pit, layer by layer; a strong tool takes what a weak one can't ----
+{
+  const x0 = 30, z0 = 30, x1 = 37, z1 = 37, top = 2, ores = [P(31, 31, 2), P(35, 33, 2), P(33, 36, 1)];
+  for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) for (let y = 1; y <= top; y++) set(P(x, z, y), BLOCK.DIRT);
+  for (const p of ores) set(p, BLOCK.IRON_ORE);
+  const weakBox = chestAt(P(28, 33)), strongBox = chestAt(P(39, 33));
+  const area = { cornerA: P(x0, z0, top), cornerB: P(x1, z1, top), quarry: { ...defaultMonkeyConfig().quarry, depth: 2, returnAt: 8 }, collect: true };
+  const weak = monkey(28, 31, { role: 'quarry', ...area, dests: [P(28, 33)] });
+  const strong = monkey(39, 31, { role: 'quarry', ...area, dests: [P(39, 33)] });
+  weak.gear[0] = { item: ITEM.WOOD_HAMMER, count: 1 }; strong.gear[0] = { item: ITEM.IRON_HAMMER, count: 1 };
+  // Watch every block the pit loses: a bottom block may only go once the
+  // lot above it (world-aligned 4x4) is dug out.
+  const size = MONKEY_WORK.quarryLot.size, lotOf = (v) => Math.floor(v / size);
+  const set0 = world.setBlock.bind(world); let early = null, both = false;
+  world.setBlock = (x, y, z, id) => {
+    if (id === BLOCK.AIR && y === Y + 1 && x >= ox + x0 && x <= ox + x1 && z >= oz + z0 && z <= oz + z1) {
+      for (let ax = ox + x0; ax <= ox + x1; ax++) for (let az = oz + z0; az <= oz + z1; az++)
+        if (lotOf(ax) === lotOf(x) && lotOf(az) === lotOf(z) && world.getBlock(ax, Y + 2, az) !== BLOCK.AIR) early ??= `${x},${z} under ${ax},${az}`;
+    }
+    return set0(x, y, z, id);
+  };
+  const left = () => { let n = 0; for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) for (let y = 1; y <= top; y++) if (get(P(x, z, y)) !== BLOCK.AIR) n++; return n; };
+  const claimsNow = () => [...(game.monkeys.quarryLotTables.get(host.team)?.entries() ?? [])].filter(([, e]) => e.claims.size).map(([k]) => k);
+  const done = run(TICK_RATE * 400, () => {
+    if (claimsNow().length >= 2 && weak.task?.lot && strong.task?.lot && weak.task.lot !== strong.task.lot) both = true;
+    return left() === 0 && !game.monkeys.carried(weak) && !game.monkeys.carried(strong);
+  });
+  world.setBlock = set0;
+  assert.ok(done, `two quarry monkeys did not clear their pit (${left()} left; ${weak.status} / ${strong.status})`);
+  assert.equal(early, null, `a bottom block was dug before the lot above it was clear: ${early}`);
+  assert.ok(both, 'the two quarry monkeys never dug separate lots at once');
+  const dirtOf = (c) => count(c.slots, BLOCK.DIRT), otherOf = (c) => c.slots.reduce((n, s) => n + (s && s.item !== BLOCK.DIRT ? s.count : 0), 0);
+  assert.equal(otherOf(weakBox), 0, 'the weak monkey broke ore its tool can\'t break');
+  assert.ok(otherOf(strongBox) >= ores.length, 'the strong monkey did not take the ore');
+  assert.ok(dirtOf(weakBox) >= 30 && dirtOf(strongBox) >= 30, `the pit was not shared: ${dirtOf(weakBox)} / ${dirtOf(strongBox)} dirt`);
+  assert.equal(dirtOf(weakBox) + dirtOf(strongBox), 128 - ores.length, 'dirt went missing or was dug twice');
+  // Never under another monkey; claims end with a role change or death.
+  set(P(33, 33, 1), BLOCK.DIRT); park(strong, 33, 33); strong.state.y = Y + 2;
+  assert.ok(!game.monkeys.safeToDig(weak, P(33, 33, 1)), 'a quarry monkey may dig the block another stands on');
+  run(1);
+  assert.ok(!game.monkeys.safeToDig(weak, P(33, 33, 6)), 'a quarry monkey may dig over another\'s head');
+  assert.ok(game.monkeys.safeToDig(strong, P(33, 33, 1)), 'its own block counted as another monkey\'s');
+  park(strong, 39, 31); run(1);
+  for (const m of [weak, strong]) { m.task = null; m.idleUntil = 0; m.quarry.wrapAt = 0; for (const l of m.quarry.lots) l.clearUntil = 0; }
+  game.monkeys.nextTask(weak);
+  assert.ok(weak.claim, `no claim on a lot with work in it (${weak.status})`);
+  game.monkeys.applyConfig(weak, { ...weak.config, role: 'idle' });
+  assert.equal(claimsNow().length, 0, 'a role change kept the lot claimed');
+  game.monkeys.applyConfig(weak, { ...weak.config, role: 'quarry' });
+  game.monkeys.nextTask(weak); game.monkeys.died(weak);
+  assert.equal(claimsNow().length, 0, 'a dead monkey kept its lot claimed');
+  // One world-aligned lot, two layers: the layer below opens only once the
+  // lot above holds nothing any of the crew can break, and a claim keeps
+  // the other monkey off the cells it reserved (until the tool changes).
+  game.monkeys.applyConfig(weak, { ...weak.config }); game.npcs.set(weak.id, weak); weak.dead = false;
+  weak.gear[0] = { item: ITEM.WOOD_HAMMER, count: 1 }; strong.gear[0] = { item: ITEM.IRON_HAMMER, count: 1 };
+  const align = (o) => 30 + ((-(o + 30)) % size + size) % size, lx = align(ox), lz = align(oz);
+  for (let x = lx; x < lx + size; x++) for (let z = lz; z < lz + size; z++) { set(P(x, z, 1), BLOCK.DIRT); set(P(x, z, 2), BLOCK.AIR); }
+  set(P(lx, lz, 2), BLOCK.IRON_ORE);
+  const lot = { cornerA: P(lx, lz, 2), cornerB: P(lx + size - 1, lz + size - 1, 2), quarry: { ...area.quarry, depth: 2 } };
+  for (const m of [weak, strong]) game.monkeys.applyConfig(m, { ...m.config, ...lot });
+  const pick = (m) => { m.task = null; m.quarry.wrapAt = 0; m.failed.clear(); const t = game.monkeys.nextTask(m); game.monkeys.dropTask(m, true); return t; };
+  assert.equal(pick(weak)?.kind === 'break' ? pick(weak).at.y : null, null, 'the layer below opened while the strong monkey could still dig the ore above');
+  strong.gear[0] = null;
+  assert.equal(pick(weak)?.at.y, Y + 1, 'the layer below stayed shut though no one could break what was left above');
+  set(P(lx, lz, 2), BLOCK.AIR);
+  for (let x = lx; x < lx + size; x++) for (let z = lz; z < lz + size; z++) set(P(x, z, 2), BLOCK.DIRT);
+  strong.gear[0] = { item: ITEM.IRON_HAMMER, count: 1 };
+  game.monkeys.releaseClaim(weak);
+  for (const m of [weak, strong]) for (const l of m.quarry.lots) l.clearUntil = 0;
+  assert.equal(pick(strong)?.at.y, Y + 2, 'the strong monkey did not take the top layer');
+  assert.equal(pick(weak), null, 'a monkey took cells another had claimed');
+  strong.gear[0] = { item: ITEM.STONE_HAMMER, count: 1 };
+  assert.equal(pick(weak)?.at.y, Y + 2, 'a claim outlived its monkey\'s tool change');
+  game.npcs.delete(weak.id); game.npcs.delete(strong.id);
+  clearArea(27, 29, 40, 38);
+}
+
 // ---- Saves: signal settings, blueprints, calves, new monkey settings ----
 {
   const clock = P(2, 6), lamp = P(3, 6);

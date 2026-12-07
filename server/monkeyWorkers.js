@@ -24,7 +24,7 @@ import { breakingStats } from '../shared/tools.js';
 import { MONKEY_WORK as C, TICK_RATE, TICK_DT } from '../shared/config.js';
 import { NPC_KIND } from '../shared/npcs.js';
 import { MONKEY_ROLES, MONKEY_NAMES, MONKEY_FIELDS, defaultMonkeyConfig, monkeyFilter, monkeyRange,
-  quarryCells, farmBox, QUARRY_OPTIONS, GATHERING_ROLES, SLOT_OPTIONS, MONKEY_GAMES } from '../shared/monkeys.js';
+  quarryCells, quarryLots, quarryLotKeysAt, farmBox, QUARRY_OPTIONS, GATHERING_ROLES, SLOT_OPTIONS, MONKEY_GAMES } from '../shared/monkeys.js';
 import { MONKEY_DUTY as D, ITEM_POP_SPEED, ITEM_PICKUP_DELAY } from '../shared/config.js';
 import { guardTick, guardPatrol, lookoutWatch, holdsWeapon } from './monkeyGuard.js';
 import { mergeInto, OUTPUT, INPUT, FUEL_SLOT, ALLOY_INPUTS, ALLOY_FUEL, ALLOY_OUTPUT, DEPOT_OUTPUTS } from './containers.js';
@@ -57,7 +57,7 @@ export class WorkMonkey extends Npc {
     // Target key -> { until, count, what }: what it failed to get to, and
     // when it may try again (MonkeyWorkers.failedAt).
     this.failed=new Map();
-    this.quarry={cells:null,index:0,signature:null,wrapAt:0,done:false};
+    this.quarry={cells:[],lots:[],lotMap:new Map(),signature:null,wrapAt:0};
     // Farmland cell key -> crop kind last seen growing there.
     this.cropMemory=new Map();this.farmScan=null;
     this.idleUntil=0;this.working=false;
@@ -85,6 +85,9 @@ export class MonkeyWorkers {
   constructor(game,random=Math.random) {
     this.game=game;this.random=random;this.sessions=new Map();this.nextSession=1;
     this.pathBudget=C.pathsPerTick;this.pathSearches=0;
+    // Quarry lots per team: lot key -> {claims: monkey id -> {until,
+    // strength, cells, at}, hardFor, hardUntil}. Not saved.
+    this.quarryLotTables=new Map();
   }
 
   // ---- Spawning ----
@@ -180,6 +183,11 @@ export class MonkeyWorkers {
   // A block changed: cached routes through it are dropped.
   // Targets it gave up on near the change may be reachable now: try again.
   changed(x,y,z) {
+    // A lot that held only blocks too hard for some tools may not any more.
+    for(const t of this.quarryLotTables.values()) {
+      if(!t.size)continue;
+      for(const k of quarryLotKeysAt({x,y,z})){const e=t.get(k);if(e)e.hardFor=-1;}
+    }
     for(const m of this.game.npcs.values()) {
       if(!(m instanceof WorkMonkey))continue;
       if(m.routeBounds&&inside(m.routeBounds,{x,y,z})){m.path=[];m.pathKey=null;m.routeBounds=null;}
@@ -412,6 +420,7 @@ export class MonkeyWorkers {
   }
   // A tamed monkey died: everything it carried falls where it was.
   died(m) {
+    this.releaseClaim(m);
     const s=m.state;
     for(const stack of [...m.inventory.slots,...m.gear])if(stack)this.game.spawnItem(stack.item,stack.count,s.x,s.y+0.5,s.z,
       (Math.random()-0.5)*2,3,(Math.random()-0.5)*2,0.5,stack.mods);
@@ -708,7 +717,9 @@ export class MonkeyWorkers {
     this.idle(m);
     if(m.off)m.status='Switched off';
   }
-  dropTask(m) {m.task=null;m.path=[];m.pathKey=null;m.working=false;m.stuckOut=0;}
+  // keepClaim: a quarry batch finished, so its lot stays claimed (the lease
+  // runs out if it doesn't come back to it).
+  dropTask(m,keepClaim=false) {m.task=null;m.path=[];m.pathKey=null;m.working=false;m.stuckOut=0;if(!keepClaim)this.releaseClaim(m);}
   // A short arm swing for using something (chests, planting, picking up).
   gesture(m) {m.swingUntil=this.game.tick+C.gestureTicks;}
   // Whether it may try target p now (not waiting after failing to get there).
@@ -797,6 +808,7 @@ export class MonkeyWorkers {
     const t=m.task;
     // The target it chose (a break task's `at` moves along the blocks).
     t.target??=key(t.at);
+    if(t.lot)this.renewClaim(m,t.lot);
     const result=t.stand?this.standAt(m,t.at):this.approach(m,t.at);
     if(result==='going'){m.status=t.going??'On the way';return;}
     if(result==='waiting')return;
@@ -809,7 +821,7 @@ export class MonkeyWorkers {
     const s=m.state;if(!t.stand)s.yaw=Math.atan2(-(t.at.x+0.5-s.x),-(t.at.z+0.5-s.z));
     m.failed.delete(t.target);
     const finished=this[`act_${t.kind}`](m,t);
-    if(finished)this.dropTask(m);
+    if(finished)this.dropTask(m,!!t.lot);
   }
 
   // ---- Acts (true when the task is over) ----
@@ -1070,37 +1082,155 @@ export class MonkeyWorkers {
     if(m.config.dests.some(d=>d.x===cell.x&&d.z===cell.z&&d.y>=cell.y&&d.y<=cell.y+1))return false;
     return !this.exposesVoid(cell.x,cell.y,cell.z);
   }
+  // ---- Quarry lots (several quarry monkeys share an area) ----
+
+  lotEntry(team,k) {
+    let t=this.quarryLotTables.get(team);if(!t)this.quarryLotTables.set(team,t=new Map());
+    let e=t.get(k);if(!e)t.set(k,e={claims:new Map(),hardFor:-1,hardUntil:0});
+    return e;
+  }
+  // A claim counts while leased and its monkey is still a quarry monkey of
+  // the team holding a tool of the same strength (so death, a team or role
+  // change and a tool change all end it, besides releaseClaim).
+  liveClaim(team,id,c) {
+    if(this.game.tick>=c.until)return false;
+    const o=this.game.npcs.get(id);
+    return !!o&&!o.dead&&o.team===team&&o.config?.role==='quarry'&&breakingStats(o.tool).strength===c.strength;
+  }
+  releaseClaim(m) {
+    if(m.claim===undefined||m.claim===null)return;
+    const t=this.quarryLotTables.get(m.claim.team),e=t?.get(m.claim.lot);
+    if(e){e.claims.delete(m.id);if(!e.claims.size&&this.game.tick>=e.hardUntil)t.delete(m.claim.lot);}
+    m.claim=null;
+  }
+  renewClaim(m,lot) {
+    const c=this.quarryLotTables.get(m.team)?.get(lot)?.claims.get(m.id);
+    if(c)c.until=this.game.tick+C.quarryLot.leaseTicks;
+  }
+  // The team's quarry monkeys that are working (not switched off), their
+  // lots up to date. Once per tick per team.
+  quarryCrew(team) {
+    const tick=this.game.tick;
+    if(this.crewTick!==tick){this.crewTick=tick;this.crews=new Map();this.monkeyColumns=null;}
+    let crew=this.crews.get(team);
+    if(!crew) {
+      crew=[];
+      for(const o of this.game.npcs.values())if(o instanceof WorkMonkey&&!o.dead&&!o.baby&&o.team===team&&o.config.role==='quarry'&&!o.off)
+        {this.quarryArea(o);crew.push(o);}
+      this.crews.set(team,crew);
+    }
+    return crew;
+  }
+  // Its cells and lots, rebuilt when the area changes.
+  quarryArea(m) {
+    const q=m.quarry,signature=JSON.stringify([m.config.quarry,m.config.cornerA,m.config.cornerB,m.config.blocks]);
+    if(q.signature===signature)return q;
+    q.signature=signature;q.cells=quarryCells(m.config);q.lots=quarryLots(m.config,q.cells);
+    q.lotMap=new Map(q.lots.map(l=>[l.key,l]));q.wrapAt=0;q.lastLot=null;
+    return q;
+  }
+  // Never dig a block another monkey stands on, or one with a monkey below
+  // it in the same column (within quarryLot.safeBelow).
+  safeToDig(m,c) {
+    if(!this.monkeyColumns) {
+      this.monkeyColumns=new Map();
+      for(const o of this.game.npcs.values()) {
+        if(!(o instanceof WorkMonkey)||o.dead)continue;
+        const s=o.state,y=Math.floor(s.y+0.01),hw=C.box.halfW;
+        const cols=new Set([[-hw,-hw],[-hw,hw],[hw,-hw],[hw,hw]].map(([dx,dz])=>`${Math.floor(s.x+dx)},${Math.floor(s.z+dz)}`));
+        for(const k of cols){let a=this.monkeyColumns.get(k);if(!a)this.monkeyColumns.set(k,a=[]);a.push({id:o.id,y});}
+      }
+    }
+    for(const o of this.monkeyColumns.get(`${c.x},${c.z}`)??[])if(o.id!==m.id&&o.y<=c.y+1&&o.y>=c.y-C.quarryLot.safeBelow)return false;
+    return true;
+  }
+  // It may dig this block now (its tool, the area rules, not waiting after failing to reach it).
+  canDig(m,c,id) {
+    if(!this.quarryable(m,c,id))return false;
+    const k=key(c),f=m.failed.get(k);
+    return (m.quarry.skip?.get(k)??0)<=this.game.tick&&!(f&&this.game.tick<f.until);
+  }
+  // Lot `lot` still holds something one of the crew can dig (so the lot
+  // under it stays closed: layers go strictly in order).
+  lotHolds(lot,crew,memo) {
+    if(memo.has(lot.key))return memo.get(lot.key);
+    const w=this.game.world;let holds=false;
+    for(const c of lot.cells) {
+      const id=w.getBlock(c.x,c.y,c.z);
+      if(id===BLOCK.AIR||isLiquid(id))continue;
+      if(crew.some(o=>o.quarry.lotMap.has(lot.key)&&this.canDig(o,c,id))){holds=true;break;}
+    }
+    memo.set(lot.key,holds);
+    return holds;
+  }
   quarryWork(m) {
-    const q=m.quarry,tick=this.game.tick;
-    const signature=JSON.stringify([m.config.quarry,m.config.cornerA,m.config.cornerB,m.config.blocks]);
-    if(q.signature!==signature){q.signature=signature;q.cells=quarryCells(m.config);q.index=0;q.done=false;q.wrapAt=0;}
+    const q=this.quarryArea(m),g=this.game,w=g.world,tick=g.tick,L=C.quarryLot;
     if(!q.cells.length){m.status=m.config.quarry.shape==='blocks'?'Select blocks to break':'Select the area';return null;}
     if(!m.mayStart)return null;
     if(!this.room(m)){m.status='Inventory is full';return null;}
-    const w=this.game.world;let scanned=0;
-    if(q.index>=q.cells.length) {
-      if(tick<q.wrapAt){m.status=q.status;return null;}
-      q.index=0;q.done=true;q.tooHard=false;
+    if(tick<q.wrapAt){m.status=q.status;return null;}
+    const strength=breakingStats(m.tool).strength,crew=this.quarryCrew(m.team);
+    const othersStrength=crew.reduce((n,o)=>o===m?n:Math.max(n,breakingStats(o.tool).strength),-Infinity);
+    // Other monkeys' claims: the cells they reserved, and where they dig.
+    const reserved=new Set(),claimed=[];
+    for(const e of this.quarryLotTables.get(m.team)?.values()??[])for(const [id,c] of e.claims) {
+      if(id===m.id)continue;
+      if(!this.liveClaim(m.team,id,c)){e.claims.delete(id);continue;}
+      for(const k of c.cells)reserved.add(k);
+      claimed.push(c.at);
     }
-    while(q.index<q.cells.length&&scanned++<C.quarryScan) {
-      const cell=q.cells[q.index],id=w.getBlock(cell.x,cell.y,cell.z);
-      if(id!==BLOCK.AIR&&!isLiquid(id)&&!canBreak(id,breakingStats(m.tool).strength))q.tooHard=true;
-      if(!this.quarryable(m,cell,id)){q.index++;continue;}
-      // Waiting to retry a block it couldn't get to: the quarry isn't finished.
-      if((q.skip?.get(key(cell))??0)>tick||!this.tryable(m,cell)){q.done=false;q.index++;continue;}
-      q.done=false;
-      // This block and the next few in order that are in reach from the
-      // same spot (reach is re-checked as each one comes up).
-      const cells=[cell];
-      for(let j=q.index+1;j<q.cells.length&&cells.length<8;j++){const c=q.cells[j];if(distance(c,cell)<=2)cells.push(c);else break;}
-      q.index++;
-      return {kind:'break',at:cell,cells:cells.reverse(),what:'the next block',going:'Going to dig',starts:true,
-        check:(c,blockId)=>this.quarryable(m,c,blockId),
-        onFail:()=>{(q.skip??=new Map()).set(key(cell),tick+C.badSpotTicks*4);}};
+    const memo=new Map(),s=m.state;
+    let best=null,tooHard=false,pending=false;
+    for(const lot of q.lots) {
+      if(lot.clearUntil>tick)continue;
+      const above=q.lotMap.get(lot.above);
+      if(above&&this.lotHolds(above,crew,memo)){pending=true;continue;}
+      const e=this.quarryLotTables.get(m.team)?.get(lot.key);
+      if(e&&tick<e.hardUntil&&strength<=e.hardFor){tooHard=true;continue;}
+      const mine=[];let empty=true,hard=false,breakable=false,onlyMine=false;
+      for(const c of lot.cells) {
+        const id=w.getBlock(c.x,c.y,c.z);
+        if(id===BLOCK.AIR||isLiquid(id))continue;
+        empty=false;
+        if(!canBreak(id,strength)){hard=true;continue;}
+        if(!this.quarryable(m,c,id))continue;
+        breakable=true;
+        const k=key(c);
+        if(reserved.has(k)||!this.safeToDig(m,c)||(q.skip?.get(k)??0)>tick||!this.tryable(m,c)){pending=true;continue;}
+        mine.push(c);
+        if(!canBreak(id,othersStrength))onlyMine=true;
+      }
+      if(empty){lot.clearUntil=tick+this.quarryRecheck(q);continue;}
+      if(hard)tooHard=true;
+      // The lot remembers the strength that couldn't finish it: tools no
+      // stronger pass it by for a while.
+      if(hard&&!breakable){const h=this.lotEntry(m.team,lot.key);h.hardFor=Math.max(h.hardFor,strength);h.hardUntil=tick+C.quarryWrapTicks;}
+      if(!mine.length)continue;
+      const c0=mine[0];
+      let score=Math.hypot(c0.x+0.5-s.x,c0.z+0.5-s.z)+Math.abs(c0.y-s.y)*L.climbWeight+lot.layer*L.layerWeight;
+      for(const p of claimed){const d=distance(p,c0);if(d<L.claimRange)score+=L.claimPenalty*(1-d/L.claimRange);}
+      if(onlyMine)score-=L.onlyMineBonus;
+      if(lot.key===q.lastLot)score-=L.lastLotBonus;
+      if(!best||score<best.score)best={lot,mine,score};
     }
-    if(q.index>=q.cells.length){q.wrapAt=tick+this.quarryRecheck(q);
-      q.status=q.tooHard?'Needs a stronger tool':q.done?'Quarry finished':'Nothing it can dig right now';m.status=q.status;}
-    return null;
+    if(!best) {
+      q.wrapAt=tick+this.quarryRecheck(q);
+      q.status=tooHard?'Needs a stronger tool':pending?'Nothing it can dig right now':'Quarry finished';
+      m.status=q.status;return null;
+    }
+    // Claim the lot: every cell in it its tool can break that no one else has.
+    const {lot,mine}=best,first=mine[0];
+    this.releaseClaim(m);
+    const cells=new Set(lot.cells.filter(c=>{const id=w.getBlock(c.x,c.y,c.z);return id!==BLOCK.AIR&&!isLiquid(id)&&canBreak(id,strength);})
+      .map(key).filter(k=>!reserved.has(k)));
+    this.lotEntry(m.team,lot.key).claims.set(m.id,{until:tick+L.leaseTicks,strength,cells,at:first});
+    m.claim={team:m.team,lot:lot.key};q.lastLot=lot.key;
+    // This block and the next few of the lot in reach from the same spot
+    // (reach is re-checked as each one comes up).
+    const batch=mine.filter(c=>distance(c,first)<=2).slice(0,8);
+    return {kind:'break',at:first,cells:batch.reverse(),lot:lot.key,what:'the next block',going:'Going to dig',starts:true,
+      check:(c,id)=>this.quarryable(m,c,id)&&this.safeToDig(m,c),
+      onFail:()=>{(q.skip??=new Map()).set(key(first),tick+C.badSpotTicks*4);}};
   }
   // How soon a finished quarry pass looks again for blocks that came back
   // (regrowing quarry stone, blocks placed in it): small regions and single

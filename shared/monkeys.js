@@ -16,7 +16,7 @@ export const ROLE_INFO={
   courier:{name:'Courier',tip:'Takes items out of source containers and delivers them to destination containers, taking turns between destinations.'},
   collector:{name:'Collector',tip:'Picks up dropped items within its range of the first destination and delivers them.'},
   lumberjack:{name:'Lumberjack',tip:'Chops down whole grown trees at its tree sites, replants a sapling and delivers the wood. Faster with a better hammer.'},
-  quarry:{name:'Quarry',tip:'Digs out a box, a circle or single blocks with the tool you give it and brings the blocks back once it carries enough. It never digs a block that would open a hole into the void, and climbs walls to get out.'},
+  quarry:{name:'Quarry',tip:'Digs out a box, a circle or single blocks with the tool you give it and brings the blocks back once it carries enough. It never digs a block that would open a hole into the void, and climbs walls to get out. Several quarry monkeys on one area share it, a patch each, top layer first; one with a stronger tool takes the blocks the others can\'t break.'},
   farmer:{name:'Farmer',tip:'Harvests ripe crops on farmland inside its area and replants the same crop. It never tills new soil.'},
   fisherman:{name:'Fisherman',tip:'Takes bait from its sources, stands on its fishing spot and casts a short way out in its direction, into water, lava or the void below. It reels in every bite, but fishes at a tenth of your speed (faster with a Swift rod), and after each catch walks it to its destinations before casting again (or, with Collect drops off, leaves it at its feet for a collector monkey). Give it a fishing rod.'},
   operator:{name:'Operator',tip:`Walks around its targets (up to ${OPERATOR.maxTargets}) in order and right clicks each with the tool in its tool slot: bare hands open and close doors, flip levers, press buttons, run your drawbridges and harvest ripe crops; a lighter lights TNT; a hoe tills soil; a bucket scoops up a source and a full one pours on top of the target. Anything it picks up goes to its deposit. It runs nonstop: switch it with a Monkey Signal.`},
@@ -116,6 +116,32 @@ const AXES={down:[0,-1,0],north:[0,0,-1],south:[0,0,1],east:[1,0,0],west:[-1,0,0
 // Every cell a quarry digs, in order: layer by layer along the dig
 // direction, each layer in a back-and-forth sweep. [] until its selections
 // are complete. Capped at C.maxQuarryCells.
+// A quarry's lots (shared by the quarry monkeys of a team): world-aligned
+// squares of MONKEY_WORK.quarryLot.size across the dig face, one block deep
+// in the dig direction; with Single blocks each block is a lot. `along`
+// counts blocks in the dig direction, a lot's layer is its along less the
+// area's first, and the lot above one (`above`) has its face, one less along.
+// Sorted by layer, then by the order of quarryCells.
+export function quarryLotOf(axis,single,c) {
+  const dir=AXES[axis],n=C.quarryLot.size,along=c.x*dir[0]+c.y*dir[1]+c.z*dir[2];
+  const [u,v]=dir[1]?[c.x,c.z]:dir[0]?[c.y,c.z]:[c.x,c.y];
+  const face=`${axis}${single?'.':''}:${single?u:Math.floor(u/n)}:${single?v:Math.floor(v/n)}`;
+  return {key:`${face}:${along}`,face,along};
+}
+// Every lot key block c can be in (for forgetting what was learned about a lot when a block in it changes).
+export const quarryLotKeysAt=(c)=>Object.keys(AXES).flatMap(a=>[quarryLotOf(a,false,c).key,quarryLotOf(a,true,c).key]);
+export function quarryLots(config,cells=quarryCells(config)) {
+  const q=config.quarry,axis=AXES[q.axis]?q.axis:'down',single=q.shape==='blocks';
+  const lots=new Map();let first=Infinity;
+  cells.forEach((c,i)=>{
+    const {key:k,face,along}=quarryLotOf(axis,single,c);
+    let lot=lots.get(k);
+    if(!lot)lots.set(k,lot={key:k,face,along,order:i,cells:[]});
+    lot.cells.push(c);first=Math.min(first,along);
+  });
+  for(const lot of lots.values()){lot.layer=lot.along-first;lot.above=`${lot.face}:${lot.along-1}`;}
+  return [...lots.values()].sort((a,b)=>a.layer-b.layer||a.order-b.order);
+}
 export function quarryCells(config) {
   const q=config.quarry;
   if(q.shape==='blocks')return config.blocks.map(p=>({...p}));

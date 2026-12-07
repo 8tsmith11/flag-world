@@ -601,14 +601,26 @@ drops go into its inventory.
   to 8 blocks from the trunk, once leaves crown it), leaving the leaves to
   decay normally; replants a sapling (keeping two back from deliveries,
   gathering fallen ones near its sites, or fetching one from a destination).
-- Quarry: digs `quarryCells(config)` in order, layer by layer along `axis`
-  (a side axis turns the shape on its side and tunnels from `cornerA`); a
-  circle is centered on `cornerA`. It skips air, liquids, containers, doors,
-  ladders, rope, blocks under a destination, blocks too hard for its tool, and
-  any block with nothing solid below it all the way down (digging it would open
-  the void). After a pass it looks again: regions of up to 64 cells (and
-  single-block mode) every 0.5 s, larger ones up to every 10 s, so regrowing
-  quarry stone or placed blocks are dug again.
+- Quarry: digs `quarryCells(config)` layer by layer along `axis` (a side
+  axis turns the shape on its side and tunnels from `cornerA`); a circle is
+  centered on `cornerA`. It skips air, liquids, containers, doors, ladders,
+  rope, blocks under a destination, blocks too hard for its tool, any block
+  with nothing solid below it all the way down (digging it would open the
+  void), and any block another monkey stands on or is below (within 8
+  blocks). The area is split into lots (`quarryLots`): world-aligned 4x4
+  squares across the dig face, one block deep (single-block mode: a lot per
+  block). A lot opens once the lot above it is dug out or holds nothing any
+  of the team's working quarry monkeys can break. Each monkey claims a lot
+  for 10 s at a time, renewed while it digs there, reserving the cells its
+  tool can break; the team's other quarry monkeys leave those alone (a
+  stronger tool may take what's left). It picks the nearest open lot, earlier
+  layers first, away from others' claims, preferring blocks only it can
+  break and its own last lot (tuning `MONKEY_WORK.quarryLot`). A claim ends
+  when the lease runs out, when it drops its task, and on a config, tool,
+  role or team change or its death; claims aren't saved. With nothing to
+  dig it looks again: regions of up to 64 cells (and single-block mode)
+  every 0.5 s, larger ones up to every 10 s, so regrowing quarry stone or
+  placed blocks are dug again.
 - Farmer: in the box between its corners (one block deeper, two higher)
   harvests ripe crops on farmland and replants the crop kind it last saw on
   each plot, keeping 16 seeds per crop back from deliveries. It never tills.

@@ -558,11 +558,21 @@ export const MONKEY_WORK = {
   failBackoff: [30, 300],
   // Arm swing (ticks) for using things: chests, planting, picking up.
   gestureTicks: 6,
-  // A standing spot it couldn't path to is skipped this long; quarries scan
-  // at most quarryScan cells per think and restart a finished pass after
-  // quarryWrapTicks; farmers rescan their area every farmScanTicks.
-  // Quarries of at most quickQuarryCells cells recheck every think.
-  badSpotTicks: 200, quarryScan: 600, quarryWrapTicks: 200, quickQuarryCells: 64, farmScanTicks: 100,
+  // A standing spot it couldn't path to is skipped this long; a quarry with
+  // nothing to dig looks again after quarryWrapTicks (one of at most
+  // quickQuarryCells cells every think); farmers rescan every farmScanTicks.
+  badSpotTicks: 200, quarryWrapTicks: 200, quickQuarryCells: 64, farmScanTicks: 100,
+  // Quarry monkeys share their areas in lots: world-aligned size x size
+  // squares across the dig face, one block deep (Single blocks: a lot per
+  // block). A monkey claims a lot (only the cells its tool can break) for
+  // leaseTicks, renewed while it digs there. It picks the lot with the
+  // lowest score: walking distance (height counted climbWeight times), plus
+  // layerWeight per layer, plus up to claimPenalty for each other monkey's
+  // claim within claimRange, less onlyMineBonus if the lot holds blocks only
+  // its tool can break, less lastLotBonus for its own last lot. It never
+  // digs a block with another monkey on it or below it within safeBelow.
+  quarryLot: { size: 4, leaseTicks: 200, climbWeight: 2, layerWeight: 8, claimPenalty: 8, claimRange: 6,
+    onlyMineBonus: 10, lastLotBonus: 3, safeBelow: 8 },
   // Farmers keep this many seeds per crop for replanting, lumberjacks this
   // many saplings; with Seeds/Saplings: Discard the rest is deleted.
   // Lumberjacks chop connected wood up to treeRadius from the trunk
