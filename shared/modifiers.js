@@ -71,11 +71,15 @@ const titleCase = (text) => text.replace(/\b\w/g, (c) => c.toUpperCase());
 export function stackName(stack, baseName) {
   if (!stack?.mods?.length) return baseName;
   const id = stack.mods[0].id;
+  // A blueprint's one entry carries its layout's id and name (shared/items.js).
+  if (id === 'blueprint') return `Blueprint: ${stack.mods[0].name ?? 'Untitled'}`;
   return `${MODIFIERS[id]?.name ?? id} ${titleCase(baseName)}`;
 }
 
 // One tooltip line per modifier, e.g. "Keen: -18% attack cooldown".
 export function modLines(stack) {
+  const bp = stack?.mods?.[0]?.id === 'blueprint' ? stack.mods[0] : null;
+  if (bp) return [...(bp.size ? [`${bp.size.join(' × ')} blocks`] : []), ...(bp.tip ? [bp.tip] : [])];
   return (stack?.mods ?? []).slice(0, 1).filter((mod) => MODIFIERS[mod.id])
     .map((mod) => `${MODIFIERS[mod.id].name}: ${MODIFIERS[mod.id].text(MODIFIERS[mod.id].value)}`);
 }

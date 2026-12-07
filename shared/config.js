@@ -797,18 +797,17 @@ export const REINFORCED_WALL = { hardness: 5, breakTime: 6, blastArmor: 6, craft
 // nametagCone (radians) how close to the crosshair they must be.
 export const SPYGLASS = { fov: 18, viewScale: 1.6, nametagRange: 260, nametagCone: 0.06, craftBronze: 2, craftGlass: 1 };
 
-// Guard, lookout and craftsman monkeys, babies and bows. Ranges in blocks.
+// Guard and lookout monkeys, babies and bows. Ranges in blocks.
 //   guard: detection range around itself, how far from its patrol route it
 //     may chase (pursuit), melee reach, and bow range and draw time.
 //   lookout: detection range without and with a spyglass, and how long
 //     before the same target is reported again.
 //   baby: seconds to grow up; babies are smaller and can't work or fight.
 export const MONKEY_DUTY = {
-  maxWaypoints: 8, waypointColor: 0x30d158, postColor: 0x64d2ff, workbenchColor: 0xd9a066,
+  maxWaypoints: 8, waypointColor: 0x30d158, postColor: 0x64d2ff,
   guard: { range: 14, pursuit: 18, meleeReach: 2.4, bowRange: 22, bowDrawSeconds: 1.2,
     arrowSpeed: 24, arrowDamage: 4, patrolPause: 2, arriveDistance: 1.5, retargetTicks: 10 },
   lookout: { range: 40, spyglassRange: 80, cooldownSeconds: 30, scanTicks: 10 },
-  craftsman: { craftTicks: 10, maxSets: 64 },
   baby: { growSeconds: 300, scale: 0.6 },
   // Wild monkeys in the central island's big trees: 0 to max per world (on
   // trunks at least minHeight tall), so team and tiny islands stay the main source.
@@ -984,4 +983,75 @@ export const ANCIENT = {
     frostTicks: 40, wallSeconds: 8, wallLength: 7, wallHeight: 3, hail: 8, hailRadius: 1.6, hailDamage: 4 },
   water: { waveWidth: 14, waveHeight: 3, waveSpeed: 8, waveDamage: 3, wavePush: 1.8, poolRadius: 9, poolPull: 5, poolSeconds: 2,
     poolDamage: 9, bubbleSpeed: 11, bubbleHp: 6, bubbleRise: 1.5, bubbleSeconds: 6 },
+};
+
+// ---- Automation update ----
+
+// New block and item ids (never renumber or reuse). Encoded variants:
+//   wire, plate, daySensor, clock, lamp, monkeySignal and each gate: [off, on]
+//   lever and button: off floor, off walls (facing 0-3), on floor, on walls
+export const AUTOMATION_IDS = {
+  blocks: { wire: 173, lever: 175, button: 185, plate: 195, daySensor: 197, clock: 199, lamp: 201,
+    gateAnd: 203, gateOr: 205, gateXor: 207, gateNot: 209, gateDelay: 211, gateLatch: 213,
+    monkeySignal: 215, assembler: 217, blueprintBench: 218 },
+  items: { blueprint: 345 },
+};
+
+// Signals (server/signals.js, shared/signals.js). Wire networks have
+// unlimited range and update the same tick (one flood fill when wires are
+// added or removed, never per tick); gates answer one tick later (delay
+// gates after their delay), which is what keeps loops from locking up.
+//   buttonTicks: how long a button stays on; clockPulseTicks: how long a
+//   clock's pulse lasts; clockPeriods / delayTicks: the settings right
+//   clicking cycles through (seconds / ticks); barrelFuseSeconds: a powered
+//   explosive barrel's fuse; retrySeconds: how often a door, drawbridge or
+//   other reactor that couldn't follow its power (blocked, moving, out of
+//   steam) tries again; maxGateChangesPerTick: a runaway circuit stalls
+//   (its gates wait a tick) past this many gate changes in one tick.
+export const SIGNALS = {
+  buttonTicks: 20, clockPulseTicks: 5, clockPeriods: [1, 2, 3, 5, 10, 15, 30, 60], defaultClock: 2,
+  delayTicks: [1, 2, 4, 10, 20, 40, 100], defaultDelay: 10, barrelFuseSeconds: 1, retrySeconds: 1,
+  maxGateChangesPerTick: 4096, maxCellsPerTick: 20000,
+  wireColor: 0x6b2a1e, wirePowered: 0xff5a2e, wireEmission: 4, gateEmission: 5, lampEmission: 13,
+  craft: { wirePerCopper: 5, gateCopper: 1, gateStone: 2 },
+};
+
+// Steam Assembler (server/assembler.js): crafts its chosen recipe from the
+// chests touching it into the chest on its output side. Each craft takes
+// craftSeconds and steamPerCraft steam (paid when it starts); it keeps up
+// to steamStorage steam of its own, filling at fillPerSecond.
+export const ASSEMBLER = {
+  craftSeconds: 2, steamPerCraft: 30, steamStorage: 120, fillPerSecond: 40,
+  hardness: 3, breakTime: 1.5, craftBronze: 4, craftPipes: 2,
+};
+
+// Baby cows and Rancher monkeys. A calf is about half size, follows its
+// mother, grows up after growSeconds (wheat takes feedSpeedup of the time
+// left off), drops nothing and can't breed. A Rancher keeps herdSize adults
+// (1..maxHerd) in its pen: it breeds pairs with wheat from its supply and
+// culls the oldest adults past the target with its tool (bare hands do
+// handDamage), putting the drops in its deposit.
+export const COW_BABY = { growSeconds: 300, feedSpeedup: 0.1, scale: 0.5, followDistance: 3 };
+// reach: how close (blocks) it gets to a cow to feed or hit it;
+// settleThinks: thinks in a row the herd must be short (or over) before it
+// breeds (or culls).
+export const RANCHER = { maxHerd: 16, defaultHerd: 4, handDamage: 2, penHeight: 3, wheatFetch: 8, maxPen: 48, reach: 3.5, settleThinks: 3 };
+
+// Operator monkeys: up to maxTargets blocks, each right clicked in turn with
+// a pause of pauseSeconds. tools: the tool slot items it can work with
+// (null: bare hands).
+export const OPERATOR = { maxTargets: 16, pauseSeconds: 1, color: 0xff9f0a };
+
+// Monkey Signal (shared/monkeys.js): a monkey whose home has one beside it
+// only works while it's powered. Switched off, guards still fight anything
+// hostile within alertRange (or whatever hurts them).
+export const MONKEY_SIGNAL = { alertRange: 4 };
+
+// Blueprints (shared/blueprints.js, server/blueprints.js). A blueprint is
+// at most maxSize blocks on each side; saving one at a Blueprint Workbench
+// costs saveCost. Builders place one block per think (MONKEY_WORK.thinkTicks)
+// and look the finished build over again every recheckSeconds.
+export const BLUEPRINT = {
+  maxSize: 32, maxName: 32, maxTip: 160, defaultSize: [5, 4, 5], defaultOffset: [1, 0, 1],
+  recheckSeconds: 5, placeColor: 0x3d8bff, blockedColor: 0xff3b30, builtColor: 0x30d158,
 };

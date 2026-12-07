@@ -5,7 +5,7 @@
 // the inventory screen or a workbench) or 'workbench' (only at a workbench).
 // `id` is what the client sends to craft it.
 
-import { LIGHTING, METALS, FLUID, ELEMENTAL, REINFORCED_WALL, SPYGLASS, EXPLOSIVES, SPIKES, DRAWBRIDGE, FISHING } from './config.js';
+import { LIGHTING, METALS, FLUID, ELEMENTAL, REINFORCED_WALL, SPYGLASS, EXPLOSIVES, SPIKES, DRAWBRIDGE, FISHING, SIGNALS, ASSEMBLER } from './config.js';
 import { BLOCK } from './blocks.js';
 import { ITEM } from './itemIds.js';
 import { creativeItemIds, getItemDef } from './items.js';
@@ -81,7 +81,30 @@ export const RECIPES = [
   { id: 'drawbridge', station: 'workbench', output: BLOCK.DRAWBRIDGE, count: 1,
     inputs: needs([ITEM.BRONZE_INGOT, DRAWBRIDGE.craftBronze], [ITEM.IRON_INGOT, DRAWBRIDGE.craftIron],
       [BLOCK.BRONZE_PIPE, DRAWBRIDGE.craftPipe]) },
+  // Automation: signals, the Steam Assembler and blueprints.
+  { id: 'signal_wire', station: 'workbench', output: BLOCK.SIGNAL_WIRE, count: SIGNALS.craft.wirePerCopper,
+    inputs: needs([ITEM.COPPER_INGOT, 1]) },
+  { id: 'lever', station: 'workbench', output: BLOCK.LEVER, count: 1, inputs: needs([BLOCK.PLANKS, 1], [BLOCK.STONE, 1]) },
+  { id: 'button', station: 'workbench', output: BLOCK.BUTTON, count: 1, inputs: needs([BLOCK.STONE, 1]) },
+  { id: 'pressure_plate', station: 'workbench', output: BLOCK.PRESSURE_PLATE, count: 1, inputs: needs([BLOCK.PLANKS, 2]) },
+  { id: 'day_sensor', station: 'workbench', output: BLOCK.DAY_SENSOR, count: 1,
+    inputs: needs([BLOCK.GLASS, 1], [ITEM.COPPER_INGOT, 1], [BLOCK.PLANKS, 1]) },
+  { id: 'clock', station: 'workbench', output: BLOCK.CLOCK, count: 1,
+    inputs: needs([ITEM.COPPER_INGOT, 1], [BLOCK.GLASS, 1], [BLOCK.STONE, 2]) },
+  { id: 'lamp', station: 'workbench', output: BLOCK.LAMP, count: 1, inputs: needs([BLOCK.GLASS, 1], [BLOCK.TORCH, 1]) },
+  ...[['and', BLOCK.GATE_AND], ['or', BLOCK.GATE_OR], ['xor', BLOCK.GATE_XOR], ['not', BLOCK.GATE_NOT],
+    ['delay', BLOCK.GATE_DELAY], ['latch', BLOCK.GATE_LATCH]].map(([kind, output]) => ({ id: `gate_${kind}`, station: 'workbench',
+    output, count: 1, inputs: needs([ITEM.COPPER_INGOT, SIGNALS.craft.gateCopper], [BLOCK.STONE, SIGNALS.craft.gateStone]) })),
+  { id: 'monkey_signal', station: 'workbench', output: BLOCK.MONKEY_SIGNAL, count: 1,
+    inputs: needs([ITEM.COPPER_INGOT, 1], [BLOCK.PLANKS, 2]) },
+  { id: 'steam_assembler', station: 'workbench', output: BLOCK.STEAM_ASSEMBLER, count: 1,
+    inputs: needs([ITEM.BRONZE_INGOT, ASSEMBLER.craftBronze], [BLOCK.WORKBENCH, 1], [BLOCK.BRONZE_PIPE, ASSEMBLER.craftPipes]) },
+  { id: 'blueprint_bench', station: 'workbench', output: BLOCK.BLUEPRINT_BENCH, count: 1,
+    inputs: needs([BLOCK.WORKBENCH, 1], [BLOCK.GLASS, 2], [ITEM.COPPER_INGOT, 1]) },
 ];
+
+// Saving a blueprint at a Blueprint Workbench costs this (charcoal for ink).
+export const BLUEPRINT_SAVE_COST = needs([BLOCK.PLANKS, 2], [ITEM.CHARCOAL, 1]);
 
 // Server checks creative permission before accepting these ids. The client
 // shows the full catalogue without requiring or consuming any ingredients.

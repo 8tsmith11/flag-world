@@ -11,6 +11,7 @@ import { PUMP_PARTS, BOILER_PARTS, CRUSHER_PARTS, pipeParts, tankFrameParts } fr
 import { FLUID_FACES } from '/shared/fluidFaces.js';
 import { ANVIL_PARTS } from './anvilParts.js';
 import { DEFENSE_SHAPES } from './defenseParts.js';
+import { automationParts } from './signalParts.js';
 
 // Workers load Three from its vendor URL; pages use the import map.
 // Both construct the same mesher, including colors, shapes and illumination.
@@ -387,6 +388,9 @@ export function createChunkMesher(THREE) {
       return turn([{box:[0.5-w/2,0,centerZ-w/2,0.5+w/2,h,centerZ+w/2]},
         {box:[0.5-w, h-hh,centerZ-w,0.5+w,h+hh,centerZ+w],color:0xffe8aa}],wall?blockBase(id).facing:0);
     }
+    // Signal blocks, the Steam Assembler and the Blueprint Workbench (wire links to its neighbours).
+    const auto=automationParts(id,(dx,dy,dz)=>meshBlock(x+dx,y+dy,z+dz));
+    if(auto)return auto;
     if(def.shape==='pipe') {
       return pipeParts(i=>{const [dx,dy,dz]=FLUID_FACES[i];return !!fluidKind(meshBlock(x+dx,y+dy,z+dz));});
     }

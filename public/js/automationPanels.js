@@ -1,0 +1,203 @@
+// Machine screens for the automation blocks, built into a MachineView
+// (machinePanels.js): the Steam Assembler (choose a recipe and the output
+// side) and the Blueprint Workbench (the selection box, name, tip and
+// "clear empty space", Save, the Library tab and, in creative, Save to
+// Library). Controls go out through the view's sendAction.
+import { BLOCK } from '/shared/blocks.js';
+import { getItemDef } from '/shared/items.js';
+import { RECIPES, BLUEPRINT_SAVE_COST } from '/shared/recipes.js';
+import { ASSEMBLER, BLUEPRINT } from '/shared/config.js';
+import { itemIcon } from './itemIcon.js';
+
+const name = (item) => getItemDef(item).name;
+// FLUID_FACES order (server/assembler.js SIDE_NAMES).
+const SIDES = ['West', 'East', 'Below', 'Above', 'North', 'South'];
+
+function el(tag, className, text = null) {
+  const e = document.createElement(tag);
+  if (className) e.className = className;
+  if (text !== null) e.textContent = text;
+  return e;
+}
+function button(label, onClick, className = '', title = '') {
+  const b = el('button', className, label);
+  b.type = 'button'; b.addEventListener('click', onClick);
+  if (title) b.title = title;
+  return b;
+}
+function chips(list) {
+  const span = el('span', 'machine-recipe-part');
+  list.forEach(({ item, count }, i) => {
+    if (i) span.append(el('span', 'machine-plus', '+'));
+    const chip = el('span', 'machine-chip');
+    chip.append(itemIcon(item), el('span', 'machine-chip-count', `${count}`));
+    chip.title = name(item);
+    span.append(chip);
+  });
+  return span;
+}
+const costText = (cost) => cost.map(({ item, count }) => `${count} ${name(item)}`).join(', ');
+function head(mv, block, title) {
+  const h = el('div', 'machine-head');
+  const icon = el('div', 'machine-icon'); icon.append(itemIcon(block));
+  mv.status = el('span', 'machine-status');
+  h.append(icon, el('h2', '', title), mv.status);
+  mv.root.append(h);
+}
+function setStatus(mv, status) {
+  mv.status.textContent = status ?? '';
+  mv.status.className = `machine-status ${/^Operating/.test(status ?? '') ? 'ok' : /^Choose/.test(status ?? '') ? 'idle' : 'warn'}`;
+}
+
+export function buildAssembler(mv) {
+  head(mv, BLOCK.STEAM_ASSEMBLER, 'Steam Assembler');
+  mv.root.append(el('p', 'machine-about', 'Crafts the recipe you choose, again and again, from the chests touching it into the chest on its output side. '
+    + `Each craft takes ${ASSEMBLER.craftSeconds} s and ${ASSEMBLER.steamPerCraft} steam. It runs on its own: signals don't affect it.`));
+  const chosen = el('ul', 'machine-recipes');
+  mv.root.append(el('h3', '', 'Recipe'), chosen);
+  const search = el('input', 'assembler-search');
+  search.placeholder = 'Search recipes…';
+  const list = el('div', 'assembler-recipes');
+  const recipes = RECIPES.filter((r) => !r.creative);
+  const render = () => {
+    const q = search.value.trim().toLowerCase();
+    list.replaceChildren(...recipes.filter((r) => !q || name(r.output).toLowerCase().includes(q)).map((r) => {
+      const b = button('', () => mv.sendAction('recipe', r.id), 'assembler-recipe', `${name(r.output)}${r.count > 1 ? ` ×${r.count}` : ''}`);
+      b.append(itemIcon(r.output));
+      b.classList.toggle('selected', mv.view?.recipe === r.id);
+      return b;
+    }));
+  };
+  search.addEventListener('input', render);
+  search.addEventListener('keydown', (e) => e.stopPropagation());
+  mv.root.append(search, list);
+  const sides = el('div', 'drawbridge-row');
+  const sideButtons = SIDES.map((label, i) => button(label, () => mv.sendAction('output', i), 'drawbridge-dir',
+    `Put what it makes into the chest ${i === 2 ? 'below' : i === 3 ? 'above' : `to its ${label.toLowerCase()}`}`));
+  sides.append(el('span', '', 'Output chest'), ...sideButtons);
+  mv.root.append(sides);
+  const progress = el('div', 'machine-progress'); progress.append(el('div', 'fill'));
+  const gauges = el('div', 'machine-gauges'), extra = el('p', 'machine-extra'), message = el('p', 'quest-message', '');
+  mv.root.append(progress, gauges, extra, message,
+    el('p', 'machine-needs', 'Ingredients only come from chests touching it (not the output chest). Pipe steam into it from a boiler.'));
+  mv.custom = (view) => {
+    mv.view = view;
+    setStatus(mv, view.status);
+    const r = recipes.find((x) => x.id === view.recipe);
+    chosen.replaceChildren(...(r ? [(() => {
+      const li = el('li', 'machine-recipe');
+      li.append(chips(r.inputs), el('span', 'machine-arrow', '→'), chips([{ item: r.output, count: r.count }]));
+      return li;
+    })()] : [el('li', 'machine-note', 'No recipe chosen')]));
+    sideButtons.forEach((b, i) => b.classList.toggle('selected', view.output === i));
+    progress.firstChild.style.width = `${(view.progress ?? 0) * 100}%`;
+    const g = el('div', 'machine-gauge'), bar = el('div', 'machine-gauge-bar'), fill = el('div', 'fill');
+    fill.style.width = `${Math.min(100, (view.steamStored ?? 0) / (view.steamStorage || 1) * 100)}%`; fill.style.background = '#d8dde2';
+    bar.append(fill);
+    g.append(el('span', '', `Steam stored: ${Math.floor(view.steamStored ?? 0)} / ${view.steamStorage} (${view.steamPerCraft} a craft)`), bar);
+    gauges.replaceChildren(g);
+    extra.textContent = view.made ? `Crafted here so far: ${view.made}` : '';
+    message.textContent = view.message ?? '';
+    render();
+  };
+  mv.custom({ recipe: null, output: null, progress: 0, steamStored: 0, steamStorage: ASSEMBLER.steamStorage,
+    steamPerCraft: ASSEMBLER.steamPerCraft, made: 0, status: '' });
+}
+
+// The workbench's selection box in the world, for the outline (main.js).
+export function benchBox(view, at) {
+  if (!view?.size || !at) return null;
+  const [ox, oy, oz] = view.offset, [sx, sy, sz] = view.size;
+  return { x0: at.x + ox, y0: at.y + oy, z0: at.z + oz, x1: at.x + ox + sx - 1, y1: at.y + oy + sy - 1, z1: at.z + oz + sz - 1 };
+}
+
+export function buildBlueprintBench(mv) {
+  head(mv, BLOCK.BLUEPRINT_BENCH, 'Blueprint Workbench');
+  const tabs = el('div', 'drawbridge-row');
+  const saveTab = el('div', 'blueprint-tab'), libraryTab = el('div', 'blueprint-tab');
+  const tabButtons = [['Save', saveTab], ['Library', libraryTab]].map(([label, panel]) => button(label, () => {
+    for (const [b, p] of tabButtons) { b.classList.toggle('selected', p === panel); p.hidden = p !== panel; }
+  }, 'drawbridge-dir'));
+  tabButtons.forEach((b, i) => { tabButtons[i] = [b, i ? libraryTab : saveTab]; });
+  tabs.append(...tabButtons.map(([b]) => b));
+  mv.root.append(tabs, saveTab, libraryTab);
+  libraryTab.hidden = true; tabButtons[0][0].classList.add('selected');
+
+  // ---- Save ----
+  saveTab.append(el('p', 'machine-about', 'Saves the blocks inside the blue box as a Blueprint item. The box is placed from this workbench: '
+    + `move it with Offset and size it (up to ${BLUEPRINT.maxSize} on each side).`));
+  const send = (offset, size) => mv.sendAction('box', { offset, size });
+  const axisRow = (label, key, tip) => {
+    const row = el('div', 'drawbridge-row'), values = [];
+    row.title = tip;
+    row.append(el('span', 'blueprint-label', label));
+    ['X', 'Y', 'Z'].forEach((axis, i) => {
+      const value = el('span', 'drawbridge-length', '');
+      const change = (d) => {
+        const v = mv.view; if (!v) return;
+        const next = [...v[key]]; next[i] += d;
+        if (key === 'size') next[i] = Math.max(1, Math.min(BLUEPRINT.maxSize, next[i]));
+        send(key === 'offset' ? next : v.offset, key === 'size' ? next : v.size);
+      };
+      row.append(el('span', '', axis), button('−', () => change(-1)), value, button('+', () => change(1)));
+      values.push(value);
+    });
+    return { row, values };
+  };
+  const offset = axisRow('Offset', 'offset', 'Where the box\'s lowest corner is, counted from this workbench (X east, Y up, Z south).');
+  const size = axisRow('Size', 'size', 'How many blocks the box spans along each axis.');
+  const nameInput = el('input', 'blueprint-name'); nameInput.maxLength = BLUEPRINT.maxName; nameInput.placeholder = 'Name';
+  const tipInput = el('textarea', 'blueprint-tip'); tipInput.maxLength = BLUEPRINT.maxTip; tipInput.rows = 2;
+  tipInput.placeholder = 'Tooltip (optional): what it is for, which monkeys to give it…';
+  for (const [input, action] of [[nameInput, 'name'], [tipInput, 'tip']]) {
+    input.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter' && input === nameInput) input.blur(); });
+    input.addEventListener('change', () => mv.sendAction(action, input.value));
+  }
+  const clearLabel = el('label', 'blueprint-clear'), clear = el('input');
+  clear.type = 'checkbox';
+  clear.addEventListener('change', () => mv.sendAction('clear', clear.checked));
+  clearLabel.title = 'A Builder with a hammer breaks anything inside the box that isn\'t part of the design (empty space stays empty).';
+  clearLabel.append(clear, el('span', '', ' Clear empty space'));
+  const saveButton = button(`Save · ${costText(BLUEPRINT_SAVE_COST)}`, () => mv.sendAction('save'), 'drawbridge-go');
+  const libraryButton = button('Save to Library', () => mv.sendAction('library'), 'drawbridge-go',
+    'Creative: write this selection, name and tooltip into the built-in library (server/blueprintLibrary.json)');
+  const message = el('p', 'quest-message', '');
+  const actions = el('div', 'drawbridge-row'); actions.append(saveButton, libraryButton);
+  saveTab.append(offset.row, size.row, nameInput, tipInput, clearLabel, actions, message);
+
+  // ---- Library ----
+  libraryTab.append(el('p', 'machine-about', 'Ready-made blueprints. Hover one to see what it is for.'));
+  const library = el('ul', 'machine-recipes blueprint-library');
+  library.style.maxHeight = '18em';
+  libraryTab.append(library);
+  let libraryKey = '';
+
+  mv.custom = (view) => {
+    mv.view = view;
+    mv.benchView = view;
+    setStatus(mv, '');
+    view.offset.forEach((v, i) => { offset.values[i].textContent = `${v}`; });
+    view.size.forEach((v, i) => { size.values[i].textContent = `${v}`; });
+    if (document.activeElement !== nameInput) nameInput.value = view.name ?? '';
+    if (document.activeElement !== tipInput) tipInput.value = view.tip ?? '';
+    clear.checked = !!view.clear;
+    libraryButton.hidden = !mv.isCreative?.();
+    message.textContent = view.message ?? '';
+    const key = JSON.stringify(view.library ?? []);
+    if (key !== libraryKey) {
+      libraryKey = key;
+      library.replaceChildren(...(view.library ?? []).map((bp) => {
+        const li = el('li', 'machine-recipe blueprint-entry');
+        li.title = bp.tip || bp.name;
+        const info = el('div', 'blueprint-info');
+        info.append(el('strong', '', bp.name), el('span', 'machine-note', ` ${bp.size.join('×')}`),
+          el('div', 'machine-note', bp.tip ?? ''),
+          el('div', 'machine-note', `Builds with: ${bp.materials.map(({ item, count }) => `${count} ${name(item)}`).join(', ')}`));
+        li.append(info, chips(bp.cost), button('Make', () => mv.sendAction('craft', bp.key), 'drawbridge-go', `Costs ${costText(bp.cost)}`));
+        return li;
+      }));
+      if (!library.children.length) library.append(el('li', 'machine-note', 'The library is empty.'));
+    }
+  };
+  mv.custom({ offset: [...BLUEPRINT.defaultOffset], size: [...BLUEPRINT.defaultSize], name: '', tip: '', clear: false, library: [] });
+}

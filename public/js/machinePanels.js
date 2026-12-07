@@ -16,6 +16,7 @@ import { SMELTING, CRUSHING, FUEL } from '/shared/recipes.js';
 import { METALS, FLUID, SMELT_TIME, ELEMENTAL, MERCHANT, DRAWBRIDGE } from '/shared/config.js';
 import { METAL_FORMS, buyList } from '/shared/merchant.js';
 import { renderStack, itemIcon } from './itemIcon.js';
+import { buildAssembler, buildBlueprintBench } from './automationPanels.js';
 
 const name = (item) => getItemDef(item).name;
 const fuelText = () => Object.entries(FUEL).map(([item, n]) => `${name(Number(item))} (${n})`).join(', ');
@@ -147,6 +148,9 @@ export class MachineView {
     this.kind = kind;
     this.cells = [];
     this.root.replaceChildren();
+    this.custom = null; this.benchView = null;
+    if (kind === 'assembler') return buildAssembler(this);
+    if (kind === 'blueprintBench') return buildBlueprintBench(this);
     if (kind === 'depot') return this.buildDepot();
     if (kind === 'drawbridge') return this.buildDrawbridge();
     const m = MACHINES[kind];
@@ -306,6 +310,7 @@ export class MachineView {
   }
 
   setView(view) {
+    if (this.custom) { this.custom(view); return; }
     if (this.kind === 'drawbridge') {
       this.cells.forEach((cell, i) => {
         renderStack(cell, view.slots?.[i] ?? null);
@@ -353,4 +358,4 @@ export class MachineView {
   }
 }
 
-export const MACHINE_KINDS = [...Object.keys(MACHINES), 'depot', 'drawbridge'];
+export const MACHINE_KINDS = [...Object.keys(MACHINES), 'depot', 'drawbridge', 'assembler', 'blueprintBench'];

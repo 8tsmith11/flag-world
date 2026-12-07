@@ -1,4 +1,4 @@
-// Full-match checks for guard, lookout and craftsman monkeys, bows on
+// Full-match checks for guard and lookout monkeys, old Craftsmen, bows on
 // monkeys, Collect drops, destination slot choices and the alloy furnace's
 // mixed ingredients. Everything happens on a flat platform built in the sky
 // of a small world (seed 2).
@@ -129,43 +129,13 @@ const container = (p, c, id) => { world.setBlock(p.x, Y + 1, p.z, id); world.til
   place(at(44, 44), enemy);
 }
 
-// ---- Craftsman: capacity, unstackable outputs, waits when full ----
+// ---- Craftsman (removed): a saved Craftsman loads as an Idle monkey ----
 {
-  const src = container(at(15, 2), new Chest(), BLOCK.CHEST);
-  const dst = container(at(18, 2), new Chest(), BLOCK.CHEST);
-  world.setBlock(ox + 16, Y + 1, oz + 5, BLOCK.WORKBENCH);
-  const bench = { x: ox + 16, y: Y + 1, z: oz + 5 };
-  const source = world.tileEntities.get(`${src.x},${src.y},${src.z}`), dest = world.tileEntities.get(`${dst.x},${dst.y},${dst.z}`);
-  // Iron swords: 2 iron + 1 wood each, unstackable. 9 slots: each set takes
-  // ingredient room until crafted, each sword a slot.
-  source.slots[0] = { item: ITEM.IRON_INGOT, count: 64 };
-  source.slots[1] = { item: BLOCK.WOOD, count: 64 };
-  const c = monkey(16, 3, { role: 'craftsman', sources: [src], dests: [dst], workbench: bench, recipe: 'iron_sword' });
-  // What it plans to take must fit and finish.
-  const k = game.monkeys.craftSets(c, getRecipe('iron_sword'), new Map([[ITEM.IRON_INGOT, 64], [BLOCK.WOOD, 64]]));
-  assert.ok(k >= 1 && k <= 9, `craftsman planned ${k} sets`);
-  assert.ok(game.monkeys.craftPlanFits(c, getRecipe('iron_sword'), k) && !game.monkeys.craftPlanFits(c, getRecipe('iron_sword'), k + 1));
-  const swords = () => dest.slots.filter((s) => s?.item === ITEM.IRON_SWORD).length;
-  assert.ok(run(TICK_RATE * 80, () => swords() >= k + 1), `craftsman delivered ${swords()} swords`);
-  assert.ok(c.inventory.slots.every((s) => !s || s.item !== ITEM.IRON_SWORD || true));
-  // Totals are conserved: iron + 2 per sword made = 64.
-  const ironLeft = source.slots.reduce((n, s) => n + (s?.item === ITEM.IRON_INGOT ? s.count : 0), 0)
-    + c.inventory.slots.reduce((n, s) => n + (s?.item === ITEM.IRON_INGOT ? s.count : 0), 0);
-  const made = swords() + c.inventory.slots.filter((s) => s?.item === ITEM.IRON_SWORD).length;
-  assert.equal(ironLeft + made * 2, 64, 'iron went missing or appeared');
-  // Destination full: it waits, holding what it has, and says so.
-  dest.slots.fill({ item: BLOCK.DIRT, count: 64 }); dest.slots = dest.slots.map((s) => ({ ...s }));
-  run(TICK_RATE * 30);
-  assert.match(c.status, /full/i, `craftsman status with a full destination: ${c.status}`);
-  assert.ok(c.inventory.slots.filter(Boolean).length <= 9);
-  // Multi-output recipe (planks: 4 per wood): never overfills.
-  dest.slots.fill(null);
-  game.monkeys.applyConfig(c, { ...c.config, recipe: 'planks' });
-  source.slots[1] = { item: BLOCK.WOOD, count: 64 }; source.slots[2] = { item: BLOCK.WOOD, count: 64 };
-  const kp = game.monkeys.craftSets(c, getRecipe('planks'), new Map([[BLOCK.WOOD, 128]]));
-  assert.ok(kp >= 1 && game.monkeys.craftPlanFits(c, getRecipe('planks'), kp), 'planks plan does not fit');
-  assert.ok(run(TICK_RATE * 60, () => dest.slots.some((s) => s?.item === BLOCK.PLANKS)), 'craftsman made no planks');
-  game.npcs.delete(c.id);
+  const saved = { ...defaultMonkeyConfig(), role: 'craftsman', workbench: at(16, 5), recipe: 'iron_sword', sources: [at(15, 2)] };
+  const config = game.monkeys.parseConfig(saved);
+  assert.ok(config, 'a saved Craftsman configuration was rejected');
+  assert.equal(config.role, 'idle', 'a saved Craftsman did not become Idle');
+  assert.equal(config.sources.length, 1, 'its selections were lost');
 }
 
 // ---- Collect drops off: the quarry leaves its blocks on the ground ----
@@ -279,5 +249,5 @@ const container = (p, c, id) => { world.setBlock(p.x, Y + 1, p.z, id); world.til
 
 console.log('OK: guard patrol, melee and pursuit, bow guard with line of sight, lookout reports and spyglass names,',
   'every weapon in the tool slot, armed workers fight back, unkillable Wise Monkey on an unbreakable throne,',
-  'craftsman capacity and waiting, collect drops off, fuel/input destination slots, mixed alloy forms');
+  'old Craftsmen load as Idle, collect drops off, fuel/input destination slots, mixed alloy forms');
 process.exit(0);

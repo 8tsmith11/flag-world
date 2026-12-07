@@ -2,6 +2,9 @@
 // screen, then on WELCOME builds the local world from the server's seed and
 // runs fixed-rate input ticks and a per-frame render loop.
 
+import { signalInfo } from '/shared/signals.js';
+import { benchBox } from './automationPanels.js';
+import { GhostBlocks } from './render/ghostBlocks.js';
 import {
   TICK_DT, TICK_RATE, PLAYER_EYE_HEIGHT, REACH_DISTANCE, RESPAWN_DELAY,
   BOW_COOLDOWN, DAY_LENGTH, HOTBAR_SIZE,
@@ -145,6 +148,7 @@ document.addEventListener('pointerdown', () => sounds.unlock());
 const flags = new FlagRenderer(scene, entities);
 const highlight = new BlockHighlight(scene);
 const selectionOutlines = new SelectionOutlines(scene);
+const ghostBlocks = new GhostBlocks(scene);
 const freeCamera = new FreeCamera();
 // The access key from the shared link (online play) goes with the connection.
 const accessKey = new URLSearchParams(location.search).get('key');
@@ -429,6 +433,8 @@ function stationKind(id) {
   if (['tank','boiler','crusher'].includes(fluidKind(id))) return fluidKind(id);
   if (id === BLOCK.MERCHANT_DEPOT) return 'depot';
   if (id === BLOCK.DRAWBRIDGE) return 'drawbridge';
+  if (id === BLOCK.STEAM_ASSEMBLER) return 'assembler';
+  if (id === BLOCK.BLUEPRINT_BENCH) return 'blueprintBench';
   return null;
 }
 
@@ -1150,7 +1156,10 @@ function frame(now) {
     }
     // Right click on a door opens or closes it instead of placing.
     const tilling = getItemDef(heldItem()).tool === 'hoe' && (target?.id === BLOCK.GRASS || target?.id === BLOCK.DIRT);
-    const useTarget = controls.place && target && (changingFace || tilling || isMatureCrop(target.id) || (!placingWhileCrouched && isDoor(target.id))
+    // Levers, buttons, clocks and delay gates are used (switched or set) too.
+    const signalUse = ['lever', 'button', 'clock', 'delay'].includes(signalInfo(target?.id)?.kind);
+    const useTarget = controls.place && target && (changingFace || tilling || isMatureCrop(target.id)
+      || (!placingWhileCrouched && (isDoor(target.id) || signalUse))
       || (getItemDef(heldItem()).tool === 'lighter' && !!getBlockDef(target.id).ignite)
       || ((target.id === BLOCK.WATER || target.id === BLOCK.LAVA) && heldItem() === ITEM.EMPTY_BUCKET));
     controls.use = useTarget ? { x: target.x, y: target.y, z: target.z,
@@ -1192,8 +1201,12 @@ function frame(now) {
   const pipeFace=pipeFaces ? chosenPipeFace(world,target.x,target.y,target.z,dir,fluidKind) : -1;
   const pipeMode=pipeFace>=0 ? pipeFaces[pipeFace] : undefined;
   // While selecting blocks, and while a Fisherman's screen is open (its cast arrow).
+  // The Blueprint Workbench's selection box while its screen is open.
+  const bench = inventoryScreen.open && inventoryScreen.mode === 'blueprintBench' ? benchBox(inventoryScreen.machine.benchView, inventoryScreen.at) : null;
   selectionOutlines.update(ancientScreen.picking ? ancientScreen.outlines()
-    : monkeyScreen.picking || (monkeyScreen.open && monkeyScreen.draft?.role === 'fisherman') ? monkeyScreen.outlines() : null);
+    : monkeyScreen.picking || (monkeyScreen.open && ['fisherman', 'builder', 'rancher'].includes(monkeyScreen.draft?.role)) ? monkeyScreen.outlines()
+      : bench ? [{ box: bench, color: 0x3d8bff, solid: true }] : null);
+  ghostBlocks.update(monkeyScreen.open || monkeyScreen.picking ? monkeyScreen.ghosts(world) : null);
   pipeModeHint.hidden=!(playing&&pipeMode!==undefined);
   if(!pipeModeHint.hidden)pipeModeHint.textContent=`${getBlockDef(world.getBlock(target.x+FLUID_FACES[pipeFace][0],target.y+FLUID_FACES[pipeFace][1],target.z+FLUID_FACES[pipeFace][2])).name.toUpperCase()} CONNECTION: ${pipeMode===1?'INPUT':pipeMode===2?'OUTPUT':'AUTOMATIC'} · Shift + Right-click`;
   // Looking away (or the block breaking) resets progress, as on the server.

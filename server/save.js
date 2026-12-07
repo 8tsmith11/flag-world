@@ -4,7 +4,7 @@
 // same terrain) plus everything that changed since: block edits, container
 // contents, pipes and tanks, turrets, players and their inventories, flags,
 // working monkeys, NPCs, cows, dragons, Crawlers, Void Eels, dropped items,
-// the clock, goblin construction progress, the living goblins in their slots
+// the clock, signal settings, saved blueprints, goblin construction progress, the living goblins in their slots
 // and what the goblins lost for good, each team's Merchant Depot, baby monkey
 // purchases and merchant stock, and quest book progress. Only arrows in flight aren't kept.
 //
@@ -65,7 +65,8 @@ export function serializeGame(game) {
     npcs: [...game.npcs.values()].filter(n => n.npc !== 'workMonkey' && n.npc !== 'skyMerchant' && !n.illusion).map(n => ({
       npc: n.npc, team: n.team, x: n.state.x, y: n.state.y, z: n.state.z, hp: n.hp, home: n.home })),
     npcKinds: [...new Set([...game.npcs.values()].map(n => n.npc))],
-    cows: [...game.cows.values()].map(c => ({ x: c.state.x, y: c.state.y, z: c.state.z, hp: c.hp, herd: c.herd.id })),
+    cows: [...game.cows.values()].map(c => ({ x: c.state.x, y: c.state.y, z: c.state.z, hp: c.hp, herd: c.herd.id,
+      age: Math.max(0, game.tick - (c.born ?? game.tick)), ...(c.baby ? { growIn: Math.max(1, c.growAt - game.tick) } : {}) })),
     dragons: [...game.dragons.values()].map(d => ({ x: d.state.x, y: d.state.y, z: d.state.z, hp: d.hp,
       home: d.home, homeIsland: { x: d.homeIsland.x, z: d.homeIsland.z, radius: d.homeIsland.radius }, leashRadius: d.leashRadius })),
     crawlers: [...game.mobs.values()].filter(m => m.type === 'crawler').map(m => ({ x: m.state.x, y: m.state.y, z: m.state.z, hp: m.hp, home: m.home })),
@@ -80,6 +81,8 @@ export function serializeGame(game) {
     teamProgress: game.teamProgress?.save() ?? [],
     explosives: game.explosives?.save() ?? null,
     spikes: game.spikes?.save() ?? [],
+    signals: game.signals?.save() ?? null,
+    blueprints: game.blueprints?.save() ?? null,
   };
 }
 

@@ -1,0 +1,156 @@
+{
+ "blueprints": [
+  {
+   "key": "turret-wall-segment",
+   "name": "Turret Wall Segment",
+   "tip": "A stone brick wall with an arrow turret on top. Line several up; a Guard monkey patrolling behind them helps.",
+   "clear": false,
+   "size": [
+    7,
+    5,
+    2
+   ],
+   "cost": [
+    {
+     "item": 9,
+     "count": 2
+    },
+    {
+     "item": 305,
+     "count": 1
+    },
+    {
+     "item": 311,
+     "count": 1
+    }
+   ],
+   "blocks": "MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExADEAMQAxAAAATgAAAA=="
+  },
+  {
+   "key": "watchtower",
+   "name": "Watchtower",
+   "tip": "A tall lookout tower with a ladder inside. Post a Lookout monkey on top (with a spyglass to name who it sees).",
+   "clear": false,
+   "size": [
+    5,
+    10,
+    5
+   ],
+   "cost": [
+    {
+     "item": 9,
+     "count": 2
+    },
+    {
+     "item": 305,
+     "count": 1
+    },
+    {
+     "item": 121,
+     "count": 1
+    }
+   ],
+   "blocks": "BwkJCQcJAAoACQkAAAAJCQAAAAkHCRAJBwcJCQkHCQAKAAkJAAAACQkAAAAJBwkYCQcHCQkJBwkACgAJCQAAAAkJAAAACQcJCQkHBwkJCQcJAAoACQkAAAAJCQAAAAkHCQkJBwcJCQkHCQAKAAkJAAAACQkAAAAJBwkJCQcHCQkJBwkACgAJCQAAAAkJAAAACQcJCQkHBwkJCQcJAAoACQkAAAAJCQAAAAkHCQkJBwcJCQkHCQAKAAkJAAAACQkAAAAJBwkJCQcJCQkJCQkJCgkJCQkJCQkJCQkJCQkJCQkJCQlUCQkJAAAACQkAAAAJCQAAAAkJCVQJCQ=="
+  },
+  {
+   "key": "auto-wheat-farm",
+   "name": "Auto Wheat Farm",
+   "tip": "Farmland planted with wheat. Pour water in the middle, then give a Farmer monkey the area (corner to corner) and a chest to deliver to.",
+   "clear": false,
+   "size": [
+    9,
+    2,
+    9
+   ],
+   "cost": [
+    {
+     "item": 9,
+     "count": 2
+    },
+    {
+     "item": 305,
+     "count": 1
+    },
+    {
+     "item": 324,
+     "count": 2
+    }
+   ],
+   "blocks": "CQkJCQkJCQkJCZeXl5eXl5cJCZeXl5eXl5cJCZeXl5eXl5cJCZeXlwCXl5cJCZeXl5eXl5cJCZeXl5eXl5cJCZeXl5eXl5cJCQkJCQkJCQkJVAAAAAAAAABUAJiYmJiYmJgAAJiYmJiYmJgAAJiYmJiYmJgAAJiYmACYmJgAAJiYmJiYmJgAAJiYmJiYmJgAAJiYmJiYmJgAVAAAAAAAAABU"
+  },
+  {
+   "key": "cow-ranch-pen",
+   "name": "Cow Ranch Pen",
+   "tip": "A walled pen for a herd. Lead cows in with wheat, then give a Rancher monkey the pen's corners, a wheat supply chest and a deposit chest.",
+   "clear": false,
+   "size": [
+    9,
+    3,
+    9
+   ],
+   "cost": [
+    {
+     "item": 9,
+     "count": 2
+    },
+    {
+     "item": 305,
+     "count": 1
+    },
+    {
+     "item": 325,
+     "count": 2
+    }
+   ],
+   "blocks": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICCQkJCQkJCQkJCQAAAAAAAAAJCQAAAAAAAAAJCQAAAAAAAAAJCQAAAAAAAAAJCQAAAAAAAAAJCQAAAAAAAAAJCQAAAAAAAAAJCQkJCRAJCQkJVAkJCQkJCQlUCQAAAAAAAAAJCQAAAAAAAAAJCQAAAAAAAAAJCQAAAAAAAAAJCQAAAAAAAAAJCQAAAAAAAAAJCQAAAAAAAAAJVAkJCRgJCQlU"
+  },
+  {
+   "key": "gatehouse",
+   "name": "Gatehouse",
+   "tip": "A stone gate whose door opens while the lever inside is on. An Operator monkey with the lever as its target can work it, or wire it to a clock or pressure plate.",
+   "clear": false,
+   "size": [
+    7,
+    6,
+    3
+   ],
+   "cost": [
+    {
+     "item": 9,
+     "count": 2
+    },
+    {
+     "item": 305,
+     "count": 1
+    },
+    {
+     "item": 311,
+     "count": 1
+    }
+   ],
+   "blocks": "MTExMTExMTExMa2trTExMTExMa0xAAAAAAAAADExMQ4xMTEAAAAAALAAAAAAAAAAADExMRYxMTEAAAAAAAAAAAAAAAAAADExMTExMTEAAFUAVQAAAAAAAAAAADExMTExMTEAAAAAAAAAAAAAAAAAAAAxADEAMQAAAAAAAAAA"
+  },
+  {
+   "key": "bridge",
+   "name": "Bridge",
+   "tip": "A railed plank bridge 16 blocks long. Place it from an island's edge; a Builder monkey lays it out plank by plank.",
+   "clear": false,
+   "size": [
+    3,
+    2,
+    16
+   ],
+   "cost": [
+    {
+     "item": 9,
+     "count": 2
+    },
+    {
+     "item": 305,
+     "count": 1
+    }
+   ],
+   "blocks": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJBwAHCQAJCQAJCQAJCQAJBwAHCQAJCQAJCQAJCQAJBwAHCQAJCQAJCQAJCQAJBwAH"
+  }
+ ]
+}

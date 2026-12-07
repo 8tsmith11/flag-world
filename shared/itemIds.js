@@ -1,7 +1,7 @@
 // Ids of items that aren't blocks (256 and up; 0-255 are the blocks). Kept
 // apart from items.js so blocks.js can name them without a circular import.
 // Never renumber.
-import { METALS, FLUID, ELEMENTAL, COMMERCE_IDS, EXPLOSIVES_IDS, FISHING_IDS, ANCIENT } from './config.js';
+import { METALS, FLUID, ELEMENTAL, COMMERCE_IDS, EXPLOSIVES_IDS, FISHING_IDS, ANCIENT, AUTOMATION_IDS } from './config.js';
 
 export const ITEM = {
   WOOD_HAMMER: 256,
@@ -96,4 +96,6 @@ export const ITEM = {
   VOID_FISH: FISHING_IDS.items.voidFish,
   LOOT_CRATE: FISHING_IDS.items.lootCrate,
   IRONBOUND_CRATE: FISHING_IDS.items.ironboundCrate,
+  // Automation update (AUTOMATION_IDS in config.js): a saved structure.
+  BLUEPRINT: AUTOMATION_IDS.items.blueprint,
 };

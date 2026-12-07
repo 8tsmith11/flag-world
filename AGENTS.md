@@ -157,7 +157,8 @@ including the host, plays by opening `http://<host-ip>:3000`.
   offers) is a small daily rotation, one of each (`offersFor`, `rareOffers`).
   Starter (team) island chests hold no iron (`noIron` in `shared/loot.js`).
 - Monkeys: roles in `shared/monkeys.js`; guard and lookout logic in
-  `server/monkeyGuard.js`; craftsman, Collect drops (`config.collect`),
+  `server/monkeyGuard.js`; operator, rancher, builder and the Monkey Signal
+  switch in `server/monkeyAutomation.js` (mixed into `MonkeyWorkers`); Collect drops (`config.collect`),
   Seeds/Saplings Deliver or Discard (`config.surplus`), destination slots
   (`config.destSlots`, `SLOT_OPTIONS`) and courier/collector destination item
   lists (`config.destFilters`, `routes`) in `server/monkeyWorkers.js`. New
@@ -194,7 +195,7 @@ including the host, plays by opening `http://<host-ip>:3000`.
   `node scripts/monkey-duty-check.js`, `node scripts/monkey-work-check.js`,
   `node scripts/quest-check.js`,
   `node scripts/explosives-check.js`, `node scripts/drawbridge-check.js`,
-  `node scripts/ancient-check.js`, plus `npm run check`.
+  `node scripts/ancient-check.js`, `node scripts/automation-check.js`, plus `npm run check`.
 - Ancient Monkeys: per-element data in `shared/ancients.js` (one duel arena
   each, `world.ancientArenas`); system in `server/ancients.js`, fighting in
   `server/ancientBoss.js`, tuning in `ANCIENT`. Rules in PROTOCOL.md.
@@ -205,6 +206,55 @@ including the host, plays by opening `http://<host-ip>:3000`.
     it is unclaimed (at its seat, in its default starting mode) or, once
     claimed, by the team that claimed it. (This reverses the earlier "no
     quests" decision for Ancients.)
+
+## Automation: signals, Steam Assembler, blueprints
+
+- Signals: block kinds and their id encoding in `shared/signals.js` (the
+  on/off state and lever/button attachment live in the block id, so state
+  changes are ordinary block changes), simulation in `server/signals.js`
+  (`game.signals`), tuning `SIGNALS`, ids `AUTOMATION_IDS` (blocks 173-218).
+  Wire networks are flood-filled only when wire (or a signal block beside
+  it) comes or goes, never per tick, so range is unlimited and updates are
+  the same tick; no Signal Extender exists. Gates answer a tick later (that
+  step is what keeps loops from locking up; `maxGateChangesPerTick` caps a
+  runaway). Ordinary blocks never relay; gates output only from top and
+  bottom. Reactors (doors, drawbridges via `Drawbridge.command`, barrels via
+  `Explosives.ignite`, lamps, Monkey Signals) act on power edges and retry
+  when blocked; anything new that reacts to power goes in
+  `SignalSystem.evaluate`. Reinforced doors and drawbridges only count
+  signal blocks of their own team (`signals.placed`). Settings (clock
+  periods, delays, latches, teams) are `signals.save()`d.
+  Planned, not built yet (don't implement until asked):
+  - Powered blocks, like Minecraft: a lever or button on the side or top
+    of a block powers that block, and wire touching the block (on any
+    face) turns on, so a lever on a wall drives wire on the wall's other
+    side. Today a source only powers what it directly touches, and
+    ordinary blocks never relay.
+- Steam Assembler (`server/assembler.js`, `ASSEMBLER`): a slotless
+  container and steam machine (fluid kind `assembler`, ticked by
+  `FluidSystem.tick` like the drawbridge). Chests touching it are its
+  inputs, the chest on its chosen side its output; it uses the ordinary
+  recipes, so commerce-check's no-arbitrage rule covers it. It never reacts
+  to signals. It replaced the Craftsman role (saved Craftsmen load as Idle in
+  `parseConfig`).
+- Blueprints: format, turning and materials in `shared/blueprints.js`;
+  registry, the workbench container and the library in
+  `server/blueprints.js` (`game.blueprints`). The Blueprint item keeps its
+  layout id in its one `mods` entry, so every stack path keeps it. The
+  built-in library is `server/blueprintLibrary.json` (creative "Save to
+  Library" writes it; `node scripts/make-blueprint-library.js` regenerates
+  the starter set). Builders place through `Game.placeBuilt`, which does
+  everything placing by hand does (containers, fluids, turrets, spikes,
+  teams, both door halves): use it for anything else that places blocks for
+  a team.
+- Calves: `Cow.makeCalf`/`grow` (`COW_BABY`); `Game.canFeedCow` and
+  `wheatCow` are the one feeding path for players and Ranchers;
+  `hurtCow(cow, amount, attacker, collect)` can hand drops to a monkey.
+- Client: signal, assembler and bench models in
+  `public/js/render/signalParts.js` (mesher and item models), their screens
+  in `public/js/automationPanels.js`, Builder ghost blocks in
+  `public/js/render/ghostBlocks.js` (only while that monkey's screen is
+  open).
 
 ## Explosives and defensive infrastructure
 
@@ -263,10 +313,10 @@ that adds or changes gameplay mechanics, quests or chapters, not just quest
 book work. `node scripts/quest-check.js` enforces what it can.
 
 Current chapters: **A Brand New Adventure** (open from the start; the welcome,
-the first tools, farming, fishing, gunpowder, iron, monkeys, the Sky
-Merchant and dragons, plus the challenges), **Monkey Business**
+the first tools, farming, fishing, gunpowder, signals, iron, monkeys,
+blueprints, the Sky Merchant and dragons, plus the challenges), **Monkey Business**
 (opens on a team's first bronze ingot; only what genuinely needs bronze:
-waterworks, steam power, the drawbridge, lava fishing) and **Beyond the
+waterworks, steam power, the drawbridge, the Steam Assembler, lava fishing) and **Beyond the
 Island** (discovery chapter; opens on first setting foot on the central
 island or any of its quests' goals or reveals: the fire island and the
 Dragon Lord, the frozen island, Void Eels, the Ancient Monkeys).
@@ -389,6 +439,11 @@ server/
   hostility.js               Who turrets, guard/lookout monkeys and monkey arrows may target
   merchants.js               Sky Merchant: daily airship visits, trading, depot sales, baby monkeys
   monkeyGuard.js             Guard (patrol, pursuit, melee/bow) and lookout (reports) monkeys
+  monkeyAutomation.js        Operator, Rancher and Builder roles, Monkey Signal switch (mixed into MonkeyWorkers)
+  signals.js                 Signal wire networks, sources, gates and reactors
+  assembler.js               Steam Assembler container: recipe from adjacent chests on steam
+  blueprints.js              Blueprint registry and library, Blueprint Workbench container
+  blueprintLibrary.json      Built-in premade blueprints (data; creative Save to Library writes it)
   quests.js                  Team quest books: completion, rewards, seen marks, depot requests
   explosives.js              Grenades, explosive barrels (fuses, chain reactions) and explosions
   spikes.js                  Iron spike barricades: team ownership, contact, breaking and arrow damage
@@ -422,6 +477,8 @@ shared/                      Runs on server and client
   merchant.js                Merchant prices, requested goods, dock geometry, merchant looks
   quests.js                  Quest book chapters, quests, goals and knowledge text
   spikeGeometry.js           Spike barricade caltrop boxes (four body diagonals)
+  signals.js                 Signal block kinds, on/off and attachment encoded in block ids
+  blueprints.js              Blueprint layouts: encoding, turning, placement cells, materials
 public/
   index.html                 Page shell and import map
   css/style.css
@@ -441,6 +498,7 @@ public/
     questScreen.js           Wise Monkey quest book: chapters, graph, details
     challengeEmblems.js      Drawn emblems for quest book challenges
     machinePanels.js         Shared machine/depot screen layout (slots, gauges, recipes, status)
+    automationPanels.js      Steam Assembler and Blueprint Workbench screens
     lobby.js                 Lobby and match-in-progress screens, remembered name
     dialogue.js              Subtitles (bottom center), speech synthesis and sound-only NPC voices
     spectator.js             Free-fly camera for eliminated players
@@ -463,12 +521,16 @@ public/
       merchantModels.js      Sky Merchant (octopus) and airship models
       depotRenderer.js       Lantern signs over Merchant Depots (lit while docked)
       defenseParts.js        Box models for barrels, spikes, drawbridges and bridge deck
+      signalParts.js         Box models for signal blocks (connected wire), the assembler and blueprint bench
+      ghostBlocks.js         A Builder's blueprint as translucent blue/red/green cubes
       explosionEffects.js    Explosion fireballs, smoke and debris, fuse sparks, grenade beeps
       drawbridgeEffects.js   Drawbridge sections sliding out and in, and an obstructed bridge's jog
       monkeyModels.js        Orangutan and gorilla NPC models on one rig; pose blending and idle animation
       stormEffects.js        Storm cloud flashes (additive sprites) and thunder
 scripts/
   check.js                   `npm run check`
+  automation-check.js        Signals, gates, assembler, Monkey Signal, operator/rancher/builder, calves, blueprints
+  make-blueprint-library.js  Regenerates the premade blueprints in server/blueprintLibrary.json
 PROTOCOL.md                  WebSocket message reference
 ```
 

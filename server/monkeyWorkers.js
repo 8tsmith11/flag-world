@@ -6,7 +6,9 @@
 // left, else wait (at home if it has one). Availability is always checked
 // from afar first, so an idle monkey never walks back and forth to look.
 //
-// Roles (shared/monkeys.js): courier, collector, lumberjack, quarry, farmer.
+// Roles (shared/monkeys.js): courier, collector, lumberjack, quarry, farmer,
+// fisherman (here), guard and lookout (monkeyGuard.js), operator, rancher and
+// builder (monkeyAutomation.js, which also has the Monkey Signal switch).
 // Destinations take turns (round robin). Breaking speed and ability come
 // from the hammer in its tool slot, like a player's. Monkeys climb walls
 // (pathfinding `climb`), drawn with the 'climb' pose.
@@ -23,7 +25,6 @@ import { MONKEY_WORK as C, TICK_RATE, TICK_DT } from '../shared/config.js';
 import { NPC_KIND } from '../shared/npcs.js';
 import { MONKEY_ROLES, MONKEY_NAMES, MONKEY_FIELDS, defaultMonkeyConfig, monkeyFilter, monkeyRange,
   quarryCells, farmBox, QUARRY_OPTIONS, GATHERING_ROLES, SLOT_OPTIONS, MONKEY_GAMES } from '../shared/monkeys.js';
-import { getRecipe } from '../shared/recipes.js';
 import { MONKEY_DUTY as D, ITEM_POP_SPEED, ITEM_PICKUP_DELAY } from '../shared/config.js';
 import { guardTick, guardPatrol, lookoutWatch, holdsWeapon } from './monkeyGuard.js';
 import { mergeInto, OUTPUT, INPUT, FUEL_SLOT, ALLOY_INPUTS, ALLOY_FUEL, ALLOY_OUTPUT, DEPOT_OUTPUTS } from './containers.js';
@@ -33,6 +34,8 @@ import { Inventory, clickSlot } from './inventory.js';
 import { modValue } from '../shared/modifiers.js';
 import { rodStats, isBait } from '../shared/fishing.js';
 import { FACING_DIRS } from '../shared/blocks.js';
+import { automationRoles, extraToolItems } from './monkeyAutomation.js';
+import { RANCHER, BLUEPRINT } from '../shared/config.js';
 
 const key=p=>`${p.x},${p.y},${p.z}`;
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
@@ -192,7 +195,8 @@ export class MonkeyWorkers {
     const baby=m.baby?{baby:{progress:Math.min(1,1-(m.growAt-this.game.tick)/(D.baby.growSeconds*TICK_RATE)),
       secondsLeft:Math.max(0,Math.ceil((m.growAt-this.game.tick)/TICK_RATE))}}:{};
     this.send(player,m,{mode:'configure',editable:m.team===player.team,config:m.config,revision:m.revision,
-      slots:m.inventory.slots,gear:m.gear,hp:m.hp,maxHp:C.hp,status:m.status,...baby,...(message?{message}:{})});
+      slots:m.inventory.slots,gear:m.gear,hp:m.hp,maxHp:C.hp,status:m.status,...baby,...(message?{message}:{}),
+      ...(m.config.role==='builder'?{blueprint:this.builderView(m)}:{})});
   }
   viewAll(m) {for(const p of this.game.players.values())if(p.monkeyViewing===m.id)this.view(p,m);}
   open(player,m) {
@@ -236,6 +240,12 @@ export class MonkeyWorkers {
       if(msg.revision!==m.revision){this.view(player,m,'A teammate changed these settings. Review and save again.');return;}
       const config=this.parseConfig(msg.config);
       if(!config){this.view(player,m,'Those settings are not valid.');return;}
+      // One Builder per blueprint placement.
+      const b=config.role==='builder'&&config.build?.confirmed?config.build:null;
+      if(b&&[...this.game.npcs.values()].some(o=>o!==m&&o instanceof WorkMonkey&&o.team===m.team&&o.config.role==='builder'
+        &&o.config.build?.confirmed&&o.config.build.x===b.x&&o.config.build.y===b.y&&o.config.build.z===b.z)) {
+        this.view(player,m,'Another Builder is already building there.');return;
+      }
       this.applyConfig(m,config);
     } else if(msg.action==='teleportHome') this.teleportHome(player,m);
     else if(msg.action==='retry')this.open(player,m);
@@ -255,13 +265,14 @@ export class MonkeyWorkers {
     if(!slots||msg.slot<0||msg.slot>=slots.length)return;
     // The tool slot takes any tool or weapon (hammer, sword, axe, bow,
     // crossbow, spyglass...); the armor slot takes armor.
-    const accepts=msg.grid!=='gear'?()=>true:msg.slot===TOOL?item=>!!getItemDef(item).tool:item=>!!getItemDef(item).armorPoints;
+    const accepts=msg.grid!=='gear'?()=>true:msg.slot===TOOL?item=>!!getItemDef(item).tool||extraToolItems.has(item)
+      :item=>!!getItemDef(item).armorPoints;
     let moved=false;
     if(msg.shift) {
       const stack=slots[msg.slot];if(!stack)return;
       if(msg.grid==='player') {
         // Shift from the player: gear goes to its slot if empty, else the inventory.
-        const def=getItemDef(stack.item),gear=def.tool?TOOL:def.armorPoints?ARMOR:-1;
+        const def=getItemDef(stack.item),gear=def.tool||extraToolItems.has(stack.item)?TOOL:def.armorPoints?ARMOR:-1;
         if(gear>=0&&!m.gear[gear]){m.gear[gear]=stack;slots[msg.slot]=null;moved=true;}
         else {const left=m.inventory.addStack(stack);moved=left<stack.count;stack.count=left;if(!left)slots[msg.slot]=null;}
       } else {
@@ -317,6 +328,8 @@ export class MonkeyWorkers {
   }
   parseConfig(input) {
     const int=(v,lo,hi)=>Number.isInteger(v)&&v>=lo&&v<=hi;
+    // Craftsmen were replaced by the Steam Assembler: they load as Idle.
+    if(input?.role==='craftsman')input={...input,role:'idle'};
     if(!input||!MONKEY_ROLES.includes(input.role)||!int(input.radius,1,C.maxRadius)
       ||!['whitelist','blacklist'].includes(input.filter?.mode)||!Array.isArray(input.filter.items)
       ||input.filter.items.length>C.maxFilter||input.filter.items.some(id=>!items.has(id)||id===BLOCK.AIR))return null;
@@ -327,13 +340,20 @@ export class MonkeyWorkers {
     const sites=this.positions(input.sites,MONKEY_FIELDS.sites.max),blocks=this.positions(input.blocks,MONKEY_FIELDS.blocks.max);
     // Fields added later default when a saved configuration lacks them.
     const waypoints=this.positions(input.waypoints??[],MONKEY_FIELDS.waypoints.max);
-    if(!sources||!dests||!sites||!blocks||!waypoints)return null;
-    for(const f of ['cornerA','cornerB','home','post','workbench','fishSpot'])if(input[f]&&!this.position(input[f]))return null;
+    const targets=this.positions(input.targets??[],MONKEY_FIELDS.targets.max);
+    if(!sources||!dests||!sites||!blocks||!waypoints||!targets)return null;
+    for(const f of ['cornerA','cornerB','home','post','fishSpot','deposit','supply'])if(input[f]&&!this.position(input[f]))return null;
+    if(input.herdSize!==undefined&&!int(input.herdSize,1,RANCHER.maxHerd))return null;
+    // A Builder's placement: lowest corner, quarter turns, mirrored, confirmed.
+    let build=null;
+    if(input.build) {
+      const b=input.build,at=this.position(b);
+      if(!at||!int(b.rot??0,0,3))return null;
+      build={...at,rot:b.rot??0,mirror:!!b.mirror,confirmed:!!b.confirmed};
+    }
     if(input.castDir!==undefined&&!int(input.castDir,0,3))return null;
     if(input.collect!==undefined&&typeof input.collect!=='boolean')return null;
     if(input.surplus!==undefined&&!['deliver','discard'].includes(input.surplus))return null;
-    const recipe=input.recipe===null||input.recipe===undefined?null:getRecipe(input.recipe);
-    if(input.recipe!==null&&input.recipe!==undefined&&(!recipe||recipe.creative))return null;
     // A slot choice per destination, only where that machine offers one.
     const destSlots={};
     if(input.destSlots!==undefined&&(typeof input.destSlots!=='object'||input.destSlots===null))return null;
@@ -355,9 +375,11 @@ export class MonkeyWorkers {
       cornerA:this.position(input.cornerA),cornerB:this.position(input.cornerB),
       quarry:{shape:q.shape,axis:q.axis,depth:q.depth,radius:q.radius,returnAt:q.returnAt},
       radius:input.radius,filter:{mode:input.filter.mode,items:[...new Set(input.filter.items)]},sites:[],
-      waypoints,post:this.position(input.post),workbench:this.position(input.workbench),recipe:recipe?.id??null,
+      waypoints,post:this.position(input.post),
       collect:input.collect!==false,surplus:input.surplus??'discard',destSlots,destFilters,
-      fishSpot:this.position(input.fishSpot),castDir:input.castDir??0};
+      fishSpot:this.position(input.fishSpot),castDir:input.castDir??0,
+      targets,deposit:this.position(input.deposit),supply:this.position(input.supply),
+      herdSize:input.herdSize??RANCHER.defaultHerd,build};
     // A soil selection marks the cell above it (where the sapling goes).
     for(const pos of sites) {
       const site=[BLOCK.GRASS,BLOCK.DIRT].includes(this.game.world.getBlock(pos.x,pos.y,pos.z))?{...pos,y:pos.y+1}:pos;
@@ -439,16 +461,17 @@ export class MonkeyWorkers {
     if(m.config.role==='farmer'&&CROP_SEEDS.has(item))return C.seedReserve;
     // A fisherman keeps all its bait.
     if(m.config.role==='fisherman'&&isBait(item))return Infinity;
+    // A rancher keeps its wheat; a builder its blueprint and materials.
+    if(m.config.role==='rancher'&&item===ITEM.WHEAT)return Infinity;
+    if(m.config.role==='builder'&&(item===ITEM.BLUEPRINT||m.buildNeeds?.has(item)))return Infinity;
     return 0;
   }
-  // [{slot, stack, count}] of what it would deliver. A craftsman delivers
-  // everything but its recipe's ingredients.
+  // [{slot, stack, count}] of what it would deliver.
   deliverable(m) {
     const kept=new Map(),out=[];
-    const ingredients=m.config.role==='craftsman'?new Set(getRecipe(m.config.recipe)?.inputs.map(i=>i.item)??[]):null;
     for(let slot=0;slot<m.inventory.slots.length;slot++) {
       const stack=m.inventory.slots[slot];
-      if(!stack||(ingredients?ingredients.has(stack.item):!monkeyFilter(m.config,stack.item)))continue;
+      if(!stack||!monkeyFilter(m.config,stack.item))continue;
       const reserve=Math.max(0,this.reserve(m,stack.item)-(kept.get(stack.item)??0));
       const held=Math.min(reserve,stack.count);kept.set(stack.item,(kept.get(stack.item)??0)+held);
       if(stack.count-held>0)out.push({slot,stack,count:stack.count-held});
@@ -630,8 +653,20 @@ export class MonkeyWorkers {
     // Any other tamed monkey holding a weapon fights back when attacked,
     // then goes back to work from where it was hit.
     let fighting=false;
+    // Monkey Signal: switched off, it finishes its task and sits at home.
+    const off=m.team!==null&&!m.baby&&this.switchedOff(m);
+    if(off!==!!m.off){m.off=off;if(off)m.idleUntil=0;}
     if(m.team!==null&&!m.baby) {
-      if(m.config.role==='guard')fighting=guardTick(this,m,tick);
+      if(m.config.role==='guard'&&off) {
+        // A switched-off guard still defends itself, and its home.
+        this.offGuardAlert(m);
+        if(m.provoker||m.defendFrom) {
+          m.defendFrom??=this.cellOf(m);
+          fighting=guardTick(this,m,tick,[m.defendFrom],true);
+          if(!fighting){m.defendFrom=null;m.path=[];m.pathKey=null;}
+        }
+      }
+      else if(m.config.role==='guard')fighting=guardTick(this,m,tick);
       else if(holdsWeapon(m)&&(m.provoker||m.defendFrom)) {
         m.defendFrom??=this.cellOf(m);
         fighting=guardTick(this,m,tick,[m.defendFrom],true);
@@ -645,9 +680,10 @@ export class MonkeyWorkers {
     if(!m.path.length&&m.pathKey)m.arrived=true;
     // A fisherman with its line out holds the rod still ('fish'); other work swings a tool.
     m.pose=m.climbing?'climb':m.walking?'walk':m.working&&this.game.fishing?.bobberOf(m)?'fish'
-      :m.working||tick<(m.swingUntil??0)?'work':m.team!==null&&m.config.role!=='idle'&&!m.baby?'ready':'sit';
+      :m.working||tick<(m.swingUntil??0)?'work':m.team!==null&&m.config.role!=='idle'&&!m.baby&&!m.off?'ready':'sit';
     if(m.team===null||(m.baby&&m.config.role!=='idle')||fighting||tick%C.thinkTicks!==m.id%C.thinkTicks)return;
     m.working=false;
+    if(m.off&&!m.task){this.idle(m);m.status='Switched off';return;}
     if(m.config.role==='guard'){guardPatrol(this,m,tick);return;}
     if(m.config.role==='lookout'){lookoutWatch(this,m,tick);return;}
     if(m.task){this.doTask(m,tick);return;}
@@ -655,7 +691,7 @@ export class MonkeyWorkers {
     m.skipped=null;
     const task=this.nextTask(m);
     if(task){m.task=task;this.doTask(m,tick);return;}
-    m.idleUntil=tick+(m.config.role==='quarry'?this.quarryRecheck(m.quarry):C.idleRecheckTicks);
+    m.idleUntil=Math.max(m.idleUntil,tick+(m.config.role==='quarry'?this.quarryRecheck(m.quarry):C.idleRecheckTicks));
     // Nothing to do but targets it couldn't get to: say so, and stay home
     // until the first of them may be tried again (no shuttling back and forth).
     if(m.skipped){m.status=`Can't reach ${m.skipped.what}`;m.idleUntil=Math.max(m.idleUntil,m.skipped.until);}
@@ -709,8 +745,10 @@ export class MonkeyWorkers {
   nextTask(m) {
     const role=m.config.role;
     if(role==='idle')return null;
+    if(role==='operator')return this.operatorWork(m);
+    if(role==='rancher')return this.rancherWork(m);
+    if(role==='builder')return this.builderWork(m);
     if(!m.config.dests.length&&this.collects(m)){m.status='Select a destination';return null;}
-    if(role==='craftsman')return this.craftsmanWork(m);
     if(role==='fisherman'&&m.task?.kind!=='fish'&&this.game.fishing?.bobberOf(m))return this.fishermanWork(m);
     const carried=this.carried(m);
     if(carried&&(carried>=this.threshold(m)||!this.room(m))&&m.config.dests.length) {
@@ -836,95 +874,6 @@ export class MonkeyWorkers {
     this.game.harvestCrop(t.at.x,t.at.y,t.at.z,stack=>this.gathered(m,stack,t.at));
     this.gesture(m);
     m.status='Harvesting';return true;
-  }
-
-  // ---- Craftsman ----
-
-  // Whether, carrying what it has now plus k more sets of the recipe's
-  // ingredients, it could craft every complete set it then holds, keeping
-  // each output, without ever running out of room. This counts stack sizes,
-  // recipes that make several items, unstackable outputs, the room freed as
-  // ingredients are used up and anything else it already carries.
-  craftPlanFits(m,recipe,k) {
-    const inv=new Inventory(m.inventory.slots.length);
-    inv.slots=m.inventory.slots.map(s=>s&&cloneStack(s));
-    for(const {item,count}of recipe.inputs)if(inv.add(item,count*k)>0)return false;
-    let crafted=0;
-    while(inv.has(recipe.inputs)&&crafted<=D.craftsman.maxSets*4){if(!inv.craft(recipe))return false;crafted++;}
-    return crafted>0;
-  }
-  // The most sets (up to what `available` holds) it can take and finish.
-  craftSets(m,recipe,available) {
-    let k=Math.min(D.craftsman.maxSets,...recipe.inputs.map(({item,count})=>Math.floor((available.get(item)??0)/count)));
-    for(;k>0;k--)if(this.craftPlanFits(m,recipe,k))return k;
-    return 0;
-  }
-  // Plain (unmodded) ingredient counts in the source slots of container c.
-  sourceCounts(c,recipe) {
-    const want=new Set(recipe.inputs.map(i=>i.item)),counts=new Map();
-    for(const i of this.sourceSlots(c)) {
-      const s=c.slots[i];
-      if(s&&!s.mods?.length&&want.has(s.item))counts.set(s.item,(counts.get(s.item)??0)+s.count);
-    }
-    return counts;
-  }
-  craftsmanWork(m) {
-    const recipe=getRecipe(m.config.recipe),w=this.game.world,bench=m.config.workbench;
-    if(!recipe){m.status='Choose a recipe';return null;}
-    if(!bench){m.status='Select a workbench';return null;}
-    if(!m.config.sources.length){m.status='Select a source';return null;}
-    if(w.getBlock(bench.x,bench.y,bench.z)!==BLOCK.WORKBENCH){m.status='Its workbench is missing';return null;}
-    const name=getItemDef(recipe.output).name;
-    if(m.inventory.has(recipe.inputs)&&this.tryable(m,bench)) {
-      const trial=new Inventory(m.inventory.slots.length);trial.slots=m.inventory.slots.map(s=>s&&cloneStack(s));
-      if(trial.craft(recipe))return {kind:'craft',at:bench,recipe,what:'its workbench',going:'Going to the workbench'};
-    }
-    if(this.carried(m)) {
-      const d=this.deliveryTask(m);if(d)return d;
-      m.status='Destination is full';return null;
-    }
-    const sources=m.config.sources;
-    for(let i=0;i<sources.length;i++) {
-      const index=(m.sourceIndex+i)%sources.length,c=this.container(sources[index]);
-      if(!c||!this.tryable(m,sources[index]))continue;
-      if(this.craftSets(m,recipe,this.sourceCounts(c,recipe))>0)
-        return {kind:'fetchSet',at:sources[index],index,recipe,what:'a source',going:`Fetching ingredients for ${name}`};
-    }
-    m.status=m.inventory.slots.every(Boolean)?'Inventory is full':`Waiting for ingredients for ${name}`;
-    return null;
-  }
-  act_fetchSet(m,t) {
-    const c=this.container(t.at);
-    if(!c){m.status='Source is missing';return true;}
-    const k=this.craftSets(m,t.recipe,this.sourceCounts(c,t.recipe));
-    m.sourceIndex=(t.index??0)+1;this.gesture(m);
-    if(!k){m.status='Not enough ingredients';return true;}
-    for(const {item,count}of t.recipe.inputs) {
-      let want=count*k;
-      for(const i of this.sourceSlots(c)) {
-        const s=c.slots[i];
-        if(!want||!s||s.item!==item||s.mods?.length)continue;
-        const n=Math.min(want,s.count);
-        s.count-=n;want-=n;if(!s.count)c.slots[i]=null;
-        m.inventory.add(item,n);
-      }
-    }
-    c.dirty=true;
-    m.status=`Carrying ${k} set${k===1?'':'s'} of ingredients`;
-    return true;
-  }
-  // One craft per think at the workbench, through the same recipe check
-  // and inventory rules as a player's craft.
-  act_craft(m,t) {
-    const w=this.game.world,bench=t.at;
-    if(w.getBlock(bench.x,bench.y,bench.z)!==BLOCK.WORKBENCH){m.status='Its workbench is missing';return true;}
-    if(!m.inventory.has(t.recipe.inputs)||!m.inventory.craft(t.recipe))return true;
-    m.working=true;
-    this.game.teamProgress?.crafted(m.team,t.recipe.output);
-    this.game.teamProgress?.event(m.team,'monkeyCrafted');
-    this.game.teamProgress?.discover(m.team,`monkeyCrafted:${t.recipe.output}`);
-    m.status=`Crafting ${getItemDef(t.recipe.output).name}`;
-    return !m.inventory.has(t.recipe.inputs);
   }
 
   // Standing on block p (a fishing spot): 'going', 'waiting', 'failed', or
@@ -1162,3 +1111,5 @@ export class MonkeyWorkers {
     return null;
   }
 }
+
+Object.assign(MonkeyWorkers.prototype,automationRoles);

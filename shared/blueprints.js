@@ -1,0 +1,119 @@
+// Blueprints, as data: a box of block ids (at most BLUEPRINT.maxSize on each
+// side), a name, a hover tip and a "clear empty space" flag. Shared by the
+// server (saving at a Blueprint Workbench, Builder monkeys) and the client
+// (ghost blocks while placing).
+//
+// A blueprint is { name, tip, clear, size: [sx, sy, sz], blocks } where
+// blocks is base64 of one byte per cell, index x + sx * (z + sz * y), 0 for
+// air. With clear on, air cells must be empty in the world too (a Builder
+// with a hammer breaks what's there); with it off they're left alone.
+//
+// Placement { x, y, z, rot, mirror }: (x, y, z) is the world cell of the
+// box's lowest corner; mirror flips it east to west first, then rot turns it
+// a quarter turn clockwise (seen from above) that many times. Facings of
+// doors, ladders, furnaces, chests, torches, levers and the like turn with it.
+import { BLUEPRINT } from './config.js';
+import { BLOCK, getBlockDef, blockBase, FACED, facedBlock, isDoor, doorState, doorBlock, isLadder, ladderFacing,
+  ladderBlock, isLiquid, isCrop, cropAt } from './blocks.js';
+import { signalInfo, signalBlock } from './signals.js';
+import { ITEM, itemForBlock } from './items.js';
+
+export function encodeCells(cells) {
+  let text = '';
+  for (let i = 0; i < cells.length; i += 4096) text += String.fromCharCode(...cells.subarray(i, i + 4096));
+  return btoa(text);
+}
+export function decodeCells(text) {
+  const raw = atob(text ?? ''), out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+export const cellIndex = (size, x, y, z) => x + size[0] * (z + size[2] * y);
+
+// Blocks a blueprint never records (air): liquids, things no one can place
+// or get (leaves, branches, keeps, shrine and goblin bricks, portals), the
+// drawbridge's own deck, a lit barrel, decorative plants and the one-per-team
+// Merchant Depot.
+const SKIPPED = new Set([BLOCK.FIRE_PORTAL, BLOCK.LIT_BARREL, BLOCK.BRIDGE_DECK, BLOCK.LEAVES, BLOCK.BRANCH,
+  BLOCK.MERCHANT_DEPOT, BLOCK.STORM_CLOUD, BLOCK.STEAM_SOURCE]);
+// The id a blueprint stores for what's in the world: off, closed, unripe.
+export function blueprintBlock(id) {
+  if (id === BLOCK.AIR || isLiquid(id) || SKIPPED.has(id)) return BLOCK.AIR;
+  const def = getBlockDef(id);
+  if (!def.breakable || def.hardness === Infinity) return BLOCK.AIR;
+  if (isCrop(id)) return cropAt(id).crop.stages[0];
+  if (def.plantArt) return BLOCK.AIR;
+  const signal = signalInfo(id);
+  if (signal) return signalBlock(signal.kind, false, signal.attach);
+  if (isDoor(id)) { const s = doorState(id); return doorBlock(s.facing, false, s.upper, s.reinforced); }
+  return id;
+}
+// Whether the world block counts as the blueprint's block (grass and dirt
+// are the same; any state of a door, crop or signal block counts).
+export function blueprintMatches(worldId, want) {
+  if (want === BLOCK.AIR) return worldId === BLOCK.AIR || isLiquid(worldId);
+  const a = blueprintBlock(worldId), b = blueprintBlock(want);
+  const soil = (id) => id === BLOCK.GRASS ? BLOCK.DIRT : id;
+  return soil(a) === soil(b);
+}
+// Whether a Builder may build over this block (air, liquids, loose plants).
+export function buildReplaceable(id) {
+  if (id === BLOCK.AIR || isLiquid(id)) return true;
+  const def = getBlockDef(id);
+  return !!def.plantArt && !isCrop(id) && !def.solid && !def.tileEntity;
+}
+// The item a Builder uses up to place `id` (null: nothing, a door's upper
+// half comes with its lower half).
+export function blueprintMaterial(id) {
+  if (isDoor(id)) { const s = doorState(id); return s.upper ? null : s.reinforced ? ITEM.REINFORCED_DOOR : ITEM.DOOR; }
+  if (id === BLOCK.GRASS || id === BLOCK.FARMLAND) return BLOCK.DIRT;
+  return itemForBlock(id);
+}
+
+// `id` turned as a placement turns it (mirror first, then rot quarter turns).
+export function turnBlock(id, rot, mirror) {
+  const turn = (f) => ((mirror && f % 2 === 1 ? 4 - f : f) + rot) % 4;
+  if (isDoor(id)) { const s = doorState(id); return doorBlock(turn(s.facing), s.open, s.upper, s.reinforced); }
+  if (isLadder(id)) return ladderBlock(turn(ladderFacing(id)));
+  const signal = signalInfo(id);
+  if (signal) return signal.attach < 0 ? id : signalBlock(signal.kind, signal.on, turn(signal.attach));
+  if (id === BLOCK.TORCH) return id;
+  const { base, facing } = blockBase(id);
+  return FACED[base] ? facedBlock(base, turn(facing)) : id;
+}
+// Where local cell (x, y, z) of a box `size` ends up, as an offset from the
+// placement corner.
+export function turnCell(size, x, y, z, rot, mirror) {
+  let u = mirror ? size[0] - 1 - x : x, v = z, w = size[0], d = size[2];
+  for (let i = 0; i < rot; i++) { [u, v] = [d - 1 - v, u]; [w, d] = [d, w]; }
+  return { x: u, y, z: v };
+}
+// The size of the box once turned.
+export function turnedSize(size, rot) { return rot % 2 ? [size[2], size[1], size[0]] : [...size]; }
+
+// Every cell the placement covers, as [{ x, y, z, id }] in world coordinates,
+// lowest layer first: the blueprint's blocks, and with clear on its air too.
+export function placementCells(bp, place, blocks = decodeCells(bp.blocks)) {
+  const out = [], [sx, sy, sz] = bp.size, rot = ((place.rot ?? 0) % 4 + 4) % 4, mirror = !!place.mirror;
+  for (let y = 0; y < sy; y++) for (let z = 0; z < sz; z++) for (let x = 0; x < sx; x++) {
+    const id = blocks[cellIndex(bp.size, x, y, z)] ?? 0;
+    if (id === BLOCK.AIR && !bp.clear) continue;
+    const at = turnCell(bp.size, x, y, z, rot, mirror);
+    out.push({ x: place.x + at.x, y: place.y + at.y, z: place.z + at.z, id: id === BLOCK.AIR ? id : turnBlock(id, rot, mirror) });
+  }
+  return out;
+}
+
+// What one copy of the blueprint takes to build: [{ item, count }].
+export function blueprintMaterials(bp) {
+  const counts = new Map();
+  for (const id of decodeCells(bp.blocks)) {
+    const item = id ? blueprintMaterial(id) : null;
+    if (item !== null && item !== undefined) counts.set(item, (counts.get(item) ?? 0) + 1);
+  }
+  return [...counts].map(([item, count]) => ({ item, count }));
+}
+
+// A clean name and tip (trimmed, length-capped).
+export const cleanText = (text, max) => typeof text === 'string' ? text.replace(/\s+/g, ' ').trim().slice(0, max) : '';
+export const blueprintName = (text) => cleanText(text, BLUEPRINT.maxName) || 'Untitled';

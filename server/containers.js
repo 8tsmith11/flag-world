@@ -1,7 +1,8 @@
 // Blocks with their own inventory, kept by the server as tile entities in
 // world.tileEntities ("x,y,z" -> container). Every container has:
 //   kind         the block's tileEntity type (chest, furnace, alloyFurnace,
-//                anvil, tank, boiler, crusher or depot)
+//                anvil, tank, boiler, crusher, depot, drawbridge, assembler
+//                or blueprintBench)
 //   slots        its stacks (null = empty)
 //   click()      an inventory-screen click on one of its slots
 //   insert()     shift-click from the player's inventory: take what fits
@@ -19,6 +20,8 @@ import { rollLoot } from '../shared/loot.js';
 import { canHaveMods, rollMods, sameKind } from '../shared/modifiers.js';
 import { FluidTank, Boiler, Crusher } from './machines.js';
 import { Drawbridge } from './drawbridge.js';
+import { Assembler } from './assembler.js';
+import { BlueprintBench } from './blueprints.js';
 import { metalOf } from '../shared/merchant.js';
 
 // Moves as much of `stack` as fits into slots[index] (empty, or the same item
@@ -463,5 +466,7 @@ export function createContainer(kind) {
   if (kind === 'anvil') return new Anvil();
   if (kind === 'depot') return new Depot();
   if (kind === 'drawbridge') return new Drawbridge();
+  if (kind === 'assembler') return new Assembler();
+  if (kind === 'blueprintBench') return new BlueprintBench();
   return null;
 }

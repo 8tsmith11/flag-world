@@ -34,8 +34,9 @@
 //                  ('furnace', 'alloyFurnace', 'chest', 'anvil', 'tank', 'boiler', 'crusher')
 
 import { SAPLING_DROP_CHANCE, FARMING, TICK_RATE, GOBLIN_GEN, LIGHTING, WORLD_LOOK, VEGETATION, TREE_SETTINGS, METALS, FLUID, ELEMENTAL, FIRE_TEMPLE,
-  COMMERCE_IDS, REINFORCED_WALL, EXPLOSIVES_IDS, SPIKES, DRAWBRIDGE } from './config.js';
+  COMMERCE_IDS, REINFORCED_WALL, EXPLOSIVES_IDS, SPIKES, DRAWBRIDGE, AUTOMATION_IDS, SIGNALS, ASSEMBLER } from './config.js';
 import { ITEM } from './itemIds.js';
+import { signalBlockIds, signalInfo, SIGNAL_NAMES, SIGNAL_GATES } from './signals.js';
 
 export const BLOCK = {
   AIR: 0,
@@ -122,6 +123,24 @@ export const BLOCK = {
   BRIDGE_DECK: EXPLOSIVES_IDS.blocks.bridgeDeck,
   // Creative only (no recipe): endless steam for testing machines.
   STEAM_SOURCE: 172,
+  // Automation update (AUTOMATION_IDS in config.js; shared/signals.js has
+  // the on/off and attachment variants of each signal block).
+  SIGNAL_WIRE: AUTOMATION_IDS.blocks.wire,
+  LEVER: AUTOMATION_IDS.blocks.lever,
+  BUTTON: AUTOMATION_IDS.blocks.button,
+  PRESSURE_PLATE: AUTOMATION_IDS.blocks.plate,
+  DAY_SENSOR: AUTOMATION_IDS.blocks.daySensor,
+  CLOCK: AUTOMATION_IDS.blocks.clock,
+  LAMP: AUTOMATION_IDS.blocks.lamp,
+  GATE_AND: AUTOMATION_IDS.blocks.gateAnd,
+  GATE_OR: AUTOMATION_IDS.blocks.gateOr,
+  GATE_XOR: AUTOMATION_IDS.blocks.gateXor,
+  GATE_NOT: AUTOMATION_IDS.blocks.gateNot,
+  GATE_DELAY: AUTOMATION_IDS.blocks.gateDelay,
+  GATE_LATCH: AUTOMATION_IDS.blocks.gateLatch,
+  MONKEY_SIGNAL: AUTOMATION_IDS.blocks.monkeySignal,
+  STEAM_ASSEMBLER: AUTOMATION_IDS.blocks.assembler,
+  BLUEPRINT_BENCH: AUTOMATION_IDS.blocks.blueprintBench,
 };
 
 export function isWater(id) {
@@ -177,6 +196,7 @@ export function fluidKind(id) {
   if (base === BLOCK.CRUSHER) return 'crusher';
   if (base === BLOCK.DRAWBRIDGE) return 'drawbridge';
   if (base === BLOCK.STEAM_SOURCE) return 'steamSource';
+  if (base === BLOCK.STEAM_ASSEMBLER) return 'assembler';
   return null;
 }
 
@@ -367,6 +387,42 @@ define(BLOCK.BRIDGE_DECK, 'bridge deck', { color: 0x9a6f3c, transparent: true, h
 // (server/fluids.js). Not craftable; only in the creative inventory.
 define(BLOCK.STEAM_SOURCE, 'creative steam source', { color: 0xb46ad8, hardness: 1, breakTime: 0.3,
   icon: '/textures/steam-source.svg' });
+// Signal blocks (shared/signals.js; simulated in server/signals.js). Every
+// variant drops its plain item. Powered wire, lit gates and lamps glow.
+const SIGNAL_LOOK = {
+  wire: { solid: false, transparent: true, lightOpaque: false, blocksAttack: false, hardness: 0, breakTime: 0.1, shape: 'wire',
+    color: SIGNALS.wireColor, icon: '/textures/signal-wire.svg' },
+  lever: { solid: false, transparent: true, lightOpaque: false, blocksAttack: false, hardness: 0, breakTime: 0.3, shape: 'lever',
+    color: 0x8a6a44, icon: '/textures/lever.svg' },
+  button: { solid: false, transparent: true, lightOpaque: false, blocksAttack: false, hardness: 0, breakTime: 0.3, shape: 'button',
+    color: 0x8a8a8a, icon: '/textures/button.svg' },
+  plate: { solid: false, transparent: true, lightOpaque: false, blocksAttack: false, hardness: 0, breakTime: 0.5, shape: 'plate',
+    color: 0xa07a4a, icon: '/textures/pressure-plate.svg' },
+  daySensor: { transparent: true, hardness: 1, breakTime: 0.6, shape: 'daySensor', color: 0x6a5a44, icon: '/textures/day-sensor.svg' },
+  clock: { transparent: true, hardness: 1, breakTime: 0.6, shape: 'clock', color: 0x7b7f86, icon: '/textures/clock.svg' },
+  lamp: { hardness: 1, breakTime: 0.4, color: 0x5f5544, icon: '/textures/lamp.svg' },
+  monkeySignal: { transparent: true, hardness: 1, breakTime: 0.6, shape: 'monkeySignal', color: 0x8a5a2b,
+    icon: '/textures/monkey-signal.svg' },
+};
+for (const kind of SIGNAL_GATES) SIGNAL_LOOK[kind] = { transparent: true, hardness: 1, breakTime: 0.8, shape: 'gate',
+  color: 0x7d7d80, icon: `/textures/gate-${kind}.svg` };
+for (const id of signalBlockIds()) {
+  const info = signalInfo(id), look = SIGNAL_LOOK[info.kind];
+  const support = info.kind === 'plate' ? [0, -1, 0] : info.kind === 'lever' || info.kind === 'button'
+    ? (info.attach < 0 ? [0, -1, 0] : [FACING_DIRS[info.attach][0], 0, FACING_DIRS[info.attach][1]]) : null;
+  const emission = !info.on ? 0 : info.kind === 'wire' ? SIGNALS.wireEmission : info.kind === 'lamp' ? SIGNALS.lampEmission
+    : SIGNAL_GATES.includes(info.kind) ? SIGNALS.gateEmission : info.kind === 'clock' || info.kind === 'monkeySignal' ? 3
+      : info.kind === 'daySensor' ? 2 : 0;
+  define(id, SIGNAL_NAMES[info.kind], { ...look, drops: info.base, support, emission, signal: info.kind, powered: info.on,
+    ...(info.kind === 'wire' && info.on ? { color: SIGNALS.wirePowered } : {}),
+    ...(info.kind === 'lamp' && info.on ? { color: 0xffe2a0 } : {}) });
+}
+// Crafts its chosen recipe from the chests around it on steam (server/assembler.js).
+define(BLOCK.STEAM_ASSEMBLER, 'steam assembler', { color: 0x8d6b3e, hardness: ASSEMBLER.hardness, breakTime: ASSEMBLER.breakTime,
+  tileEntity: 'assembler', shape: 'assembler', transparent: true, icon: '/textures/steam-assembler.svg' });
+// Saves the blocks in a box beside it as a Blueprint item, or crafts a ready-made one (server/blueprints.js).
+define(BLOCK.BLUEPRINT_BENCH, 'blueprint workbench', { color: 0x3f6fa8, breakTime: 1, tileEntity: 'blueprintBench',
+  shape: 'blueprintBench', transparent: true, icon: '/textures/blueprint-bench.svg' });
 define(BLOCK.SHRINE_BRICKS, 'shrine bricks', { color: 0x9a8f78, breakable: false, hardness: Infinity, drops: null });
 // Where the Sky Merchant's airship docks (one per team). A container: items
 // put in its selling slots are sold while he's docked; coins come out of

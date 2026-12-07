@@ -22,7 +22,7 @@ import { GrappleLine } from './grappleLine.js';
 import { createNpcModel, animateMonkey, updateMonkeyTeam, setMonkeyHeld, setMonkeyArmor, setAncientMist } from './monkeyModels.js';
 import { getItemDef } from '/shared/items.js';
 import { createMerchantModel, animateMerchant, createAirshipModel, animateAirship } from './merchantModels.js';
-import { MONKEY_DUTY } from '/shared/config.js';
+import { MONKEY_DUTY, COW_BABY } from '/shared/config.js';
 import { NPC_DEFS } from '/shared/npcs.js';
 import { LIT_BARREL_PARTS } from './defenseParts.js';
 
@@ -431,6 +431,11 @@ export class EntityRenderer {
         updateMonkeyTeam(object, latest.team);
         // Baby monkeys are drawn smaller until they grow up.
         const scale = (latest.baby ? MONKEY_DUTY.baby.scale : 1) * (object.userData.baseScale ??= object.scale.x);
+        if (Math.abs(object.scale.x - scale) > 1e-3) object.scale.setScalar(scale);
+      }
+      // Calves are drawn at about half size until they grow up.
+      if (object.userData.cow) {
+        const scale = (latest.baby ? COW_BABY.scale : 1) * (object.userData.baseScale ??= object.scale.x);
         if (Math.abs(object.scale.x - scale) > 1e-3) object.scale.setScalar(scale);
       }
       if(camera&&object.userData.goblin) {

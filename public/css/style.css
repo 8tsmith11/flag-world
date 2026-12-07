@@ -1467,3 +1467,18 @@ body.scoped #hotbar, body.scoped #health { opacity: 0.35; }
 .ancient-countdown { position:fixed; left:50%; top:38%; transform:translate(-50%,-50%); z-index:16; pointer-events:none;
   font: bold 96px Georgia,serif; text-shadow:0 4px 18px #000; }
 .ancient-countdown[hidden] { display:none; }
+
+/* Automation: Steam Assembler and Blueprint Workbench screens */
+.assembler-search, .blueprint-name, .blueprint-tip { width: 100%; box-sizing: border-box; margin: 4px 0; padding: 4px 6px;
+  background: #1d2128; color: #eee; border: 1px solid #4a5260; border-radius: 4px; font: inherit; }
+.blueprint-tip { resize: vertical; }
+.assembler-recipes { display: flex; flex-wrap: wrap; gap: 3px; max-height: 9.5em; overflow-y: auto; margin: 4px 0; }
+.screen .panel .assembler-recipe { padding: 2px; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; }
+.screen .panel .assembler-recipe.selected { background: #3d5a7a; outline: 2px solid #8fb8e8; }
+.assembler-recipe .icon { width: 24px; height: 24px; }
+.blueprint-label { min-width: 3.5em; font-weight: bold; }
+.blueprint-clear { display: flex; align-items: center; gap: 4px; margin: 4px 0; }
+.blueprint-library { overflow-y: auto; }
+.blueprint-entry { display: flex; align-items: center; gap: 8px; }
+.blueprint-info { flex: 1; min-width: 0; }
+.monkey-build .row { display: flex; flex-wrap: wrap; gap: 4px; margin: 3px 0; }

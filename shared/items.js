@@ -21,6 +21,7 @@ import { BLOCK, getBlockDef, registeredBlockIds, ladderBlock, doorBlock, blockBa
 import { ITEM } from './itemIds.js';
 import { ACCESSORIES, RIFT_ORB } from './accessories.js';
 import { MOB_EGGS } from './mobEggs.js';
+import { signalInfo, SIGNAL_TIPS } from './signals.js';
 
 export { ITEM };
 
@@ -136,6 +137,11 @@ defineItem(ITEM.FISH, 'fish', { color: 0x7fa6c4, icon: '/textures/fish.svg', foo
 defineItem(ITEM.VOID_FISH, 'void fish', { color: 0x4b3a7a, icon: '/textures/void-fish.svg' });
 defineItem(ITEM.LOOT_CRATE, 'loot crate', { maxStack: 16, crate: 'lootCrate', color: 0x8a6a3e, icon: '/textures/loot-crate.svg' });
 defineItem(ITEM.IRONBOUND_CRATE, 'iron-bound crate', { maxStack: 16, crate: 'ironboundCrate', color: 0x5c5f66, icon: '/textures/ironbound-crate.svg' });
+// A saved structure for a Builder monkey. The layout lives on the server
+// (server/blueprints.js); the stack carries it as its one `mods` entry
+// { id: 'blueprint', value: blueprint id, name, tip, size }, so every path
+// that moves stacks keeps it and it never merges.
+defineItem(ITEM.BLUEPRINT, 'blueprint', { maxStack: 1, color: 0x3f6fa8, icon: '/textures/blueprint.svg' });
 defineItem(ITEM.GRENADE, 'grenade', { maxStack: EXPLOSIVES.grenade.maxStack, throwable: true, color: 0x4b5a3a,
   icon: '/textures/grenade.svg' });
 
@@ -166,9 +172,19 @@ export const ITEM_TIPS = {
     'An unlit barrel can be picked back up by breaking it'],
   [BLOCK.SPIKE_BARRICADE]: ['Hurts and throws back enemies and hostile creatures that touch it',
     'Enemies breaking it by hand get hurt; explosions and arrows wear it down', 'Never hurts your own team or monkeys'],
+  [BLOCK.STEAM_ASSEMBLER]: ['Crafts one recipe of your choice on steam: right click to choose it',
+    'Takes the ingredients from chests touching it and puts what it makes in the chest on its output side',
+    'Pipe steam into it from a boiler. It runs on its own, with or without a signal'],
+  [BLOCK.BLUEPRINT_BENCH]: ['Right click to save the blocks in a box beside it as a Blueprint',
+    'Its library crafts ready-made blueprints', 'Give a blueprint to a Builder monkey to build it'],
+  [ITEM.BLUEPRINT]: ['Give it to a Builder monkey, with a supply chest, to build it'],
   [BLOCK.DRAWBRIDGE]: ['Steam-powered: pipe steam from a boiler into it', 'Right click to set direction and length, add planks, and extend or retract',
-    'Place it at the edge of a platform'],
+    'Place it at the edge of a platform', 'Signals extend it while powered and retract it after'],
 };
+for (const [id, kind] of [[BLOCK.SIGNAL_WIRE, 'wire'], [BLOCK.LEVER, 'lever'], [BLOCK.BUTTON, 'button'],
+  [BLOCK.PRESSURE_PLATE, 'plate'], [BLOCK.DAY_SENSOR, 'daySensor'], [BLOCK.CLOCK, 'clock'], [BLOCK.LAMP, 'lamp'],
+  [BLOCK.GATE_AND, 'and'], [BLOCK.GATE_OR, 'or'], [BLOCK.GATE_XOR, 'xor'], [BLOCK.GATE_NOT, 'not'],
+  [BLOCK.GATE_DELAY, 'delay'], [BLOCK.GATE_LATCH, 'latch'], [BLOCK.MONKEY_SIGNAL, 'monkeySignal']]) ITEM_TIPS[id] = SIGNAL_TIPS[kind];
 
 const blockItems = new Map();
 
@@ -190,7 +206,8 @@ export function registeredItemIds() { return [...registeredBlockIds(), ...tools.
 // Encoded orientations, door halves/open states and flowing water are runtime
 // blocks, not separate choices in the creative inventory.
 export function creativeItemIds() {
-  const ids = registeredItemIds().map(id => id < 256 && isCrop(id) ? null : itemForBlock(id));
+  // A blank blueprint has no layout: blueprints come from a Blueprint Workbench.
+  const ids = registeredItemIds().map(id => id < 256 && isCrop(id) || id === ITEM.BLUEPRINT ? null : itemForBlock(id));
   return [...new Set(ids.filter(id => id !== null))];
 }
 
@@ -208,6 +225,7 @@ export function itemForBlock(id) {
   if (id === BLOCK.FIRE_PORTAL) return null;
   if (id === BLOCK.BRANCH) return BLOCK.WOOD;
   if (isCrop(id)) return cropAt(id).crop.seed;
+  if (signalInfo(id)) return signalInfo(id).base;
   return blockBase(id).base;
 }
 
@@ -226,7 +244,8 @@ export const HAZARD = { fire: 1, lava: 3 };
 const FLAMMABLE_ITEMS = new Set([ITEM.WOOD_HAMMER, ITEM.WOOD_SWORD, ITEM.WOOD_HOE, ITEM.WOOD_FISHING_ROD, ITEM.BOW,
   ITEM.CROSSBOW, ITEM.LADDER, ITEM.DOOR, ITEM.LEATHER, ITEM.LEATHER_ARMOR, ITEM.BEEF, ITEM.COOKED_BEEF, ITEM.GOLDEN_BEEF,
   ITEM.BREAD, ITEM.WHEAT, ITEM.WHEAT_SEEDS, ITEM.SULFUR_SEEDS, ITEM.SULFUR, ITEM.GUNPOWDER, ITEM.GRENADE, ITEM.TREE_SEED,
-  ITEM.SILK, ITEM.ROPE_BUNDLE, ITEM.GLIDER, ITEM.CHARCOAL, ITEM.FISH, ITEM.VOID_FISH, ITEM.LOOT_CRATE, ITEM.IRONBOUND_CRATE]);
+  ITEM.SILK, ITEM.ROPE_BUNDLE, ITEM.GLIDER, ITEM.CHARCOAL, ITEM.FISH, ITEM.VOID_FISH, ITEM.LOOT_CRATE, ITEM.IRONBOUND_CRATE,
+  ITEM.BLUEPRINT]);
 const FIREPROOF_ITEMS = new Set([ITEM.DRAGON_SCALE, ITEM.DRAGONSCALE_ARMOR, ITEM.DRAGON_CROWN, ITEM.DRAGON_HEART,
   ITEM.EMBER_HEART, ITEM.LAVA_BUCKET]);
 const FLAMMABLE_BLOCKS = new Set([BLOCK.WOOD, BLOCK.PLANKS, BLOCK.LEAVES, BLOCK.WORKBENCH, BLOCK.CHEST, BLOCK.BRANCH,

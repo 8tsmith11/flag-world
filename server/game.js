@@ -39,6 +39,7 @@ import { clickSlot, sortSlots } from './inventory.js';
 import { Arrow } from './arrow.js';
 import { RiftOrbProjectile } from './riftOrb.js';
 import { Cow, Herd, COW_BOX } from './cow.js';
+import { COW_BABY } from '../shared/config.js';
 import { Dragon, DRAGON_BOX, dragonSmashable } from './dragon.js';
 import { invalidateDragonSurface } from './dragonSurface.js';
 import { Crawler, CRAWLER_BOX } from './crawler.js';
@@ -91,6 +92,9 @@ import { AncientSystem } from './ancients.js';
 import { inAncientArena } from '../shared/ancients.js';
 import { appendFileSync } from 'node:fs';
 import { MONKEY_GAMES } from '../shared/monkeys.js';
+import { SignalSystem } from './signals.js';
+import { signalInfo } from '../shared/signals.js';
+import { BlueprintSystem } from './blueprints.js';
 
 // Runs fn, logging instead of throwing, so one error can't crash the server.
 function guard(label, fn) {
@@ -551,6 +555,8 @@ export class Game {
     this.spikes = new Spikes(this);
     this.fishing = new Fishing(this);
     this.farming = new Farming(this);
+    this.signals = new SignalSystem(this);
+    this.blueprints = new BlueprintSystem(this);
     this.world.onBlockChanged = (x, y, z, id, oldId) => {
       invalidateDragonSurface(this.world, x, z);
       this.blockChanges.set(`${x},${y},${z}`, { x, y, z, id });
@@ -565,6 +571,7 @@ export class Game {
         this.garrison?.construction?.changed(x, y, z);
       }
       this.monkeys?.changed(x,y,z);
+      this.signals?.changed(x, y, z, id, oldId);
       this.explosives?.changed(x, y, z, id);
       this.spikes?.changed(x, y, z, id);
       if (oldId === BLOCK.MERCHANT_DEPOT && id !== oldId) this.merchants?.depotRemoved(x, y, z);
@@ -597,7 +604,8 @@ export class Game {
     }
     if (save) this.loadWorldChanges(save);
     if (save) { this.merchants.load(save.merchants); this.quests.load(save.quests); this.teamProgress.load(save.teamProgress);
-      this.explosives.load(save.explosives); this.spikes.load(save.spikes); }
+      this.explosives.load(save.explosives); this.spikes.load(save.spikes); this.signals.load(save.signals);
+      this.blueprints.load(save.blueprints); }
 
     const teamFlags = new Map();
     if (save) this.loadPlayers(save, occupiedTeams, teamFlags);
@@ -687,6 +695,7 @@ export class Game {
       if (id === BLOCK.SAPLING) this.saplings.planted(x, y, z, this.tick);
       if (id === BLOCK.QUARRY_STONE) this.quarry.changed(x, y, z, id);
       if (fluidKind(id)) this.fluids.changed(x, y, z, id, BLOCK.AIR);
+      if (signalInfo(id)) this.signals.changed(x, y, z, id, BLOCK.AIR);
       this.leafDecay.placed(x, y, z, id);
     }
     for (const [key, container] of w.tileEntities) {
@@ -771,6 +780,18 @@ export class Game {
       if (!herds.has(c.herd)) herds.set(c.herd, new Herd(this.nextId++));
       const cow = new Cow(this.nextId++, herds.get(c.herd), c.x, c.y, c.z);
       cow.hp = c.hp; this.cows.set(cow.id, cow);
+      // Saved ages and calves (older saves have neither: grown, born now).
+      cow.born = this.tick - (Number(c.age) || 0);
+      if (c.growIn > 0) cow.makeCalf(this.tick, Math.min(c.growIn, ticks(COW_BABY.growSeconds)));
+    }
+    // A loaded calf follows the nearest grown cow of its herd.
+    for (const calf of this.cows.values()) if (calf.baby) {
+      let best = null, bestD = Infinity;
+      for (const c of calf.herd.cows) {
+        const d = Math.hypot(c.state.x - calf.state.x, c.state.z - calf.state.z);
+        if (!c.baby && d < bestD) { best = c; bestD = d; }
+      }
+      calf.mother = best;
     }
     // Older saves had a dragon on each team island; starter islands no longer
     // get one, so those are left out.
@@ -1149,9 +1170,56 @@ export class Game {
     return false;
   }
 
+  // True if anything with a body (a player, cow, monkey, mob) overlaps the block.
+  entityIn(x, y, z) {
+    if (this.playerIn(x, y, z)) return true;
+    const at = { x: x + 0.5, z: z + 0.5 };
+    for (const map of [this.cows, this.npcs, this.mobs]) for (const e of map.nearbyValues(at, 2)) {
+      if (e.dead) continue;
+      if (playerOverlapsBlock(e.state.x, e.state.y, e.state.z, x, y, z, playerBoxOf(e.state))) return true;
+    }
+    return false;
+  }
+
+  // Puts block `id` at x, y, z for `team` the way placing it by hand would
+  // (Builder monkeys): its container, turret, spikes, drawbridge, signal and
+  // reinforced door ownership. A door's lower half places both halves.
+  // `dir`: a drawbridge's direction (FACING_DIRS index).
+  placeBuilt(x, y, z, id, team, { dir = 0 } = {}) {
+    const cells = [[x, y, z, id]];
+    if (isDoor(id)) {
+      const state = doorState(id);
+      if (state.upper) return false;
+      cells.push([x, y + 1, z, doorBlock(state.facing, state.open, true, state.reinforced)]);
+      if (state.reinforced) this.world.doorTeams.set(`${x},${y},${z}`, team);
+    }
+    for (const [cx, cy, cz, cid] of cells) {
+      this.world.setBlock(cx, cy, cz, cid);
+      this.leafDecay?.placed(cx, cy, cz, cid);
+      const container = createContainer(getBlockDef(cid).tileEntity);
+      if (container) { this.world.tileEntities.set(`${cx},${cy},${cz}`, container); this.fluids.attach(cx, cy, cz, container); }
+      this.signals.placed(cx, cy, cz, team);
+    }
+    if (turretType(id)) this.turretController.place(x, y, z, id, team);
+    if (id === BLOCK.SPIKE_BARRICADE) this.spikes.placed(x, y, z, team);
+    const tile = this.world.tileEntities.get(`${x},${y},${z}`);
+    if (tile?.kind === 'drawbridge') { tile.team = team; tile.dir = dir; }
+    if (tile?.kind === 'assembler') tile.team = team;
+    this.teamProgress.placed(team, id);
+    return true;
+  }
+
   // Right click on a door: open or close both halves. A door can't close on a player.
   stepUse(player, pos, crouch = false) {
     const id = this.world.getBlock(pos.x, pos.y, pos.z);
+    // Levers, buttons, clocks and delay gates (server/signals.js).
+    if (this.signals.usable(id)) {
+      if (!this.inReach(player, pos)) return;
+      const result = this.signals.use(pos.x, pos.y, pos.z);
+      this.signals.notify(player, result);
+      if (result) { this.swing(player); this.teamProgress.discover(player.team, 'signalUsed'); }
+      return;
+    }
     // A lighter lights whatever it is used on that can be lit (barrels).
     if (getItemDef(player.held()).tool === 'lighter') {
       if (getBlockDef(id).ignite && this.inReach(player, pos) && this.explosives.light(pos.x, pos.y, pos.z, player)) this.swing(player);
@@ -1284,6 +1352,12 @@ export class Game {
       const reinforced = def.places === 'reinforcedDoor';
       cells = [[pos.x, pos.y, pos.z, doorBlock(facing, false, false, reinforced)],
         [pos.x, pos.y + 1, pos.z, doorBlock(facing, false, true, reinforced)]];
+    } else if (['lever', 'button', 'plate'].includes(signalInfo(def.block)?.kind)) {
+      // On the floor, or (levers and buttons) on the side of a block, like a torch.
+      const kind = signalInfo(def.block).kind, wall = pos.ny === 0 && Math.abs(pos.nx) + Math.abs(pos.nz) === 1;
+      if (pos.ny !== 1 && (kind === 'plate' || !wall)) return;
+      if (!isSupport(this.world.getBlock(pos.x - pos.nx, pos.y - pos.ny, pos.z - pos.nz))) return;
+      cells = [[pos.x, pos.y, pos.z, pos.ny === 1 ? def.block : def.block + 1 + facingOf(-pos.nx, -pos.nz)]];
     } else if (def.block === BLOCK.MERCHANT_DEPOT) {
       // One per team, on its own island's far edge with a clear dock
       // (server/merchants.js, shared/merchant.js).
@@ -1334,6 +1408,11 @@ export class Game {
     }
     if (turretType(def.block)) this.turretController.place(pos.x, pos.y, pos.z, def.block, player.team);
     if (def.block === BLOCK.SPIKE_BARRICADE) this.spikes.placed(pos.x, pos.y, pos.z, player.team);
+    for (const [x, y, z] of cells) this.signals.placed(x, y, z, player.team);
+    if (def.block === BLOCK.STEAM_ASSEMBLER) {
+      const assembler = this.world.tileEntities.get(`${pos.x},${pos.y},${pos.z}`);
+      if (assembler) assembler.team = player.team;
+    }
     if (def.block === BLOCK.DRAWBRIDGE) {
       // Owned by the placer's team; it extends the way they were facing.
       const bridge = this.world.tileEntities.get(`${pos.x},${pos.y},${pos.z}`);
@@ -1521,11 +1600,11 @@ export class Game {
   // extend/retract, length and direction). Replies with the machine's view.
   machineAction(player, msg) {
     const container = this.viewedContainer(player);
-    if (player.dead || container?.kind !== 'drawbridge' || typeof msg.action !== 'string') return;
-    if (container.team !== null && container.team !== player.team) return;
+    if (player.dead || !container?.command || typeof msg.action !== 'string') return;
+    if (container.kind === 'drawbridge' && container.team !== null && container.team !== player.team) return;
     const [x, y, z] = player.viewing.split(',').map(Number);
     const node = this.fluids.nodes.get(player.viewing) ?? { x, y, z };
-    const error = container.command(this, node, msg.action, msg.value);
+    const error = container.command(this, node, msg.action, msg.value, player);
     this.send(player, { type: S2C.CONTAINER, x, y, z, ...container.view(), ...(error ? { message: error } : {}) });
   }
 
@@ -1544,7 +1623,7 @@ export class Game {
     for (const [key, container] of this.world.tileEntities.activeEntries()) {
       const isOven = container.kind === 'furnace' || container.kind === 'alloyFurnace';
       const wasLit = isOven && container.burn > 0;
-      if (!['tank','boiler','crusher','drawbridge'].includes(container.kind) && container.tick()) container.dirty = true;
+      if (!['tank','boiler','crusher','drawbridge','assembler'].includes(container.kind) && container.tick?.()) container.dirty = true;
       if(container.pendingReturns?.length){
         const [x,y,z]=key.split(',').map(Number);
         for(const stack of container.pendingReturns)this.spawnItem(stack.item,stack.count,x+0.5,y+1,z+0.5,0,ITEM_POP_SPEED,0,ITEM_PICKUP_DELAY);
@@ -1909,7 +1988,7 @@ export class Game {
       cow.step(this.world, this.tick);
       steerGround(cow, this.world);
       this.cows.relocate(cow);
-      const inLove = (cow.loveUntil ?? 0) > this.tick, loveChanged = inLove !== !!cow.inLove;
+      const inLove = (cow.loveUntil ?? 0) > this.tick, loveChanged = inLove !== !!cow.inLove || cow.grow(this.tick);
       cow.inLove = inLove;
       if (s.y < this.world.voidY) this.removeCow(cow);
       else if (loveChanged || `${s.x},${s.y},${s.z},${s.yaw}` !== before) moved.push(cow);
@@ -1920,14 +1999,25 @@ export class Game {
 
   // Wheat in hand, right click a cow (sent as `talk`): it's in love for a
   // while. Two cows in love near each other have a calf.
+  // A calf fed wheat grows up sooner (COW_BABY.feedSpeedup of its time left).
   feedCow(player, cow) {
-    if (player.held() !== ITEM.WHEAT || this.tick < (cow.breedReadyTick ?? 0) || (cow.loveUntil ?? 0) > this.tick) return;
+    if (player.held() !== ITEM.WHEAT || !this.canFeedCow(cow)) return;
     const s = player.state, c = cow.state;
     if (Math.hypot(s.x - c.x, s.y - c.y, s.z - c.z) > NPC.talkReach + 1) return;
     player.useOne(player.selected);
     player.inventoryDirty = true;
-    cow.loveUntil = this.tick + ticks(FARMING.loveTime);
+    this.wheatCow(cow);
     this.swing(player);
+  }
+  // Whether wheat would do anything for this cow now.
+  canFeedCow(cow) {
+    if (cow.dead) return false;
+    return cow.baby || this.tick >= (cow.breedReadyTick ?? 0) && (cow.loveUntil ?? 0) <= this.tick;
+  }
+  // One wheat eaten (by hand or from a Rancher monkey).
+  wheatCow(cow) {
+    if (cow.baby) cow.growAt -= Math.floor((cow.growAt - this.tick) * COW_BABY.feedSpeedup);
+    else cow.loveUntil = this.tick + ticks(FARMING.loveTime);
   }
 
   breedCows() {
@@ -1940,13 +2030,16 @@ export class Game {
       a.loveUntil = b.loveUntil = 0;
       a.breedReadyTick = b.breedReadyTick = this.tick + ticks(FARMING.breedCooldown);
       const calf = new Cow(this.nextId++, a.herd, a.state.x, a.state.y, a.state.z);
+      calf.born = this.tick;
+      calf.makeCalf(this.tick, ticks(COW_BABY.growSeconds), a);
       this.cows.set(calf.id, calf);
       this.broadcast({ type: S2C.ENTITY_SPAWN, entity: calf.describe() });
     }
   }
 
   // A hurt cow's whole herd runs from the attacker. At 0 HP it drops leather and beef.
-  hurtCow(cow, amount, attacker) {
+  // `collect(stack)`: where its drops go instead of the ground (Rancher monkeys).
+  hurtCow(cow, amount, attacker, collect = null) {
     cow.hp = Math.max(0, cow.hp - amount);
     this.broadcast({ type: S2C.DAMAGE, id: cow.id, attackerId: attacker?.id ?? null, hp: cow.hp });
     cow.herd.panicUntil = this.tick + COW_PANIC_TICKS;
@@ -1956,8 +2049,10 @@ export class Game {
     if (cow.hp > 0) return;
     const s = cow.state;
     const roll = ([lo, hi]) => lo + Math.floor(Math.random() * (hi - lo + 1));
-    for (const [item, count] of [[ITEM.LEATHER, roll(COW_DROPS.leather)], [ITEM.BEEF, roll(COW_DROPS.beef)]]) {
-      if (count > 0) this.spawnItem(item, count, s.x, s.y + 0.5, s.z, (Math.random() - 0.5) * 2, ITEM_POP_SPEED, (Math.random() - 0.5) * 2, ITEM_PICKUP_DELAY);
+    // Calves drop nothing.
+    for (const [item, count] of cow.baby ? [] : [[ITEM.LEATHER, roll(COW_DROPS.leather)], [ITEM.BEEF, roll(COW_DROPS.beef)]]) {
+      if (count > 0 && collect) collect({ item, count });
+      else if (count > 0) this.spawnItem(item, count, s.x, s.y + 0.5, s.z, (Math.random() - 0.5) * 2, ITEM_POP_SPEED, (Math.random() - 0.5) * 2, ITEM_PICKUP_DELAY);
     }
     this.removeCow(cow);
   }
@@ -2759,6 +2854,7 @@ export class Game {
     this.saplings.tick(this.tick);
     this.farming.tick(this.tick);
     this.quarry.tick(this.tick);
+    this.signals.tick(this.tick);
     this.turretController.step(this.tick);
     this.fortressTraps.step();
 

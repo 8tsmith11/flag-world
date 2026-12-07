@@ -55,7 +55,7 @@
 //   { all: [goals] } / { any: [goals] }
 import { BLOCK } from './blocks.js';
 import { ITEM } from './itemIds.js';
-import { METALS, FLUID, EXPLOSIVES, DRAWBRIDGE, FISHING, FLAG_GRAB_TIME, FLAG_CAPTURE_TIME } from './config.js';
+import { METALS, FLUID, EXPLOSIVES, DRAWBRIDGE, FISHING, FLAG_GRAB_TIME, FLAG_CAPTURE_TIME, SIGNALS, ASSEMBLER } from './config.js';
 
 const obtained = (...ids) => ({ obtained: ids });
 const crafted = (...ids) => ({ crafted: ids });
@@ -115,6 +115,12 @@ export const QUESTS = [
   { id: 'dragons', chapter: 'adventure', x: 3, y: 2, icon: ITEM.DRAGON_SCALE, title: 'Dragons',
     goal: { any: [event('kill:dragon'), obtained(ITEM.DRAGON_SCALE)] }, reward: items(ITEM.LOOT_CRATE, 1),
     text: ['Dragons guard the central island and their roosts. Hurt one and it hunts you, burning through trees and wood, so fight from behind stone. Eight of their scales make armor fire can\'t touch.'] },
+  { id: 'signals', chapter: 'adventure', x: 4, y: 1, deps: ['furnace'], icon: BLOCK.SIGNAL_WIRE, title: 'Signals',
+    goal: { any: [made(BLOCK.SIGNAL_WIRE), event('signalUsed')] }, reward: items(BLOCK.LEVER, 2),
+    text: [`A copper ingot makes ${SIGNALS.craft.wirePerCopper} signal wire. Wire carries power from levers, buttons, pressure plates, day sensors and clocks to doors, drawbridges, TNT and lamps; gates combine signals, and a Monkey Signal beside a monkey's home switches it on and off.`] },
+  { id: 'blueprints', chapter: 'adventure', x: 4, y: 2, icon: ITEM.BLUEPRINT, title: 'Blueprints',
+    goal: obtained(ITEM.BLUEPRINT), reward: items(ITEM.CHARCOAL, 4),
+    text: ['A Blueprint Workbench saves the blocks in a box beside it as a Blueprint, or makes a ready-made one. Give it to a Builder monkey with a supply chest and it builds it for you.'] },
   { id: 'eels', chapter: 'beyond', x: 0, y: 2, icon: ITEM.RIFT_ORB, title: 'Void Eels',
     goal: event('kill:eel'), reward: items(ITEM.IRONBOUND_CRATE, 1),
     text: ['Something moves in the void below the islands, mostly after dark, and it doesn\'t like you hanging over the edge. Kill one.'] },
@@ -136,8 +142,8 @@ export const QUESTS = [
     goal: event('merchantSale', 200), reward: items(ITEM.GOLD_COIN, 10),
     text: ['Earn 200 gold coins from the Sky Merchant, by hand or through your depot.'] },
   { id: 'assemblyLine', chapter: 'adventure', x: 5, y: 4, challenge: true, emblem: 'assemblyLine', title: 'Assembly Line',
-    goal: event('monkeyCrafted', 50), reward: items(ITEM.IRONBOUND_CRATE, 1),
-    text: ['Have Craftsman monkeys craft 50 times.'] },
+    goal: event('assemblerCrafted', 50), reward: items(ITEM.IRONBOUND_CRATE, 1),
+    text: ['Have Steam Assemblers craft 50 times.'] },
 
   // ======== Monkey Business ========
   { id: 'waterworks', chapter: 'business', x: 0, y: 0, icon: BLOCK.FLUID_PUMP, title: 'Waterworks',
@@ -150,6 +156,9 @@ export const QUESTS = [
   { id: 'drawbridge', chapter: 'business', x: 2, y: 0, deps: ['steam'], icon: BLOCK.DRAWBRIDGE, title: 'Drawbridge',
     goal: { all: [made(BLOCK.DRAWBRIDGE), event('drawbridgeExtended')] },
     text: [`A drawbridge (${DRAWBRIDGE.craftBronze} bronze, ${DRAWBRIDGE.craftIron} iron, a pipe) lays a bridge of planks from a platform's edge on steam, and only your team can work it.`] },
+  { id: 'assembler', chapter: 'business', x: 1, y: 1, deps: ['steam'], icon: BLOCK.STEAM_ASSEMBLER, title: 'Steam Assembler',
+    goal: made(BLOCK.STEAM_ASSEMBLER), reward: items(BLOCK.CHEST, 2),
+    text: [`A Steam Assembler crafts the recipe you choose from the chests touching it into the chest on its output side, for ${ASSEMBLER.steamPerCraft} steam a craft.`] },
   { id: 'lavaFishing', chapter: 'business', x: 0, y: 1, icon: ITEM.BRONZE_FISHING_ROD, title: 'Lava Fishing',
     goal: event('fishCaught:lava'), reward: items(ITEM.IRONBOUND_CRATE, 1),
     text: [`A bronze rod (a wooden rod and ${FISHING.craft.bronzeRodBronze} bronze) can fish in lava, and pulls richer catches everywhere.`] },

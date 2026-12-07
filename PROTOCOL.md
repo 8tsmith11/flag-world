@@ -524,7 +524,7 @@ can continue within 32 blocks. Sessions expire after 60 seconds.
 | `cup` | `session`, integer `value` 0–2 | Choose the final cup position after the watch timer |
 | `retry` | — | Start another random game on a wild monkey |
 | `configure` | `config`, `revision` | Owning team only; reject stale settings rather than overwrite a teammate |
-| `inventory` | `grid:"player"\|"monkey"\|"gear"`, integer `slot`, `button:"left"\|"right"`, optional `shift` | Owning team with this monkey open only; normal cursor clicks, half stacks/right-click singles, or shift transfers between the player and the monkey. `gear` slot 0 is the tool slot (tools only), slot 1 the armor slot (armor only); shift from the player puts a tool or armor in its empty gear slot, else the inventory |
+| `inventory` | `grid:"player"\|"monkey"\|"gear"`, integer `slot`, `button:"left"\|"right"`, optional `shift` | Owning team with this monkey open only; normal cursor clicks, half stacks/right-click singles, or shift transfers between the player and the monkey. `gear` slot 0 is the tool slot (tools, plus buckets for Operators), slot 1 the armor slot (armor only); shift from the player puts a tool or armor in its empty gear slot, else the inventory |
 | `teleportHome` | — | Owning team only; move the monkey to a clear space beside the team's keep |
 | `close` | — | Close this player's view/session |
 
@@ -541,14 +541,23 @@ consume that stack. Closing configuration stows the player's cursor as for
 other inventory screens.
 
 `config` is `{role, sources, dests, sites, blocks, cornerA, cornerB, home,
-quarry, radius, filter, waypoints, post, workbench, recipe, collect, surplus,
-destSlots, destFilters}`
+quarry, radius, filter, waypoints, post, collect, surplus, destSlots,
+destFilters, fishSpot, castDir, targets, deposit, supply, herdSize, build}`
 (`defaultMonkeyConfig` in `shared/monkeys.js`; fields added later default when
 a saved configuration lacks them).
 Roles: `idle`, `courier`, `collector`, `lumberjack`, `quarry`, `farmer`,
-`craftsman`, `guard`, `lookout`. `waypoints` is a BlockPos list (up to 8, a
-guard's patrol points); `post` (lookout) and `workbench` (craftsman) are
-BlockPos or null; `recipe` is a non-creative recipe id or null (craftsman);
+`fisherman`, `operator`, `rancher`, `builder`, `guard`, `lookout`. The old
+`craftsman` role was replaced by the Steam Assembler: a saved (or sent)
+`craftsman` configuration loads as `idle`, and its `workbench`/`recipe` fields
+are ignored. `waypoints` is a BlockPos list (up to 8, a guard's patrol
+points); `post` (lookout) is BlockPos or null; `targets` (operator) is a
+BlockPos list up to 16; `deposit` (operator, rancher; optional) and `supply`
+(rancher's wheat, builder's materials) are BlockPos or null; `herdSize`
+(rancher) is 1–16, default 4; `build` (builder) is null or `{x, y, z, rot
+0–3, mirror, confirmed}`: the blueprint's lowest corner, quarter turns
+clockwise and an east-west flip (`placementCells` in `shared/blueprints.js`),
+building only once confirmed; a builder can't confirm a placement (same
+corner) another builder of its team has confirmed.
 `collect` (default true) is whether a lumberjack, quarry, farmer or fisherman
 keeps what it gathers (a fisherman with it off leaves each catch at its feet
 for a collector); `surplus` (`"discard"`, the default, or `"deliver"`;
@@ -604,12 +613,33 @@ drops go into its inventory.
   harvests ripe crops on farmland and replants the crop kind it last saw on
   each plot, keeping 16 seeds per crop back from deliveries. It never tills.
 
-- Craftsman: from its `sources` it takes exactly the ingredients of `recipe`
-  for as many crafts as it can finish and keep (simulated on its 9 slots with
-  what it already carries: stack sizes, multi-item and unstackable outputs and
-  the room freed as ingredients are used), crafts one per 0.5 s at its
-  `workbench` through the normal recipe check, and delivers everything but
-  ingredients. With a full destination it waits (status says so).
+- Operator (`server/monkeyAutomation.js`): walks `targets` in order, round
+  and round, right clicking each with its tool slot item and pausing 1 s:
+  bare hands open/close doors (never on someone), flip levers, press
+  buttons, toggle its team's drawbridges and harvest ripe crops; a lighter
+  lights explosive barrels; a hoe tills grass or dirt; an empty bucket
+  scoops a water or lava source; a full bucket pours on top of the target.
+  Any other tool: status `Can't operate…`. What it gains goes to `deposit`
+  (else onto the ground there).
+- Rancher: counts grown cows and calves inside the pen (`penBox`: between
+  the corners, up to 3 above). Grown + calves + pairs in love below
+  `herdSize`: it feeds wheat (from `supply`, else `deposit`) to breedable
+  grown cows; grown cows above `herdSize`: it kills the oldest (`born`) with
+  its tool's melee damage (bare hands 2), keeping the drops for `deposit`.
+  It never targets calves. A count has to hold for 3 thinks before it acts.
+- Builder: builds the Blueprint in its inventory at `build`, the lowest
+  layer with work first: breaks what doesn't belong (only with a hammer and
+  the blueprint's `clear`), then places blocks it carries through
+  `Game.placeBuilt` (containers, teams, both door halves). It fetches the
+  build's materials from `supply`, waits at home while they're missing, and
+  rechecks the finished build every 5 s, repairing it. Blocks it breaks go
+  back to `supply`. Configure views of a builder carry `blueprint: {id, name,
+  tip, size, clear, blocks, canClear}` (or null) for the client's ghost
+  blocks.
+- Monkey Signal: a monkey whose `home` block (or the cell above it) touches
+  a Monkey Signal only works while one of them is powered. Switched off, it
+  finishes its task, walks home and sits (status `Switched off`); a guard
+  still fights whoever hurts it or comes within 4 blocks in sight.
 - Guard (`server/monkeyGuard.js`): walks `waypoints` in order, looping (one
   point: stays there). Fights whatever `server/hostility.js` calls hostile to
   its team (enemy players and tamed monkeys, goblins, Crawlers, Void Eels,
@@ -685,9 +715,10 @@ view (with `message` when refused).
 ### `machineAction`
 
 Match players only, `{action, value?}`: a control on the machine screen you
-have open (in reach). Only drawbridges have controls, and only the team that
-placed one may use them. The reply is a fresh `container` view, with
-`message` when refused.
+have open (in reach). Drawbridges (only for the team that placed one), Steam
+Assemblers and Blueprint Workbenches have controls. The reply is a fresh
+`container` view, with `message` when refused (or, for a workbench, to say
+what happened).
 
 | Action | Value | Behavior |
 |--------|-------|----------|
@@ -696,6 +727,25 @@ placed one may use them. The reply is a fresh `container` view, with
 | `width` | int 1..5 | Bridge width (lanes side by side); refused unless fully retracted |
 | `direction` | int 0..3 | North, east, south, west (`FACING_DIRS`); refused unless fully retracted |
 | `side` | 1 or -1 | The bridge runs beside the mechanism on its right (1) or left (-1) side; refused unless fully retracted |
+
+Steam Assembler (`server/assembler.js`):
+
+| Action | Value | Behavior |
+|--------|-------|----------|
+| `recipe` | recipe id or null | The non-creative crafting recipe it makes (station or not) |
+| `output` | int 0..5 or null | The side its output chest is on, in `FLUID_FACES` order (west, east, below, above, north, south) |
+
+Blueprint Workbench (`server/blueprints.js`; settings are shared by everyone
+with it open):
+
+| Action | Value | Behavior |
+|--------|-------|----------|
+| `box` | `{offset: [x,y,z], size: [x,y,z]}` | The selection: lowest corner relative to the bench (each -32..32), size 1..32 per axis |
+| `name` / `tip` | string | Blueprint name (up to 32 characters) and hover tip (up to 160) |
+| `clear` | bool | "Clear empty space": a Builder with a hammer breaks anything in the box that isn't in the design |
+| `save` | — | Pays `BLUEPRINT_SAVE_COST` (2 planks, 1 charcoal) and gives a Blueprint of the box's blocks (refused if empty) |
+| `craft` | library key | Pays that library entry's cost and gives its Blueprint |
+| `library` | — | Creative only: writes the box, name, tip and clear flag into the built-in library (`server/blueprintLibrary.json`), replacing an entry of the same name |
 
 ### `reclaim`
 
@@ -1474,7 +1524,7 @@ smelt, the half-done item starts over.
 | Field       | Type   | Notes |
 |-------------|--------|-------|
 | `x`,`y`,`z` | int    | The block |
-| `kind`      | string | `"chest"`, `"furnace"`, `"alloyFurnace"`, `"tank"`, `"boiler"`, `"crusher"`, `"anvil"`, `"depot"` or `"drawbridge"` |
+| `kind`      | string | `"chest"`, `"furnace"`, `"alloyFurnace"`, `"tank"`, `"boiler"`, `"crusher"`, `"anvil"`, `"depot"`, `"drawbridge"`, `"assembler"` or `"blueprintBench"` |
 | `slots`     | (ItemStack \| null)[] | Chest: 27. Furnace: input, fuel, output. Alloy furnace: three ingredients, fuel, output. Boiler: fuel. Crusher: input, output. Tank: none. Anvil: one. Depot: 9 selling slots then 9 coin slots (take only) |
 | `status`    | string | Machines and depots: what it is doing or why it isn't, e.g. `"Operating"`, `"Missing fuel: ..."`, `"Missing materials: needs 1 more tin"`, `"Insufficient steam: ..."`, `"Output full: ..."`, `"Invalid recipe: ..."`, `"Idle: ..."` |
 | `copper`,`tin` | int | Alloy furnace: units of copper and tin in its ingredient slots (ore, dust and ingots each count one) |
@@ -1485,6 +1535,10 @@ smelt, the half-done item starts over.
 | `fluid`,`amount`,`capacity` | string \| null, number, number | Tank group contents and capacity |
 | `water`,`steam`,`waterCapacity`,`steamCapacity` | number | Boiler's internal buffers and limits |
 | `steamReceived` | number | Crusher's steam received in the last tick, units/s |
+| `recipe`,`output`,`made` | string \| null, int \| null, int | Steam Assembler: chosen recipe, output side (`FLUID_FACES` index), crafts done here |
+| `steamStored`,`steamStorage`,`steamPerCraft` | number | Steam Assembler: its own steam store, its size and a craft's cost (`progress` is the current craft, 0..1) |
+| `offset`,`size`,`name`,`tip`,`clear`,`maxSize` | | Blueprint Workbench: the selection box (offset from the bench and size), name, tip, clear flag and the size cap |
+| `saveCost`,`library` | `{item,count}[]`, object[] | Blueprint Workbench: what saving costs; the library's entries `{key, name, tip, size, cost, materials}` |
 
 Alloy furnaces from older saves (`[a, b, fuel, output]`) are moved to the
 five-slot layout when loaded.
@@ -1681,8 +1735,13 @@ and bread (3 wheat, heals 5). Tuning is `FARMING` in `shared/config.js`.
   or by losing their support, they drop nothing. Mushrooms, glow mushrooms
   and glow moss drop however they are broken.
 - Feeding wheat to a cow (`talk` on it) puts it in love for 30 s; two cows in
-  love within 8 blocks have a calf (a new cow in the first one's herd,
-  announced with `entitySpawn`), then wait 5 minutes before breeding again.
+  love within 8 blocks have a calf (in the first one's herd, announced with
+  `entitySpawn`), then wait 5 minutes before breeding again.
+- Calves (`COW_BABY`): cow snapshots carry `baby: true` (drawn at half size,
+  with a half-size box). A calf follows its mother, grows up after 5 minutes
+  (wheat fed to it takes 10% of the time left off), can't fall in love and
+  drops nothing. Saves keep each cow's age and a calf's time left; a loaded
+  calf follows the nearest grown cow of its herd.
 - Grass spreads: each tick, 3 random columns within 40 blocks of each player
   are checked, and exposed top dirt next to grass (within one block up or
   down) becomes grass.
@@ -2039,6 +2098,58 @@ to the same successful world and record the resolved seed as `world.seed`.
   quests; progress is separate. Saves keep opened chapters, completions,
   claims, team progress and each player's `seen` marks.
 
+## Automation: signals, Steam Assembler, blueprints
+
+Ids are `AUTOMATION_IDS` in `shared/config.js` (blocks 173–218, item 345);
+tuning is `SIGNALS`, `ASSEMBLER`, `COW_BABY`, `RANCHER`, `OPERATOR`,
+`MONKEY_SIGNAL` and `BLUEPRINT`.
+
+- **Signal blocks** (`shared/signals.js`) keep their state in the block id,
+  so on/off changes are ordinary `blockChange`s: wire 173/174 (off/on),
+  lever 175–184 and button 185–194 (off: floor, then walls facing 0–3; on:
+  the same), pressure plate 195/196, day sensor 197/198, clock 199/200,
+  lamp 201/202, AND/OR/XOR/NOT/delay/latch gates 203–214 (off/on pairs),
+  Monkey Signal 215/216. Every variant drops its plain item. Levers and
+  buttons go on the floor or the side of a block (like torches) and break
+  without it; plates need a block below.
+- **Power** (`server/signals.js`): wire joined face to face is one network,
+  with unlimited range, updating the same tick. A network is on while a
+  source that's on (lever, button for 1 s, plate while a player, monkey or
+  creature stands on it, day sensor while `dayTime < 0.5`, clock for 0.25 s
+  every 1–60 s) touches any of its wires, or a lit gate's top or bottom does.
+  A block is powered by a powered wire touching it, a source that's on
+  touching it, or a lit gate right above or below it. Ordinary blocks never
+  pass power on. Wire is drawn linking to every non-air neighbour.
+- **Gates** read their four sides and answer one tick later: AND 2+ sides,
+  OR 1+, XOR an odd number, NOT none; delay follows its sides after
+  1–100 ticks (default 10); latch flips on each rising edge. Gate loops are
+  fine (a NOT wired into itself blinks); a runaway circuit is capped at 4096
+  gate changes a tick.
+- **Right click** (`input.use`) flips a lever, presses a button, cycles a
+  clock's period (1, 2, 3, 5, 10, 15, 30, 60 s) or a delay gate's delay
+  (1, 2, 4, 10, 20, 40, 100 ticks); clocks and delay gates answer with a
+  `notice`. Crouching with a block places against them instead.
+- **Reactors** act when their power changes (and when first seen powered):
+  doors open while powered and close after (never on someone; it tries again
+  every second), drawbridges extend and retract (`Drawbridge.command`,
+  retried while moving or short of steam), explosive barrels are lit with a
+  1 s fuse, lamps and Monkey Signals light. Reinforced doors and drawbridges
+  only count signal blocks placed by their own team. The Steam Assembler
+  ignores signals.
+- **Steam Assembler** (block 217, container `assembler`, fluid kind
+  `assembler`): crafts its chosen recipe from chests touching it (any side
+  but the output side) into the chest on its output side; 2 s and 30 steam a
+  craft (its own store holds 120, filled from pipes at 40/s). Each craft
+  records `assemblerCrafted` for the team.
+- **Blueprints**: item 345 (stack size 1) whose one `mods` entry is
+  `{id:"blueprint", value, name, tip, size}`; `value` is a layout id on the
+  server (`server/blueprints.js`): `premade:<key>` for the built-in library,
+  `c<n>` for ones saved in the match (saved with the match). Layouts record
+  each cell's block in its plain state (doors closed, signals off, crops
+  unripe); liquids, leaves, unbreakable and unobtainable blocks are left out.
+  The Blueprint Workbench (block 218, container `blueprintBench`) saves one
+  (see `machineAction`).
+
 ## Explosives and defensive infrastructure
 
 - **Sulfur** (`CROPS.sulfur` in `shared/blocks.js`): a farm crop (blocks
@@ -2049,7 +2160,7 @@ to the same successful world and record the resolved seed as `world.seed`.
 - **Gunpowder** (1 sulfur + 1 charcoal → 2, no station), **grenades** (2
   gunpowder + 1 copper → 2, workbench), **explosive barrels** (6 gunpowder
   + 4 planks + 1 copper, workbench) and the **lighter** (1 gunpowder + 1 iron,
-  workbench; reusable, no durability or fuel). Craftsman monkeys can make all
+  workbench; reusable, no durability or fuel). A Steam Assembler can make all
   of them.
 - **Explosions** (`server/explosives.js`, tuning in `EXPLOSIVES`): damage to
   entities falls linearly with distance and is scaled by 0.4 through solid

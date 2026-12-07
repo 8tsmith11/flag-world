@@ -1,9 +1,12 @@
-import { MONKEY_WORK as C, MONKEY_DUTY as D } from './config.js';
+import { MONKEY_WORK as C, MONKEY_DUTY as D, OPERATOR, RANCHER } from './config.js';
 
 // Working monkey roles, what each does (shown when hovering in the monkey
 // screen), and the block selections each needs, in the order the selection
 // mode walks through them.
-export const MONKEY_ROLES=['idle','courier','collector','lumberjack','quarry','farmer','craftsman','fisherman','guard','lookout'];
+// The Craftsman role was replaced by the Steam Assembler block: saved
+// Craftsmen load as Idle (MonkeyWorkers.parseConfig).
+export const MONKEY_ROLES=['idle','courier','collector','lumberjack','quarry','farmer','fisherman','operator','rancher','builder',
+  'guard','lookout'];
 // Gathering roles that can leave what they gather on the ground (Collect drops off).
 // Roles with a Collect drops switch (off: what they gather is left on the
 // ground for collector monkeys and players).
@@ -15,8 +18,10 @@ export const ROLE_INFO={
   lumberjack:{name:'Lumberjack',tip:'Chops down whole grown trees at its tree sites, replants a sapling and delivers the wood. Faster with a better hammer.'},
   quarry:{name:'Quarry',tip:'Digs out a box, a circle or single blocks with the tool you give it and brings the blocks back once it carries enough. It never digs a block that would open a hole into the void, and climbs walls to get out.'},
   farmer:{name:'Farmer',tip:'Harvests ripe crops on farmland inside its area and replants the same crop. It never tills new soil.'},
-  craftsman:{name:'Craftsman',tip:'Takes the ingredients of one recipe from its sources, crafts it at its workbench and delivers what it makes. It only takes as many sets as it can finish and carry.'},
   fisherman:{name:'Fisherman',tip:'Takes bait from its sources, stands on its fishing spot and casts a short way out in its direction, into water, lava or the void below. It reels in every bite, but fishes at a tenth of your speed (faster with a Swift rod), and after each catch walks it to its destinations before casting again (or, with Collect drops off, leaves it at its feet for a collector monkey). Give it a fishing rod.'},
+  operator:{name:'Operator',tip:`Walks around its targets (up to ${OPERATOR.maxTargets}) in order and right clicks each with the tool in its tool slot: bare hands open and close doors, flip levers, press buttons, run your drawbridges and harvest ripe crops; a lighter lights TNT; a hoe tills soil; a bucket scoops up a source and a full one pours on top of the target. Anything it picks up goes to its deposit. It runs nonstop: switch it with a Monkey Signal.`},
+  rancher:{name:'Rancher',tip:'Keeps the cows in its pen at the herd size you set. With too few grown cows it feeds pairs wheat from its supply so they breed; with too many it culls the oldest and puts the beef and leather in its deposit. It never hurts calves.'},
+  builder:{name:'Builder',tip:'Builds the Blueprint in its inventory where you place it, bottom layer first, with blocks from its supply chest. It goes home while materials run out, keeps checking the build and replaces missing blocks. With a hammer and the blueprint\'s "clear empty space" on, it also breaks what doesn\'t belong inside the box.'},
   guard:{name:'Guard',tip:'Walks its patrol points in order and back to the first (or stands at a single point). Attacks enemy players and monkeys, goblins and hostile creatures it sees, but never chases far from its route. Give it a sword, axe or bow and armor.'},
   lookout:{name:'Lookout',tip:`Stands at its post and watches. When it sees an enemy player or goblin (up to ${D.lookout.range} blocks, ${D.lookout.spyglassRange} with a spyglass in its tool slot) it warns your whole team. With a spyglass it also says who it saw.`},
 };
@@ -32,7 +37,10 @@ export const MONKEY_FIELDS={
   home:{name:'Home',color:0xbf5af2,tip:'Where it waits when there is nothing to do. Optional.'},
   waypoints:{name:'Patrol points',list:true,color:D.waypointColor,max:D.maxWaypoints,tip:'Blocks to stand on, visited in order and then back to the first. One point: it guards that spot.'},
   post:{name:'Lookout post',color:D.postColor,tip:'The block it stands on to keep watch. Somewhere high with a wide view works best.'},
-  workbench:{name:'Workbench',color:D.workbenchColor,tip:'The workbench it crafts at.'},
+  targets:{name:'Targets',list:true,color:OPERATOR.color,max:OPERATOR.maxTargets,tip:'Blocks it right clicks, in the order you pick them, then round again.'},
+  deposit:{name:'Deposit',color:0x3d8bff,tip:'A chest for whatever it picks up. Optional.'},
+  supply:{name:'Supply',color:0xff9a2e,tip:'The chest it takes materials (or wheat) from.'},
+  build:{name:'Placement',color:0x3d8bff,tip:'Where the blueprint goes: click the block its lowest corner stands on.'},
   fishSpot:{name:'Fishing spot',color:0x5ac8fa,tip:'The block it stands on to fish. It casts about one block out from here, in its casting direction: put water, lava or open void below that.'},
 };
 // Fisherman casting directions (FACING_DIRS order).
@@ -48,7 +56,9 @@ export function monkeyFields(config) {
     case 'collector': return ['dests'];
     case 'lumberjack': return config.collect===false?['sites']:['sites','dests'];
     case 'farmer': return config.collect===false?['cornerA','cornerB']:['cornerA','cornerB','dests'];
-    case 'craftsman': return ['sources','workbench','dests'];
+    case 'operator': return ['targets','deposit'];
+    case 'rancher': return ['cornerA','cornerB','supply','deposit'];
+    case 'builder': return ['supply'];
     case 'fisherman': return ['fishSpot','sources','dests'];
     case 'guard': return ['waypoints'];
     case 'lookout': return ['post'];
@@ -62,6 +72,8 @@ export function monkeyFields(config) {
 // The label of a field for this configuration (a circle's corner is its center).
 export function fieldName(config,field) {
   if(field==='cornerA'&&config.role==='quarry'&&config.quarry.shape==='circle')return 'Center';
+  if(config.role==='rancher'&&(field==='cornerA'||field==='cornerB'))return `Pen ${MONKEY_FIELDS[field].name.toLowerCase()}`;
+  if(config.role==='rancher'&&field==='supply')return 'Wheat supply';
   return MONKEY_FIELDS[field].name;
 }
 // Quarry options, with what they do on hover.
@@ -79,7 +91,18 @@ export const MONKEY_NAMES=['Mango','Pip','Coco','Bongo','Peanut','Nori','Mochi',
 export const MONKEY_GAMES=['simon','memory','cups'];
 export const defaultMonkeyConfig=()=>({role:'idle',sources:[],dests:[],sites:[],blocks:[],cornerA:null,cornerB:null,home:null,
   quarry:{shape:'box',axis:'down',depth:4,radius:3,returnAt:32},radius:C.defaultRadius,filter:{mode:'blacklist',items:[]},
-  waypoints:[],post:null,workbench:null,recipe:null,collect:true,surplus:'discard',destSlots:{},destFilters:{},fishSpot:null,castDir:0});
+  waypoints:[],post:null,collect:true,surplus:'discard',destSlots:{},destFilters:{},fishSpot:null,castDir:0,
+  targets:[],deposit:null,supply:null,herdSize:RANCHER.defaultHerd,build:null});
+// Fields that are optional selections (the rest of monkeyFields are needed).
+export const OPTIONAL_FIELDS=['home','deposit'];
+// A Rancher's pen: the box between its corners, from one below the lower
+// corner to penHeight above the higher one.
+export function penBox(config) {
+  const a=config.cornerA,b=config.cornerB;
+  if(!a||!b)return null;
+  return {x0:Math.min(a.x,b.x),x1:Math.max(a.x,b.x),z0:Math.min(a.z,b.z),z1:Math.max(a.z,b.z),
+    y0:Math.min(a.y,b.y),y1:Math.max(a.y,b.y)+RANCHER.penHeight};
+}
 export function monkeyFilter(config,item) {
   const included=config.filter.items.includes(item);
   return config.filter.mode==='whitelist'?included:!included;

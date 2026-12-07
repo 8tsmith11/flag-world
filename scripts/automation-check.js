@@ -1,0 +1,488 @@
+// Full-match checks for the automation update: signal wire, sources, gates
+// and reactors; the Monkey Signal; Operator, Rancher and Builder monkeys;
+// calves; the Steam Assembler; blueprints and the Blueprint Workbench; and
+// saving all of it. Everything happens on a flat platform built in the sky
+// of a small world (seed 2).
+//   node scripts/automation-check.js
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { Game } from '../server/game.js';
+import { TEAMS } from '../shared/protocol.js';
+import { BLOCK, doorBlock, doorState, getBlockDef } from '../shared/blocks.js';
+import { ITEM } from '../shared/items.js';
+import { TICK_RATE, SIGNALS, COW_BABY, ASSEMBLER } from '../shared/config.js';
+import { signalBlock, signalInfo } from '../shared/signals.js';
+import { defaultMonkeyConfig } from '../shared/monkeys.js';
+import { placementCells, blueprintMatches, decodeCells, turnBlock, turnCell } from '../shared/blueprints.js';
+import { BLUEPRINT_SAVE_COST } from '../shared/recipes.js';
+import { WorkMonkey } from '../server/monkeyWorkers.js';
+import { Chest, createContainer } from '../server/containers.js';
+import { Cow, Herd } from '../server/cow.js';
+import { writeSave, SAVE_DIR } from '../server/save.js';
+
+const game = new Game(); game.worldSize = 'small'; game.hostId = 1; game.nextId = 3; game.save = () => null; // no save files from checks
+const socketFor = () => ({ readyState: 1, send: () => {} });
+const members = (g) => { for (let i = 1; i <= 2; i++) g.members.set(i, { id: i, name: `Test ${i}`, team: i - 1, color: TEAMS[i - 1].color, ready: true,
+  session: { socket: socketFor(), creative: false, localHost: true } }); };
+members(game);
+const log = console.log; console.log = () => {};
+game.startMatch(game.members.get(1), { seed: '2' });
+console.log = log;
+const world = game.world, host = game.players.get(1), enemy = game.players.get(2);
+host.immortal = true;
+const ox = Math.floor(host.state.x) - 24, oz = Math.floor(host.state.z) - 24, Y = world.sizeY - 30;
+for (let x = ox; x < ox + 48; x++) for (let z = oz; z < oz + 48; z++) world.setBlock(x, Y, z, BLOCK.STONE);
+const P = (dx, dz, dy = 1) => ({ x: ox + dx, y: Y + dy, z: oz + dz });
+const set = (p, id) => world.setBlock(p.x, p.y, p.z, id);
+const get = (p) => world.getBlock(p.x, p.y, p.z);
+const park = (who, dx, dz) => Object.assign(who.state, { x: ox + dx + 0.5, y: Y + 1, z: oz + dz + 0.5, vx: 0, vy: 0, vz: 0, kx: 0, kz: 0 });
+park(host, 2, 46); park(enemy, 46, 46);
+const run = (n, until = () => false) => { for (let i = 0; i < n; i++) { game.update(); if (until()) return true; } return false; };
+run(3);
+const on = (p) => !!signalInfo(get(p))?.on;
+const use = (p) => game.signals.use(p.x, p.y, p.z);
+const chestAt = (p) => { set(p, BLOCK.CHEST); const c = new Chest(); world.tileEntities.set(`${p.x},${p.y},${p.z}`, c); return c; };
+const count = (slots, item) => slots.reduce((n, s) => n + (s?.item === item ? s.count : 0), 0);
+const monkey = (dx, dz, config) => {
+  const m = new WorkMonkey(game.nextId++, game.monkeys, { x: ox + dx + 0.5, y: Y + 1, z: oz + dz + 0.5 });
+  m.team = host.team; m.status = 'Ready';
+  game.npcs.set(m.id, m);
+  game.monkeys.applyConfig(m, { ...defaultMonkeyConfig(), ...config });
+  return m;
+};
+const clearArea = (x0, z0, x1, z1) => { for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) for (let y = 1; y <= 12; y++) set(P(x, z, y), BLOCK.AIR); };
+
+// ---- Wire: any length, the same tick, only through wire ----
+{
+  const lever = P(1, 1), lamp = P(42, 1);
+  set(lever, signalBlock('lever', false));
+  for (let x = 2; x < 42; x++) set(P(x, 1), BLOCK.SIGNAL_WIRE);
+  set(lamp, BLOCK.LAMP);
+  run(2);
+  assert.ok(!on(lamp), 'the lamp lit with the lever off');
+  use(lever); run(1);
+  assert.ok(on(lamp), 'power did not cross 40 wires in one tick');
+  assert.ok(on(P(20, 1)), 'powered wire did not change its look');
+  assert.ok(getBlockDef(get(lamp)).emission > 0, 'a lit lamp gives no light');
+  // A gap breaks the line; filling it joins it again.
+  set(P(20, 1), BLOCK.AIR); run(1);
+  assert.ok(!on(lamp) && on(P(10, 1)) && !on(P(30, 1)), 'a cut wire still carried power');
+  set(P(20, 1), BLOCK.SIGNAL_WIRE); run(1);
+  assert.ok(on(lamp), 'a mended wire did not carry power');
+  // An ordinary block between wires doesn't pass it on.
+  set(P(20, 1), BLOCK.STONE); run(1);
+  assert.ok(!on(lamp), 'a stone block relayed power');
+  set(P(20, 1), BLOCK.SIGNAL_WIRE); use(lever); run(1);
+  assert.ok(!on(lamp) && !on(P(5, 1)), 'the line stayed on with the lever off');
+  clearArea(1, 1, 42, 1);
+}
+
+// ---- Reactors: doors (both halves, never closing on someone), barrels ----
+{
+  const lever = P(1, 4), door = P(3, 4);
+  set(lever, signalBlock('lever', false)); set(P(2, 4), BLOCK.SIGNAL_WIRE);
+  set(door, doorBlock(0, false, false)); set({ ...door, y: door.y + 1 }, doorBlock(0, false, true));
+  run(2);
+  use(lever); run(2);
+  assert.ok(doorState(get(door)).open && doorState(get({ ...door, y: door.y + 1 })).open, 'a powered door did not open');
+  park(host, 3, 4);
+  use(lever); run(3);
+  assert.ok(doorState(get(door)).open, 'a door closed on a player');
+  park(host, 2, 46);
+  run(TICK_RATE * SIGNALS.retrySeconds + 2);
+  assert.ok(!doorState(get(door)).open, 'the door did not close once the doorway was clear');
+  // A reinforced door only answers its own team's signals.
+  set(door, doorBlock(0, false, false, true)); set({ ...door, y: door.y + 1 }, doorBlock(0, false, true, true));
+  world.doorTeams.set(`${door.x},${door.y},${door.z}`, enemy.team);
+  game.signals.placed(lever.x, lever.y, lever.z, host.team); game.signals.placed(door.x - 1, door.y, door.z, host.team);
+  use(lever); run(2);
+  assert.ok(!doorState(get(door)).open, 'another team\'s lever opened a reinforced door');
+  world.doorTeams.set(`${door.x},${door.y},${door.z}`, host.team); set(P(2, 4), BLOCK.AIR); run(1); set(P(2, 4), BLOCK.SIGNAL_WIRE);
+  game.signals.placed(door.x - 1, door.y, door.z, host.team); run(2);
+  assert.ok(doorState(get(door)).open, 'the team\'s own lever did not open its reinforced door');
+  clearArea(1, 4, 3, 4);
+  // TNT goes off when powered.
+  const barrel = P(44, 40);
+  set(barrel, BLOCK.EXPLOSIVE_BARREL); set(P(44, 41), signalBlock('lever', false));
+  run(2);
+  const lit = game.explosives.barrels.size;
+  use(P(44, 41)); run(1);
+  assert.equal(get(barrel), BLOCK.AIR, 'a powered barrel was not lit');
+  assert.equal(game.explosives.barrels.size, lit + 1, 'no lit barrel appeared');
+  run(TICK_RATE * (SIGNALS.barrelFuseSeconds + 1));
+  for (let x = ox; x < ox + 48; x++) for (let z = oz; z < oz + 48; z++) world.setBlock(x, Y, z, BLOCK.STONE);
+  clearArea(38, 36, 47, 47);
+}
+
+// ---- Gates: four side inputs, top and bottom output, one tick late ----
+{
+  const gate = P(10, 10), lamp = P(10, 10, 2);
+  const levers = [P(9, 10), P(11, 10), P(10, 9), P(10, 11)];
+  const setup = (kind) => {
+    set(gate, signalBlock(kind, false)); set(lamp, BLOCK.LAMP);
+    for (const p of levers) set(p, signalBlock('lever', false));
+    run(3);
+  };
+  const inputs = (n) => { levers.forEach((p, i) => { if (on(p) !== i < n) use(p); }); run(2); return on(lamp); };
+  const truth = { and: [false, false, true, true, true], or: [false, true, true, true, true],
+    xor: [false, true, false, true, false], not: [true, false, false, false, false] };
+  for (const [kind, want] of Object.entries(truth)) {
+    setup(kind);
+    for (let n = 0; n <= 4; n++) assert.equal(inputs(n), want[n], `${kind} gate with ${n} inputs on`);
+    inputs(0);
+  }
+  // One tick late.
+  setup('or'); use(levers[0]); run(1);
+  assert.ok(!on(lamp), 'a gate answered in the same tick');
+  run(1); assert.ok(on(lamp), 'a gate did not answer the next tick');
+  use(levers[0]); run(2);
+  // Delay: follows after its delay, which right clicking changes.
+  setup('delay');
+  assert.equal(game.signals.comps.get(`${gate.x},${gate.y},${gate.z}`).delay, SIGNALS.defaultDelay);
+  use(levers[0]);
+  run(SIGNALS.defaultDelay - 2); assert.ok(!on(lamp), 'the delay gate answered early');
+  run(3); assert.ok(on(lamp), 'the delay gate never answered');
+  assert.match(use(gate), /Delay gate/, 'right clicking the delay gate did not change it');
+  use(levers[0]); run(SIGNALS.defaultDelay * 5);
+  // Latch: each new pulse flips it.
+  setup('latch');
+  use(levers[0]); run(2); assert.ok(on(lamp), 'a latch did not turn on');
+  use(levers[0]); run(2); assert.ok(on(lamp), 'a latch turned off when its input did');
+  use(levers[0]); run(2); assert.ok(!on(lamp), 'a second pulse did not turn the latch off');
+  use(levers[0]); run(2);
+  clearArea(9, 9, 11, 11);
+  // A NOT gate wired back into itself blinks instead of locking up.
+  const g = P(20, 10);
+  set(g, signalBlock('not', false)); set(P(20, 10, 2), BLOCK.SIGNAL_WIRE); set(P(21, 10, 2), BLOCK.SIGNAL_WIRE); set(P(21, 10), BLOCK.SIGNAL_WIRE);
+  let flips = 0, last = on(g);
+  run(40, () => { if (on(g) !== last) { flips++; last = on(g); } return false; });
+  assert.ok(flips >= 10, `a looped NOT gate flipped ${flips} times in 40 ticks`);
+  clearArea(20, 10, 21, 10);
+}
+
+// ---- Sources: button pulse, pressure plate, day sensor, clock ----
+{
+  const button = P(10, 20), lamp = P(11, 20);
+  set(button, signalBlock('button', false)); set(lamp, BLOCK.LAMP);
+  run(2); use(button); run(1);
+  assert.ok(on(lamp), 'a pressed button did not power the lamp');
+  run(SIGNALS.buttonTicks + 1);
+  assert.ok(!on(lamp), 'a button stayed on');
+  const plate = P(14, 20), plateLamp = P(15, 20);
+  set(plate, signalBlock('plate', false)); set(plateLamp, BLOCK.LAMP);
+  run(2); assert.ok(!on(plateLamp));
+  park(host, 14, 20); run(2);
+  assert.ok(on(plateLamp), 'standing on a pressure plate did not power it');
+  park(host, 2, 46); run(2);
+  assert.ok(!on(plateLamp), 'the pressure plate stayed on');
+  const cow = new Cow(game.nextId++, new Herd(game.nextId++), plate.x + 0.5, Y + 1, plate.z + 0.5);
+  game.cows.set(cow.id, cow); run(2);
+  assert.ok(on(plateLamp), 'a cow on the plate did not power it');
+  game.removeCow(cow); run(2);
+  const sensor = P(18, 20), sensorLamp = P(19, 20);
+  set(sensor, signalBlock('daySensor', false)); set(sensorLamp, BLOCK.LAMP);
+  run(12);
+  assert.equal(on(sensorLamp), game.dayTime() < 0.5, 'the day sensor does not follow the day');
+  const clock = P(22, 20), clockLamp = P(23, 20);
+  set(clock, signalBlock('clock', false)); set(clockLamp, BLOCK.LAMP);
+  assert.match(use(clock), /every/, 'right clicking a clock did not say its period');
+  const period = game.signals.comps.get(`${clock.x},${clock.y},${clock.z}`).period;
+  let pulses = 0, was = false;
+  run(period * TICK_RATE * 3 + 2, () => { const now = on(clockLamp); if (now && !was) pulses++; was = now; return false; });
+  assert.ok(pulses >= 3 && pulses <= 4, `a ${period} s clock pulsed ${pulses} times in ${period * 3} s`);
+  clearArea(10, 20, 23, 20);
+}
+
+// ---- Steam Assembler: chests in, chosen side out, steam, no signals ----
+{
+  const a = P(30, 10);
+  game.placeBuilt(a.x, a.y, a.z, BLOCK.STEAM_ASSEMBLER, host.team);
+  const asm = world.tileEntities.get(`${a.x},${a.y},${a.z}`);
+  const input = chestAt(P(29, 10)), output = chestAt(P(30, 11));
+  input.slots[0] = { item: BLOCK.WOOD, count: 3 };
+  run(2); assert.match(asm.state, /recipe/i);
+  asm.command(game, a, 'recipe', 'planks');
+  asm.command(game, a, 'output', 5);
+  run(2); assert.match(asm.state, /steam/i, `status without steam: ${asm.state}`);
+  // A lever beside it changes nothing.
+  set(P(31, 10), signalBlock('lever', true)); run(2);
+  asm.steam = ASSEMBLER.steamStorage;
+  run(TICK_RATE * ASSEMBLER.craftSeconds * 3 + 5);
+  assert.equal(count(output.slots, BLOCK.PLANKS), 12, 'the assembler did not craft all the wood into planks');
+  assert.equal(count(input.slots, BLOCK.WOOD), 0);
+  assert.ok(asm.steam < ASSEMBLER.steamStorage - ASSEMBLER.steamPerCraft * 2, 'crafting used no steam');
+  assert.ok(game.teamProgress.of(host.team).events.get('assemblerCrafted') >= 3, 'assembler crafts were not counted');
+  set(P(31, 10), BLOCK.AIR);
+}
+
+// ---- Monkey Signal: switched off, monkeys sit at home; guards still defend ----
+{
+  const home = P(30, 30, 0), signal = P(31, 30), lever = P(32, 30);
+  const src = chestAt(P(34, 34)), dst = chestAt(P(26, 34));
+  src.slots[0] = { item: BLOCK.DIRT, count: 64 };
+  set(signal, signalBlock('monkeySignal', false)); set(lever, signalBlock('lever', false));
+  const m = monkey(30, 30, { role: 'courier', home, sources: [P(34, 34)], dests: [P(26, 34)] });
+  run(TICK_RATE * 10);
+  assert.equal(m.status, 'Switched off', `an unpowered monkey's status: ${m.status}`);
+  assert.equal(count(dst.slots, BLOCK.DIRT), 0, 'a switched-off courier delivered');
+  assert.equal(m.pose, 'sit', 'a switched-off monkey did not sit');
+  use(lever);
+  assert.ok(run(TICK_RATE * 20, () => count(dst.slots, BLOCK.DIRT) > 0), 'a switched-on courier did not work');
+  use(lever);
+  run(TICK_RATE * 15);
+  assert.equal(m.status, 'Switched off');
+  assert.ok(Math.hypot(m.state.x - home.x - 0.5, m.state.z - home.z - 0.5) < 2, 'a switched-off monkey did not go home');
+  game.npcs.delete(m.id);
+  // A guard, switched off, ignores a distant enemy but fights one close by.
+  const g = monkey(30, 30, { role: 'guard', home, waypoints: [P(30, 30, 0)] });
+  g.gear[0] = { item: ITEM.IRON_SWORD, count: 1 };
+  run(TICK_RATE * 3);
+  park(enemy, 38, 30); enemy.hp = 20; run(TICK_RATE * 4);
+  assert.equal(enemy.hp, 20, 'a switched-off guard went after a distant enemy');
+  park(enemy, 31, 31); run(TICK_RATE * 4);
+  assert.ok(enemy.hp < 20, 'a switched-off guard did not fight an enemy right beside it');
+  park(enemy, 46, 46); enemy.hp = 20;
+  run(TICK_RATE * 8);
+  assert.equal(g.pose, 'sit', 'the guard did not sit down again');
+  game.npcs.delete(g.id);
+  clearArea(26, 30, 34, 34);
+}
+
+// ---- Operator: levers, doors, crops, TNT, buckets ----
+{
+  const lever = P(5, 30), lamp = P(5, 29), door = P(8, 30), deposit = P(11, 33);
+  set(lever, signalBlock('lever', false)); set(lamp, BLOCK.LAMP);
+  set(door, doorBlock(0, false, false)); set({ ...door, y: door.y + 1 }, doorBlock(0, false, true));
+  set(P(11, 30, 0), BLOCK.FARMLAND); set(P(11, 30), BLOCK.WHEAT + 3);
+  const box = chestAt(deposit);
+  const m = monkey(7, 32, { role: 'operator', targets: [lever, door, P(11, 30)], deposit });
+  assert.ok(run(TICK_RATE * 20, () => on(lamp)), 'the operator did not flip the lever');
+  assert.ok(run(TICK_RATE * 20, () => doorState(get(door)).open), 'the operator did not open the door');
+  assert.ok(run(TICK_RATE * 30, () => count(box.slots, ITEM.WHEAT) > 0), 'the operator\'s harvest did not reach its deposit');
+  // Not on the whitelist: it says so.
+  m.gear[0] = { item: ITEM.IRON_SWORD, count: 1 };
+  run(TICK_RATE * 3);
+  assert.match(m.status, /Can't operate/, `operator with a sword: ${m.status}`);
+  // A lighter lights TNT.
+  const barrel = P(5, 40);
+  set(barrel, BLOCK.EXPLOSIVE_BARREL);
+  m.gear[0] = { item: ITEM.LIGHTER, count: 1 };
+  game.monkeys.applyConfig(m, { ...m.config, targets: [barrel] });
+  assert.ok(run(TICK_RATE * 20, () => get(barrel) === BLOCK.AIR), 'the operator did not light the barrel');
+  park(m, 20, 46); m.path = []; m.pathKey = null;
+  run(TICK_RATE * 5);
+  for (let x = ox; x < ox + 48; x++) for (let z = oz; z < oz + 48; z++) world.setBlock(x, Y, z, BLOCK.STONE);
+  // A bucket scoops a source; a full one pours on top of the next target.
+  const pool = P(5, 36, 0), dry = P(9, 36, 0);
+  set(pool, BLOCK.WATER);
+  m.gear[0] = { item: ITEM.EMPTY_BUCKET, count: 1 };
+  game.monkeys.applyConfig(m, { ...m.config, targets: [pool, dry] });
+  assert.ok(run(TICK_RATE * 20, () => m.gear[0]?.item === ITEM.WATER_BUCKET), 'the operator did not fill its bucket');
+  assert.ok(run(TICK_RATE * 20, () => m.gear[0]?.item === ITEM.EMPTY_BUCKET), 'the operator did not pour its bucket');
+  game.npcs.delete(m.id);
+  clearArea(3, 28, 14, 42);
+  for (let x = ox; x < ox + 48; x++) for (let z = oz; z < oz + 48; z++) world.setBlock(x, Y, z, BLOCK.STONE);
+}
+
+// ---- Calves: half size, follow, grow (wheat speeds it), no drops, no breeding ----
+{
+  const herd = new Herd(game.nextId++);
+  const mom = new Cow(game.nextId++, herd, ox + 40.5, Y + 1, oz + 20.5), dad = new Cow(game.nextId++, herd, ox + 41.5, Y + 1, oz + 20.5);
+  for (const c of [mom, dad]) game.cows.set(c.id, c);
+  game.wheatCow(mom); game.wheatCow(dad);
+  run(20);
+  const calf = [...herd.cows].find((c) => c.baby);
+  assert.ok(calf, 'breeding made no calf');
+  assert.ok(calf.state.box.height < mom.state.box.height * 0.6, 'the calf is not half size');
+  assert.equal(calf.mother, mom, 'the calf has no mother to follow');
+  assert.ok(calf.snapshot().baby, 'calves are not marked in snapshots');
+  const left = calf.growAt - game.tick;
+  game.wheatCow(calf);
+  assert.ok(calf.growAt - game.tick < left, 'wheat did not speed up the calf');
+  assert.ok(!(calf.loveUntil > game.tick), 'a calf fell in love');
+  calf.growAt = game.tick + 2; run(3);
+  assert.ok(!calf.baby && calf.state.box.height === mom.state.box.height, 'the calf did not grow up');
+  const calf2 = new Cow(game.nextId++, herd, ox + 42.5, Y + 1, oz + 22.5);
+  calf2.makeCalf(game.tick, COW_BABY.growSeconds * TICK_RATE, mom); game.cows.set(calf2.id, calf2);
+  const items = game.items.size;
+  game.hurtCow(calf2, 100, null);
+  run(1);
+  assert.equal(game.items.size, items, 'a calf dropped something');
+  for (const c of [...herd.cows]) game.removeCow(c);
+}
+
+// ---- Rancher: breeds up to the herd size, culls the oldest, spares calves ----
+{
+  // A walled pen, 7x7 inside, three high (cows climb onto chests).
+  for (let x = 30; x <= 38; x++) for (let z = 2; z <= 10; z++) if (x === 30 || x === 38 || z === 2 || z === 10)
+    for (let y = 1; y <= 3; y++) set(P(x, z, y), BLOCK.STONE);
+  const supply = chestAt(P(31, 3)), deposit = chestAt(P(31, 9));
+  supply.slots[0] = { item: ITEM.WHEAT, count: 16 };
+  const herd = new Herd(game.nextId++), cows = [];
+  for (let i = 0; i < 4; i++) {
+    const c = new Cow(game.nextId++, herd, ox + 32.5 + i, Y + 1, oz + 5.5);
+    c.born = game.tick - 1000 + i * 100; game.cows.set(c.id, c); cows.push(c);
+  }
+  const penCows = () => [...game.cows.values()].filter((c) => !c.dead && c.state.x > ox + 31 && c.state.x < ox + 38 && c.state.z > oz + 3 && c.state.z < oz + 10);
+  const m = monkey(34, 8, { role: 'rancher', cornerA: P(31, 3, 0), cornerB: P(37, 9, 0), supply: P(31, 3), deposit: P(31, 9), herdSize: 5 });
+  const bred = run(TICK_RATE * 60, () => penCows().some((c) => c.baby));
+  assert.ok(bred, `the rancher did not breed (${m.status})`);
+  run(TICK_RATE * 10);
+  assert.equal(penCows().filter((c) => c.baby).length, 1, 'the rancher bred past the herd size');
+  assert.match(m.status, /size/, `rancher status at size: ${m.status}`);
+  assert.equal(count(supply.slots, ITEM.WHEAT) + count(m.inventory.slots, ITEM.WHEAT), 14, 'wheat went missing');
+  // Down to two: it culls the two oldest and never the calf.
+  game.monkeys.applyConfig(m, { ...m.config, herdSize: 2 });
+  m.gear[0] = { item: ITEM.IRON_SWORD, count: 1 };
+  const calf = penCows().find((c) => c.baby);
+  const culled = run(TICK_RATE * 90, () => penCows().filter((c) => !c.baby).length === 2);
+  assert.ok(culled, `the rancher did not cull (${m.status})`);
+  assert.ok(cows[0].dead && cows[1].dead && !cows[2].dead && !cows[3].dead, `the rancher did not cull the oldest cows: ${cows.map((c) => c.dead)} ${[...m.failed.keys()]}`);
+  assert.ok(!calf.dead, 'the rancher hurt a calf');
+  run(TICK_RATE * 20, () => count(deposit.slots, ITEM.BEEF) > 0);
+  assert.ok(count(deposit.slots, ITEM.BEEF) >= 2, 'culled beef did not reach the deposit');
+  game.npcs.delete(m.id);
+  for (const c of penCows()) game.removeCow(c);
+  clearArea(28, 2, 38, 10);
+}
+
+// ---- Every container can be ticked (Game.updateContainers ticks them all) ----
+for (let id = 0; id < 256; id++) {
+  const kind = getBlockDef(id)?.tileEntity, container = kind && createContainer(kind);
+  if (container) assert.equal(typeof container.tick, 'function', `${kind} containers have no tick()`);
+}
+
+// ---- Blueprints: the workbench saves a box, the item keeps its layout ----
+let custom;
+{
+  const bench = P(4, 14);
+  game.placeBuilt(bench.x, bench.y, bench.z, BLOCK.BLUEPRINT_BENCH, host.team);
+  const wb = world.tileEntities.get(`${bench.x},${bench.y},${bench.z}`);
+  // A little hut to save: 3x3 stone floor, a door, a torch.
+  for (let x = 6; x <= 8; x++) for (let z = 14; z <= 16; z++) set(P(x, z), BLOCK.STONE);
+  set(P(7, 14, 2), doorBlock(1, true, false)); set(P(7, 14, 3), doorBlock(1, true, true));
+  set(P(8, 16, 2), BLOCK.TORCH);
+  wb.command(game, bench, 'box', { offset: [2, 0, 0], size: [3, 3, 3] });
+  wb.command(game, bench, 'name', '  Little   hut ');
+  wb.command(game, bench, 'tip', 'Give it to a Builder.');
+  assert.match(wb.command(game, bench, 'save', null, host), /takes/, 'saving was free');
+  host.inventory.slots.fill(null);
+  for (const { item, count: n } of BLUEPRINT_SAVE_COST) host.inventory.add(item, n);
+  assert.match(wb.command(game, bench, 'save', null, host), /Saved/);
+  const stack = host.inventory.slots.find((s) => s?.item === ITEM.BLUEPRINT);
+  assert.ok(stack?.mods?.[0]?.id === 'blueprint', 'no blueprint item');
+  assert.equal(stack.mods[0].name, 'Little hut');
+  assert.ok(BLUEPRINT_SAVE_COST.every(({ item }) => !host.inventory.slots.some((s) => s?.item === item)), 'saving cost nothing');
+  custom = game.blueprints.idOf(stack);
+  const bp = game.blueprints.get(custom);
+  assert.deepEqual(bp.size, [3, 3, 3]);
+  const cells = decodeCells(bp.blocks);
+  assert.equal(cells.filter((id) => id === BLOCK.STONE).length, 9, 'the floor was not saved');
+  assert.ok(cells.includes(doorBlock(1, false, false)), 'the door was not saved closed');
+  // Through a chest and back: still the same blueprint.
+  const c = chestAt(P(4, 18));
+  c.insert({ ...stack, mods: stack.mods.map((m) => ({ ...m })) });
+  assert.equal(game.blueprints.idOf(c.slots.find(Boolean)), custom, 'a chest lost the blueprint');
+  // Turning: four quarter turns come back; facings turn with it.
+  for (let x = 0; x < 3; x++) for (let z = 0; z < 2; z++) {
+    let p = { x, z }, size = [3, 1, 2];
+    for (let r = 0; r < 4; r++) { p = turnCell(size, p.x, 0, p.z, 1, false); size = [size[2], 1, size[0]]; }
+    assert.deepEqual([p.x, p.z], [x, z], 'four quarter turns moved a cell');
+  }
+  assert.equal(turnBlock(doorBlock(0, false, false), 1, false), doorBlock(1, false, false), 'a door did not turn');
+  assert.equal(turnBlock(signalBlock('lever', false, 1), 0, true), signalBlock('lever', false, 3), 'a wall lever did not mirror');
+  // The library: ready-made blueprints, paid for.
+  const lib = [...game.blueprints.library.values()];
+  for (const name of ['Turret Wall Segment', 'Watchtower', 'Auto Wheat Farm', 'Cow Ranch Pen', 'Gatehouse', 'Bridge'])
+    assert.ok(lib.some((b) => b.name === name && b.tip), `the library has no ${name} with a tip`);
+  const gate = lib.find((b) => b.key === 'gatehouse');
+  assert.match(wb.command(game, bench, 'craft', 'gatehouse', host), /takes/, 'a library blueprint was free');
+  for (const { item, count: n } of gate.cost) host.inventory.add(item, n);
+  assert.match(wb.command(game, bench, 'craft', 'gatehouse', host), /Made/);
+  assert.ok(host.inventory.slots.some((s) => game.blueprints.idOf(s) === 'premade:gatehouse'), 'no Gatehouse blueprint');
+  assert.match(wb.command(game, bench, 'library', null, host), /creative/, 'Save to Library worked outside creative');
+  clearArea(4, 14, 8, 18);
+}
+
+// ---- Builder: builds from its supply, waits for materials, repairs, clears ----
+{
+  const bp = game.blueprints.get(custom), place = { x: ox + 14, y: Y + 1, z: oz + 14, rot: 1, mirror: false, confirmed: true };
+  const supply = chestAt(P(12, 12));
+  supply.slots[0] = { item: BLOCK.STONE, count: 5 }; supply.slots[1] = { item: ITEM.DOOR, count: 1 };
+  set(P(15, 15), BLOCK.DIRT);                     // in the way, where the floor goes
+  const m = monkey(12, 18, { role: 'builder', supply: P(12, 12), build: place });
+  m.inventory.add(ITEM.BLUEPRINT, 1, game.blueprints.stack(custom).mods);
+  const cells = placementCells(bp, place);
+  const built = () => cells.filter((c) => c.id && blueprintMatches(get(c), c.id)).length;
+  const goal = cells.filter((c) => c.id).length;
+  run(TICK_RATE * 60, () => /Waiting for materials/.test(m.status));
+  assert.match(m.status, /Waiting for materials|blocked|room/i, `builder short of stone: ${m.status}`);
+  // Clear empty space off, no hammer: the dirt stays (blocked).
+  assert.equal(get(P(15, 15)), BLOCK.DIRT);
+  supply.slots[2] = { item: BLOCK.STONE, count: 10 }; supply.slots[3] = { item: BLOCK.TORCH, count: 1 };
+  set(P(15, 15), BLOCK.AIR);
+  assert.ok(run(TICK_RATE * 120, () => built() === goal), `the builder built ${built()} of ${goal} (${m.status})`);
+  // Bottom up: nothing above the floor before the floor was done is checked by order; repairs:
+  const hole = cells.find((c) => c.id === BLOCK.STONE);
+  set(hole, BLOCK.AIR);
+  assert.ok(run(TICK_RATE * 30, () => get(hole) === BLOCK.STONE), 'the builder did not repair a missing block');
+  // One builder per placement.
+  const other = monkey(12, 20, { role: 'idle' });
+  game.monkeys.action(host, { id: other.id, action: 'configure', revision: other.revision,
+    config: { ...defaultMonkeyConfig(), role: 'builder', supply: P(12, 12), build: place } });
+  assert.notEqual(other.config.role, 'builder', 'two builders took the same placement');
+  game.npcs.delete(other.id);
+  // Clear empty space with a hammer: junk inside the box is broken and goes back to the supply.
+  const clearBp = { ...bp, clear: true };
+  game.blueprints.custom.set('ctest', clearBp);
+  const junkAt = cells.find((c) => c.id === BLOCK.AIR) ?? placementCells(clearBp, place).find((c) => c.id === BLOCK.AIR);
+  m.inventory.slots.fill(null); m.inventory.add(ITEM.BLUEPRINT, 1, game.blueprints.stack('ctest').mods);
+  m.gear[0] = { item: ITEM.IRON_HAMMER, count: 1 };
+  set(junkAt, BLOCK.DIRT);
+  assert.ok(run(TICK_RATE * 40, () => get(junkAt) === BLOCK.AIR), `the builder did not clear the box (${m.status})`);
+  assert.ok(run(TICK_RATE * 30, () => count(supply.slots, BLOCK.DIRT) > 0), 'cleared blocks did not go back to the supply');
+  // The screen gets what ghost blocks need.
+  const view = game.monkeys.builderView(m);
+  assert.ok(view?.blocks && view.size && view.canClear, 'the builder view lacks the blueprint');
+  game.npcs.delete(m.id);
+  clearArea(12, 12, 20, 20);
+}
+
+// ---- Saves: signal settings, blueprints, calves, new monkey settings ----
+{
+  const clock = P(2, 6), lamp = P(3, 6);
+  set(clock, signalBlock('clock', false)); set(lamp, BLOCK.LAMP); run(1);
+  use(clock); use(clock);
+  const period = game.signals.comps.get(`${clock.x},${clock.y},${clock.z}`).period;
+  const herd = new Herd(game.nextId++), calf = new Cow(game.nextId++, herd, ox + 40.5, Y + 1, oz + 30.5);
+  const mom = new Cow(game.nextId++, herd, ox + 41.5, Y + 1, oz + 30.5);
+  calf.makeCalf(game.tick, 1000, mom); game.cows.set(calf.id, calf); game.cows.set(mom.id, mom);
+  const op = monkey(20, 30, { role: 'operator', targets: [clock], herdSize: 7, build: { x: ox, y: Y, z: oz, rot: 2, mirror: true, confirmed: false } });
+  const a = P(20, 40);
+  game.placeBuilt(a.x, a.y, a.z, BLOCK.STEAM_ASSEMBLER, host.team);
+  world.tileEntities.get(`${a.x},${a.y},${a.z}`).command(game, a, 'recipe', 'planks');
+  game.matchId = 'automation-check-tmp';
+  const log2 = console.log; console.log = () => {};
+  const file = writeSave(game);
+  const next = new Game(); next.worldSize = 'small'; next.hostId = 1; next.nextId = 3; members(next);
+  next.startMatch(next.members.get(1), { save: path.basename(file) });
+  console.log = log2;
+  fs.unlinkSync(file);
+  assert.equal(next.signals.comps.get(`${clock.x},${clock.y},${clock.z}`)?.period, period, 'a clock\'s period was not saved');
+  assert.ok(next.blueprints.get(custom)?.name === 'Little hut', 'a saved blueprint was lost');
+  const calves = [...next.cows.values()].filter((c) => c.baby);
+  assert.equal(calves.length, 1, 'the calf was not saved');
+  assert.ok(calves[0].mother && !calves[0].mother.baby, 'a loaded calf has no mother');
+  const op2 = [...next.npcs.values()].find((n) => n instanceof WorkMonkey && n.config.role === 'operator');
+  assert.ok(op2 && op2.config.targets.length === 1 && op2.config.herdSize === 7 && op2.config.build?.rot === 2, 'monkey settings were not saved');
+  assert.equal(next.world.tileEntities.get(`${a.x},${a.y},${a.z}`)?.recipe, 'planks', 'the assembler\'s recipe was not saved');
+  assert.ok(fs.existsSync(SAVE_DIR));
+}
+
+console.log('OK: wire (length, same tick, cuts, no relays), doors (both halves, doorway, reinforced teams), TNT, gates (AND, OR, XOR, NOT, '
+  + 'one tick late, delay, latch, looped NOT), button, pressure plate, day sensor, clock, Steam Assembler (chests, output side, steam, no signals), '
+  + 'Monkey Signal (sitting at home, guards still defend), Operator (lever, door, harvest to deposit, whitelist, lighter, buckets), calves, '
+  + 'Rancher (breeds to size, culls the oldest, spares calves), blueprints (saving, cost, chests, turning, library), Builder (materials, '
+  + 'repairs, one per placement, clearing), saves');
+process.exit(0);

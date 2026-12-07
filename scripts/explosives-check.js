@@ -1,6 +1,6 @@
 // Full-match checks for the explosives and defensive infrastructure update:
 // sulfur farming (renewable, farmer monkeys), sulfur seed sources (merchant
-// and loot), gunpowder and grenades from craftsman monkeys, grenade flight
+// and loot), gunpowder and grenades from a Steam Assembler, grenade flight
 // and explosions, explosive barrels (fuse, lit barrels moving and pushed like primed TNT, chain reactions flung, structural damage,
 // reinforced walls), spike barricades (geometry, contact, breaking, arrows,
 // teams), steam-powered drawbridges (lengths, directions, steam, obstruction,
@@ -101,24 +101,27 @@ const clear = (x0, z0, x1, z1, y0 = 1, y1 = 4) => { for (let x = x0; x <= x1; x+
   game.npcs.delete(m.id);
 }
 
-// ---- Gunpowder and grenades from a craftsman monkey ----
+// ---- Gunpowder and grenades from a Steam Assembler ----
 {
   const gunpowder = getRecipe('gunpowder'), grenade = getRecipe('grenade');
   assert.deepEqual(gunpowder.inputs.map((i) => i.item).sort(), [ITEM.CHARCOAL, ITEM.SULFUR].sort());
   assert.ok(grenade.inputs.some((i) => i.item === ITEM.GUNPOWDER) && getRecipe('explosive_barrel').inputs.some((i) => i.item === ITEM.GUNPOWDER));
   assert.ok(getItemDef(ITEM.GUNPOWDER).maxStack > 1 && getItemDef(ITEM.GRENADE).maxStack > 1);
-  const src = chestAt(at(20, 20)), dst = chestAt(at(26, 20));
-  world.setBlock(ox + 23, Y + 1, oz + 22, BLOCK.WORKBENCH);
+  // Ingredients west of it, output east; steam topped up by hand.
+  const a = { x: ox + 23, y: Y + 1, z: oz + 20 };
+  game.placeBuilt(a.x, a.y, a.z, BLOCK.STEAM_ASSEMBLER, host.team);
+  const asm = world.tileEntities.get(`${a.x},${a.y},${a.z}`);
+  const src = chestAt({ x: a.x - 1, y: a.y, z: a.z }), dst = chestAt({ x: a.x + 1, y: a.y, z: a.z });
   src.slots[0] = { item: ITEM.SULFUR, count: 6 }; src.slots[1] = { item: ITEM.CHARCOAL, count: 6 };
-  const m = monkey(23, 20, { role: 'craftsman', sources: [at(20, 20)], dests: [at(26, 20)], workbench: at(23, 22), recipe: 'gunpowder' });
-  run(TICK_RATE * 90, () => chestCount(dst, ITEM.GUNPOWDER) >= 12);
-  assert.equal(chestCount(dst, ITEM.GUNPOWDER), 12, 'the craftsman did not make gunpowder from all the sulfur');
+  asm.command(game, a, 'recipe', 'gunpowder'); asm.command(game, a, 'output', 1);
+  const steam = () => { asm.steam = 120; };
+  run(TICK_RATE * 60, () => { steam(); return chestCount(dst, ITEM.GUNPOWDER) >= 12; });
+  assert.equal(chestCount(dst, ITEM.GUNPOWDER), 12, 'the assembler did not make gunpowder from all the sulfur');
   // Then grenades from that gunpowder (and copper).
   src.slots[0] = { item: ITEM.GUNPOWDER, count: 8 }; src.slots[1] = { item: ITEM.COPPER_INGOT, count: 4 };
-  game.monkeys.applyConfig(m, { ...m.config, recipe: 'grenade' });
-  run(TICK_RATE * 90, () => chestCount(dst, ITEM.GRENADE) >= 8);
-  assert.equal(chestCount(dst, ITEM.GRENADE), 8, 'the craftsman did not make grenades');
-  game.npcs.delete(m.id);
+  asm.command(game, a, 'recipe', 'grenade');
+  run(TICK_RATE * 60, () => { steam(); return chestCount(dst, ITEM.GRENADE) >= 8; });
+  assert.equal(chestCount(dst, ITEM.GRENADE), 8, 'the assembler did not make grenades');
   clear(18, 18, 28, 24);
 }
 
@@ -727,7 +730,7 @@ const spikeAt = (dx, dz, team = host.team, dy = 1) => { const p = at(dx, dz, dy)
 }
 
 console.log('OK: sulfur seeds from the merchant and loot, a renewable sulfur farm run by a farmer monkey, gunpowder and grenades from a',
-  'craftsman, grenade throwing, flight, fuse and falloff damage (soft blocks only, never spikes), barrels (lit only by a lighter, fuse, structure,',
+  'steam assembler, grenade throwing, flight, fuse and falloff damage (soft blocks only, never spikes), barrels (lit only by a lighter, fuse, structure,',
   'reinforced walls, chain reactions), spike geometry (corners and faces), contact, breaking, arrows and teams, drawbridges (beside the mechanism on either side, steam paid up front per move,',
   'refused without it, moves finish without it, no orders while moving, materials, no duplication, broken sections, obstruction,',
   'lengths and directions, pathfinding, ownership), saves, quests, sync');

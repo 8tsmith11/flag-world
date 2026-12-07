@@ -7,15 +7,21 @@
 // away from the attacker for COW_PANIC_TIME. A player holding wheat (their
 // breeding food) nearby tempts cows to follow them (`tempter`, chosen by
 // Game.updateCows). Routes come from findPath.
+//
+// Calves (COW_BABY): about half size, they follow their mother (when she's
+// alive) instead of wandering, grow up at growAt, drop nothing and can't
+// breed. `born` is the tick a cow appeared (calves) or was first seen
+// (others), so Rancher monkeys can cull the oldest.
 
 import {
-  TICK_RATE, COW_WIDTH, COW_HEIGHT, COW_HP, COW_WANDER_SPEED, COW_FLEE_SPEED, COW_TEMPT_SPEED, COW_TEMPT_STOP,
+  TICK_RATE, COW_WIDTH, COW_HEIGHT, COW_HP, COW_WANDER_SPEED, COW_FLEE_SPEED, COW_TEMPT_SPEED, COW_TEMPT_STOP, COW_BABY,
 } from '../shared/config.js';
 import { createPlayerState, stepPlayer, isInWater } from '../shared/physics.js';
 import { ENTITY_TYPE } from '../shared/protocol.js';
 import { findPath } from './pathfind.js';
 
 export const COW_BOX = { halfW: COW_WIDTH / 2, height: COW_HEIGHT };
+export const CALF_BOX = { halfW: COW_BOX.halfW * COW_BABY.scale, height: COW_BOX.height * COW_BABY.scale };
 // Cows need two blocks of headroom to walk somewhere.
 const PATH_HEIGHT = 2;
 const WANDER_RADIUS = 6;
@@ -64,6 +70,24 @@ export class Cow {
     this.wait = Math.floor(Math.random() * 3 * TICK_RATE);
     this.repath = 0;
     this.stuck = 0;
+    this.born = 0;
+    this.baby = false;
+    this.growAt = 0;
+    this.mother = null;
+  }
+
+  // Makes it a calf that grows up `ticks` from `tick`.
+  makeCalf(tick, ticks, mother = null) {
+    this.baby = true;
+    this.growAt = tick + ticks;
+    this.mother = mother;
+    this.state.box = CALF_BOX;
+  }
+  // Grows up if its time has come. True if it just did.
+  grow(tick) {
+    if (!this.baby || tick < this.growAt) return false;
+    this.baby = false; this.mother = null; this.state.box = COW_BOX;
+    return true;
   }
 
   // Integer spot the cow stands on, for pathfinding.
@@ -110,6 +134,19 @@ export class Cow {
       return 0;
     }
     if (this.tempted) { this.path = []; this.tempted = false; }
+    // A calf keeps close to its mother.
+    if (this.mother?.dead) this.mother = null;
+    const m = this.mother?.state;
+    if (m) {
+      const d = Math.hypot(m.x - s.x, m.z - s.z);
+      if (d <= COW_BABY.followDistance) { if (this.path.length && d < 1.5) this.path = []; return this.path.length ? COW_WANDER_SPEED : 0; }
+      const goal = this.path.at(-1);
+      if (--this.repath <= 0 || !goal || Math.hypot(goal.x + 0.5 - m.x, goal.z + 0.5 - m.z) > 2.5) {
+        this.goTo(world, m.x, m.z, 250);
+        this.repath = TICK_RATE + Math.floor(Math.random() * 6);
+      }
+      return this.path.length ? COW_TEMPT_SPEED : 0;
+    }
     if (this.path.length) return COW_WANDER_SPEED;
     if (--this.wait > 0) return 0;
     this.wait = Math.floor((2 + Math.random() * 4) * TICK_RATE);
@@ -161,6 +198,7 @@ export class Cow {
   // Per-tick snapshot for STATE, sent on ticks it moved.
   snapshot() {
     const s = this.state;
-    return { id: this.id, type: this.type, x: s.x, y: s.y, z: s.z, yaw: s.yaw, ...(this.inLove ? { love: true } : {}) };
+    return { id: this.id, type: this.type, x: s.x, y: s.y, z: s.z, yaw: s.yaw, ...(this.inLove ? { love: true } : {}),
+      ...(this.baby ? { baby: true } : {}) };
   }
 }
