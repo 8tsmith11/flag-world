@@ -466,9 +466,9 @@ export class ChunkRenderer {
       const chunk=this.world.chunks.get(k);
       if(!chunk||this.distanceTo(chunk,x,z)>this.viewDistance+UNLOAD_MARGIN){this.dirty.delete(k);continue;}
       if(this.lighting.ready.has(k)&&this.meshing.request(k,chunk))this.dirty.delete(k);
-      if(this.meshing.pending.size>=C.meshWorkerBatch||performance.now()>=deadline)return;
+      if(this.meshing.full()||performance.now()>=deadline)return;
     }
-    while (this.buildCursor < this.queue.length && this.meshing.pending.size<C.meshWorkerBatch) {
+    while (this.buildCursor < this.queue.length && !this.meshing.full()) {
       const { chunk } = this.queue[this.buildCursor];
       const k = chunkKey(chunk.cx, chunk.cy, chunk.cz);
       if (this.meshes.has(k)||this.meshing.pending.has(k)) { this.buildCursor++; continue; }

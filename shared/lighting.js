@@ -5,6 +5,9 @@ import { getBlockDef } from './blocks.js';
 import { Chunk, chunkKey } from './world.js';
 export const LIGHT_DIRS = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
 const mod = n => (n % CHUNK_SIZE + CHUNK_SIZE) % CHUNK_SIZE;
+const LIGHT_OPAQUE = Uint8Array.from({ length: 256 }, (_, id) => getBlockDef(id)?.lightOpaque ? 1 : 0);
+// Open-air light levels as 0-255 bytes.
+const AIR_BYTE = Array.from({ length: 256 }, (_, v) => Math.round(255 * v / C.maxLevel));
 
 export class VoxelLighting {
   constructor(world) {
@@ -38,9 +41,9 @@ export class VoxelLighting {
     const p=[x,y,z];
     for(let c=Math.floor(lo/CHUNK_SIZE);c<=Math.floor((hi-1)/CHUNK_SIZE);c++) {
       p[axis]=c*CHUNK_SIZE;
-      if(!w.chunks.has(chunkKey(Math.floor(p[0]/CHUNK_SIZE),Math.floor(p[1]/CHUNK_SIZE),Math.floor(p[2]/CHUNK_SIZE))))continue;
+      if(!w.getChunk(Math.floor(p[0]/CHUNK_SIZE),Math.floor(p[1]/CHUNK_SIZE),Math.floor(p[2]/CHUNK_SIZE)))continue;
       for(let v=Math.max(lo,c*CHUNK_SIZE);v<Math.min(hi,(c+1)*CHUNK_SIZE);v++) {
-        p[axis]=v;if(!getBlockDef(w.getBlock(...p)).lightOpaque)continue;
+        p[axis]=v;if(!LIGHT_OPAQUE[w.getBlock(p[0],p[1],p[2])])continue;
         first=Math.min(first,v);last=v;
       }
     }
@@ -91,53 +94,79 @@ export class VoxelLighting {
       return lx<0||lx>=sx||ly<0||ly>=sy||lz<0||lz>=sz ? 0 : values[lx+sx*lz+sxz*ly];
     };
   }
-  openAirFlood(box) {
+  // Sky and void light over a box (plus the reach of their floods): the raw
+  // fields, read through airAt / fillAir / openAirFlood.
+  openAirFields(box) {
     const w=this.world,r=Math.ceil(C.maxLevel/C.openAirLoss)-1,loss=C.openAirLoss;
     const x0=Math.max(0,box.x0-r),z0=Math.max(0,box.z0-r),y0=Math.max(w.minY,box.y0-r);
     const x1=Math.min(w.sizeX-1,box.x1+r),z1=Math.min(w.sizeZ-1,box.z1+r),y1=Math.min(w.sizeY-1,box.y1+r);
-    const sx=x1-x0+1,sz=z1-z0+1,sy=y1-y0+1;
-    const index=(x,y,z)=>x-x0+sx*(z-z0+sz*(y-y0));
+    const sx=x1-x0+1,sz=z1-z0+1,sy=y1-y0+1,sxz=sx*sz;
     const length=sx>0&&sz>0&&sy>0?sx*sz*sy:0,sky=new Uint8Array(length),voidLight=new Uint8Array(length),opaque=new Uint8Array(length);
-    const floods=[sky,voidLight], buckets=floods.map(()=>Array.from({length:C.maxLevel+1},()=>[]));
-    if(sx>0&&sz>0&&sy>0) {
-      for(let z=z0;z<=z1;z++)for(let x=x0;x<=x1;x++) {
-        const vertical=this.rayBounds(1,x,y0,z);
-        for(let y=y0;y<=y1;y++) {
-          const i=index(x,y,z);opaque[i]=getBlockDef(w.getBlock(x,y,z)).lightOpaque?1:0;if(opaque[i])continue;
-          if(y>vertical[1])sky[i]=C.maxLevel;
-          const a=this.rayBounds(0,x,y,z),b=this.rayBounds(2,x,y,z);
-          const sideOpen=x<a[0]||x>a[1]||z<b[0]||z>b[1];
-          // Roof-and-floor-enclosed air is a cavity, rather than exterior
-          // void. An open horizontal axis still admits glow between stacked
-          // islands. Slits receive a short flood from the exterior, so long
-          // straight fortress galleries do not become direct light sources.
-          const exterior=y>vertical[1]||!Number.isFinite(a[0])||!Number.isFinite(b[0]);
-          if(y<vertical[0]||sideOpen&&exterior)voidLight[i]=C.voidLevel;
-        }
+    const fields={x0,y0,z0,sx,sy,sz,sky,voidLight};
+    if(!length)return fields;
+    // Rays along x (by y, z) and z (by y, x) are shared by whole rows.
+    const raysX=new Array(sy*sz),raysZ=new Array(sy*sx);
+    for(let y=0;y<sy;y++){for(let z=0;z<sz;z++)raysX[z+sz*y]=this.rayBounds(0,x0,y+y0,z+z0);for(let x=0;x<sx;x++)raysZ[x+sx*y]=this.rayBounds(2,x+x0,y+y0,z0);}
+    for(let z=0;z<sz;z++)for(let x=0;x<sx;x++) {
+      const vertical=this.rayBounds(1,x+x0,y0,z+z0),wx=x+x0,wz=z+z0;
+      for(let y=0;y<sy;y++) {
+        const i=x+sx*(z+sz*y),wy=y+y0;
+        opaque[i]=LIGHT_OPAQUE[w.getBlock(wx,wy,wz)];if(opaque[i])continue;
+        if(wy>vertical[1])sky[i]=C.maxLevel;
+        const a=raysX[z+sz*y],b=raysZ[x+sx*y];
+        const sideOpen=wx<a[0]||wx>a[1]||wz<b[0]||wz>b[1];
+        // Roof-and-floor-enclosed air is a cavity, rather than exterior
+        // void. An open horizontal axis still admits glow between stacked
+        // islands. Slits receive a short flood from the exterior, so long
+        // straight fortress galleries do not become direct light sources.
+        const exterior=wy>vertical[1]||!Number.isFinite(a[0])||!Number.isFinite(b[0]);
+        if(wy<vertical[0]||sideOpen&&exterior)voidLight[i]=C.voidLevel;
       }
+    }
+    for(const values of [sky,voidLight]) {
+      const bucket=Array.from({length:C.maxLevel+1},()=>[]);
       // Sources only need a queue entry where they border darker air.
-      for(let f=0;f<floods.length;f++) {
-        const values=floods[f],bucket=buckets[f];
-        for(let i=0;i<length;i++) {
-          const v=values[i];if(v<=loss)continue;
-          const x=i%sx,y=Math.floor(i/(sx*sz)),z=Math.floor(i/sx)%sz;
-          if(LIGHT_DIRS.some(([dx,dy,dz])=>x+dx>=0&&x+dx<sx&&y+dy>=0&&y+dy<sy&&z+dz>=0&&z+dz<sz
-            &&!opaque[i+dx+sx*(dz+sz*dy)]&&values[i+dx+sx*(dz+sz*dy)]<v-loss))bucket[v].push(i);
-        }
-        for(let v=C.maxLevel;v>loss;v--)for(const i of bucket[v]) {
-          if(values[i]!==v)continue;
-          const x=i%sx,y=Math.floor(i/(sx*sz)),z=Math.floor(i/sx)%sz;
-          for(const [dx,dy,dz] of LIGHT_DIRS) {
-            if(x+dx<0||x+dx>=sx||y+dy<0||y+dy>=sy||z+dz<0||z+dz>=sz)continue;
-            const n=i+dx+sx*(dz+sz*dy),next=v-loss;
-            if(opaque[n]||values[n]>=next)continue;
-            values[n]=next;if(next>loss)bucket[next].push(n);
-          }
+      for(let i=0;i<length;i++) {
+        const v=values[i];if(v<=loss)continue;
+        const x=i%sx,y=Math.floor(i/sxz),z=Math.floor(i/sx)%sz,dim=v-loss;
+        if(x+1<sx&&!opaque[i+1]&&values[i+1]<dim||x>0&&!opaque[i-1]&&values[i-1]<dim
+          ||y+1<sy&&!opaque[i+sxz]&&values[i+sxz]<dim||y>0&&!opaque[i-sxz]&&values[i-sxz]<dim
+          ||z+1<sz&&!opaque[i+sx]&&values[i+sx]<dim||z>0&&!opaque[i-sx]&&values[i-sx]<dim)bucket[v].push(i);
+      }
+      for(let v=C.maxLevel;v>loss;v--)for(const i of bucket[v]) {
+        if(values[i]!==v)continue;
+        const x=i%sx,y=Math.floor(i/sxz),z=Math.floor(i/sx)%sz;
+        for(const [dx,dy,dz] of LIGHT_DIRS) {
+          if(x+dx<0||x+dx>=sx||y+dy<0||y+dy>=sy||z+dz<0||z+dz>=sz)continue;
+          const n=i+dx+sx*(dz+sz*dy),next=v-loss;
+          if(opaque[n]||values[n]>=next)continue;
+          values[n]=next;if(next>loss)bucket[next].push(n);
         }
       }
     }
-    return (x,y,z)=>!w.inBounds(x,y,z) ? [y>=w.sizeY||x<0||x>=w.sizeX||z<0||z>=w.sizeZ?255:0,Math.round(255*C.voidLevel/C.maxLevel)]
-      : [Math.round(255*(sky[index(x,y,z)]??0)/C.maxLevel),Math.round(255*(voidLight[index(x,y,z)]??0)/C.maxLevel)];
+    return fields;
+  }
+  // [sky, void] light (0-255) at a cell from openAirFields.
+  airAt(f,x,y,z) {
+    const w=this.world;
+    if(!w.inBounds(x,y,z))return [y>=w.sizeY||x<0||x>=w.sizeX||z<0||z>=w.sizeZ?255:0,AIR_BYTE[C.voidLevel]];
+    const i=x-f.x0+f.sx*(z-f.z0+f.sz*(y-f.y0));
+    return [AIR_BYTE[f.sky[i]??0],AIR_BYTE[f.voidLight[i]??0]];
+  }
+  openAirFlood(box) { const f=this.openAirFields(box);return (x,y,z)=>this.airAt(f,x,y,z); }
+  // Writes the open-air light of the chunk at x0, y0, z0 into its buffer;
+  // `changed` (if given) hears of each cell that changes.
+  fillAir(data,x0,y0,z0,changed=null) {
+    const w=this.world,f=this.openAirFields({x0,y0,z0,x1:x0+CHUNK_SIZE-1,y1:y0+CHUNK_SIZE-1,z1:z0+CHUNK_SIZE-1});
+    const voidOut=AIR_BYTE[C.voidLevel];
+    for(let bz=0;bz<CHUNK_SIZE;bz++)for(let by=0;by<CHUNK_SIZE;by++)for(let bx=0;bx<CHUNK_SIZE;bx++) {
+      const x=x0+bx,y=y0+by,z=z0+bz,i=Chunk.index(bx,by,bz);
+      let sky,voidLight;
+      if(!w.inBounds(x,y,z)){sky=y>=w.sizeY||x<0||x>=w.sizeX||z<0||z>=w.sizeZ?255:0;voidLight=voidOut;}
+      else {const j=x-f.x0+f.sx*(z-f.z0+f.sz*(y-f.y0));sky=AIR_BYTE[f.sky[j]??0];voidLight=AIR_BYTE[f.voidLight[j]??0];}
+      if(data.sky[i]===sky&&data.void[i]===voidLight)continue;
+      data.sky[i]=sky;data.void[i]=voidLight;changed?.(x,y,z);
+    }
   }
   load(cx,cy,cz) {
     const key=chunkKey(cx,cy,cz); if (this.buffers.has(key)) return this.buffers.get(key);
@@ -145,13 +174,12 @@ export class VoxelLighting {
     this.buffers.set(key,data);
     const x0=cx*CHUNK_SIZE,y0=cy*CHUNK_SIZE,z0=cz*CHUNK_SIZE;
     const flood=this.flood({x0,y0,z0,x1:x0+CHUNK_SIZE-1,y1:y0+CHUNK_SIZE-1,z1:z0+CHUNK_SIZE-1});
-    const air=this.openAirFlood({x0,y0,z0,x1:x0+CHUNK_SIZE-1,y1:y0+CHUNK_SIZE-1,z1:z0+CHUNK_SIZE-1});
     for(let z=0;z<CHUNK_SIZE;z++)for(let x=0;x<CHUNK_SIZE;x++) {
       for(let y=0;y<CHUNK_SIZE;y++) {
         const i=Chunk.index(x,y,z); data.light[i]=this.world.inBounds(x0+x,y0+y,z0+z) ? flood(x0+x,y0+y,z0+z) : 0;
-        [data.sky[i],data.void[i]]=air(x0+x,y0+y,z0+z);
       }
     }
+    this.fillAir(data,x0,y0,z0);
     return data;
   }
   markCell(x,y,z) {
@@ -222,12 +250,8 @@ export class VoxelLighting {
       for(const [key,buffer] of this.buffers) {
         const origin=[buffer.cx,buffer.cy,buffer.cz].map(v=>v*CHUNK_SIZE);
         if(!airBoxes.some(b=>origin.every((v,i)=>v<=b.hi[i]&&v+CHUNK_SIZE-1>=b.lo[i])))continue;
-        const [x0,y0,z0]=origin,air=this.openAirFlood({x0,y0,z0,x1:x0+CHUNK_SIZE-1,y1:y0+CHUNK_SIZE-1,z1:z0+CHUNK_SIZE-1});
-        for(let bz=0;bz<CHUNK_SIZE;bz++)for(let by=0;by<CHUNK_SIZE;by++)for(let bx=0;bx<CHUNK_SIZE;bx++) {
-          const i=Chunk.index(bx,by,bz),[sky,voidLight]=air(x0+bx,y0+by,z0+bz);
-          if(buffer.sky[i]===sky&&buffer.void[i]===voidLight)continue;
-          buffer.sky[i]=sky;buffer.void[i]=voidLight;changed.add(key);this.markCell(x0+bx,y0+by,z0+bz);
-        }
+        const [x0,y0,z0]=origin;
+        this.fillAir(buffer,x0,y0,z0,(x,y,z)=>{changed.add(key);this.markCell(x,y,z);});
       }
     }
     return [...changed].map(key=>this.buffers.get(key));

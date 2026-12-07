@@ -91,6 +91,9 @@ import { DragonLord } from './dragonLord.js';
 import { AncientSystem } from './ancients.js';
 import { inAncientArena, isAncient } from '../shared/ancients.js';
 import { appendFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { gzip } from 'node:zlib';
+import { encodeValue } from '../shared/worldCodec.js';
 import { MONKEY_GAMES } from '../shared/monkeys.js';
 import { SignalSystem } from './signals.js';
 import { signalInfo } from '../shared/signals.js';
@@ -526,6 +529,7 @@ export class Game {
       this.broadcastLobby();
       return;
     }
+    this.prepareWorldDownload();
     this.chunkLoading.configure(this.world);
     const containers = this.chunkLoading.entityMap((value, id) => {
       const [x, y, z] = id.split(',').map(Number); return { x, y, z };
@@ -878,6 +882,25 @@ export class Game {
     return { x: keep.cx + 2.5, y: keep.floorY + 1, z: keep.cz + 0.5 };
   }
 
+  // The freshly generated world, encoded once (before any edit or server-only
+  // change) and gzipped off the main thread: clients download it from
+  // worldDownload.url instead of generating it again (PROTOCOL.md, "World
+  // download"). The url carries a random token, given only in `welcome`.
+  prepareWorldDownload() {
+    const { goblinPlan, onBlockChanged, ...data } = this.world;
+    const bytes = encodeValue(data), token = randomBytes(12).toString('base64url');
+    const download = { url: `/world/${token}`, token, size: bytes.length, ready: null };
+    download.ready = new Promise((resolve) => gzip(bytes, { level: 6 }, (error, gz) => resolve(error ? null : gz)));
+    this.worldDownload = download;
+  }
+  // The gzipped world for a download token, or null.
+  async worldFile(token) {
+    const d = this.worldDownload;
+    if (!d || d.token !== token) return null;
+    const gz = await d.ready;
+    return gz && this.worldDownload === d ? { gz, size: d.size } : null;
+  }
+
   sendWelcome(player) {
     this.send(player, {
       type: S2C.WELCOME,
@@ -887,6 +910,7 @@ export class Game {
       playerCount: this.playerCount,
       teamCount: this.teamCount,
       worldSize: this.worldSize,
+      worldUrl: this.worldDownload?.url ?? null,
       tick: this.tick,
       dayTime: this.dayTime(),
       dayFrozen: this.frozenClock !== null,

@@ -28,7 +28,7 @@ try {
       while(true) {
         const t=performance.now();chunks.update(camera.position.x,camera.position.z,camera);updateTimes.push(performance.now()-t);
         if(chunks.error)throw chunks.error;
-        check(chunks.meshing.pending.size<=LIGHTING.meshWorkerBatch,'Unbounded worker queue');
+        check(chunks.meshing.pending.size<=chunks.meshing.capacity,'Unbounded worker queue');
         if(chunks.buildCursor>=chunks.queue.length&&!chunks.meshing.pending.size&&!chunks.dirty.size&&!chunks.lighting.edits)return;
         check(performance.now()-start<60000,'Mesh queue did not settle');
         await new Promise(requestAnimationFrame);

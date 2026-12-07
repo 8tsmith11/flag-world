@@ -30,7 +30,9 @@ including the host, plays by opening `http://<host-ip>:3000`.
   connection flow in `PROTOCOL.md`.
 - World generation is deterministic from the seed, the player count and the
   world size (`WORLD_SIZES` in `shared/worldgen.js`: Test, Tiny, Small,
-  Medium, Large); only those three are sent to clients. Test is the small slab world.
+  Medium, Large); only those three go in `welcome`, and clients download the
+  server's encoded copy (`shared/worldCodec.js`, `Game.prepareWorldDownload`,
+  `/world/<token>`) instead of generating it, generating it only if that fails. Test is the small slab world.
   The others are floating islands (`shared/islands.js`) and are tuned from
   that config plus the constants at the top of `islands.js`. Sizes differ in
   the center island's width and its gap to the ring (`WORLD_SIZES`);
@@ -63,6 +65,8 @@ including the host, plays by opening `http://<host-ip>:3000`.
   dry changes. Clients mesh only chunks
   within the view distance (a client setting, `VIEW_DISTANCE`), nearest first,
   with fog ending at that distance.
+  Light and meshes are built by several workers each (`LIGHTING.workers`,
+  `public/js/render/voxelLighting.js`, `meshWorkerClient.js`).
 - Block changes made after generation go through `world.setBlock`;
   the server records them, broadcasts `blockChange` and sends the full list in
   `welcome`.
@@ -490,6 +494,7 @@ shared/                      Runs on server and client
   spikeGeometry.js           Spike barricade caltrop boxes (four body diagonals)
   signals.js                 Signal block kinds, on/off and attachment encoded in block ids
   blueprints.js              Blueprint layouts: encoding, turning, placement cells, materials
+  worldCodec.js              Binary encoding of a generated world (the download clients load instead of generating)
 public/
   index.html                 Page shell and import map
   css/style.css

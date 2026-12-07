@@ -648,7 +648,12 @@ export const LIGHTING = {
   nightOpenSky: 0.03,
   faceShades: [0.8, 0.8, 0.55, 1, 0.7, 0.7],
   blockStrength: 1.25, blockTint: [1, 0.72, 0.4], aoStrength: 0.18,
-  buildsPerFrame: 2, buildBudgetMs: 4, unloadMargin: 32, workerBatch: 4, meshWorkerBatch: 2,
+  // Finished chunk meshes installed per frame (and no more than buildBudgetMs
+  // of work), light and mesh jobs in flight per worker.
+  buildsPerFrame: 8, buildBudgetMs: 4, unloadMargin: 32, workerBatch: 4, meshWorkerBatch: 2,
+  // Lighting workers and mesh workers (at most this many of each, and no more
+  // than the cores the page can spare).
+  workers: 4,
   entitySmoothSeconds: 0.16, entityUpShade: 1, entityDownShade: 0.75,
   entityPlayerSample: 0.9, entityCrouchSampleScale: 0.85, entityTallThreshold: 2, entityHeadFraction: 0.8,
   entityItemSample: 0.125,

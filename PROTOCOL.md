@@ -18,8 +18,10 @@ The server is in one of two phases (`PHASE` in `shared/protocol.js`):
    host; if the host leaves, the next oldest member becomes host. When every
    member is ready, the host sends `startMatch`. The server generates the world
    from the seed, occupied team count and world size, sends `generation` percentage
-   updates during startup, and sends each member `welcome`. The browser builds
-   its copy in a module worker while showing a single “Generating world” progress bar.
+   updates during startup, and sends each member `welcome`. The browser loads
+   its copy in a module worker while showing a single “Generating world”
+   progress bar: it downloads the server's generated world (**World
+   download**, below) and generates it from the seed only if that fails.
 2. **Playing.** The match lasts until the server stops. A `hello` whose name
    matches a disconnected match player (ignoring case) takes over that player,
    keeping their position and inventory, and gets `welcome`. Any other
@@ -27,6 +29,15 @@ The server is in one of two phases (`PHASE` in `shared/protocol.js`):
    with `reclaim`.
 
 Each occupied team owns a flag and a keep; see [Capture the flag](#capture-the-flag).
+
+**World download.** Right after generating, the server encodes the world as
+it was generated (`encodeValue` in `shared/worldCodec.js`: every chunk and
+the generated metadata, without the server-only `goblinPlan`) and gzips it
+once. `GET <welcome.worldUrl>` (`/world/<token>`, a random token given only
+in `welcome`) returns it with `Content-Encoding: gzip` and the raw size in
+`X-World-Size`; any other token gets 404. The client decodes it with
+`decodeValue` and `World.fromData`, then applies `welcome.blocks` as it would
+to a world it generated (the two are identical).
 
 A match player who disconnects stays in the world, standing where they were
 and still listed in `state`. They don't pick up items while disconnected.
@@ -1090,6 +1101,7 @@ reclaim.
 | `playerCount` | int       | Players when the match started |
 | `teamCount` | int         | Occupied teams when the match started; determines the number of keeps |
 | `worldSize` | string      | `WORLD_SIZES` key: `"small"`, `"medium"` or `"large"`; deterministic central, team, and tiny islands |
+| `worldUrl` | string\|null | Where to download the generated world (see **World download**); generate it from the seed if null or the download fails |
 | `tick`    | int           | Current server tick |
 | `dayTime` | number        | Time of day at `tick`, 0..1 (see **Day and night**). Clients advance it with the ticks in `state` |
 | `dayFrozen` | bool        | Creative "Freeze time" is holding the clock: clients keep `dayTime` as is |
@@ -1882,8 +1894,12 @@ unchanged. Torches drop item 84 and emit configured block light (default 12).
 `input.place` supplies the existing face normal; the server validates floor or
 wall support and selects the encoded facing. Removing support drops an attached torch. Four torches craft from one plank.
 Lighting is derived client-side and adds no replication fields or server ticks.
-The worker mirrors lighting-relevant block edits, computes initial light near
-loaded chunks, and refloods only the bounded region affected by an edit.
+Lighting workers (`LIGHTING.workers`, at most the cores the page can spare)
+each mirror the blocks and lighting-relevant edits; the page splits chunk
+light loads between them by chunk position, so a chunk meshes once its own
+and its 26 neighbours' buffers have arrived. An edit refloods only the
+bounded region it affects, in every worker. Mesh workers (as many) build
+chunk geometry in parallel.
 Time of day changes a skylight shader uniform and never dirties chunk meshes.
 
 Play enters fullscreen before setting ready or starting/reclaiming a match.

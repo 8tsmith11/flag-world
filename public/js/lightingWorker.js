@@ -11,11 +11,11 @@ self.onmessage=({data})=>{
       const world=World.fromData(data.world);
       lighting=new VoxelLighting(world);
     } else if(data.type==='load') {
+      // Exactly the chunks asked for (the page asks for each neighbourhood).
       const buffers=[];
-      for(const [cx,cy,cz] of data.chunks)for(let dy=-1;dy<=1;dy++)for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++) {
-        const k=chunkKey(cx+dx,cy+dy,cz+dz);
-        if(lighting.buffers.has(k))continue;
-        buffers.push(lighting.load(cx+dx,cy+dy,cz+dz));
+      for(const [cx,cy,cz] of data.chunks) {
+        if(lighting.buffers.has(chunkKey(cx,cy,cz)))continue;
+        buffers.push(lighting.load(cx,cy,cz));
       }
       send('load',buffers,{chunks:data.chunks});
     } else if(data.type==='edit') {

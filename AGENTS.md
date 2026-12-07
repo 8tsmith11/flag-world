@@ -58,6 +58,8 @@ including the host, plays by opening `http://<host-ip>:3000`.
   block, and `getBlock` returns air for missing ones. Clients mesh only chunks
   within the view distance (a client setting, `VIEW_DISTANCE`), nearest first,
   with fog ending at that distance.
+  Light and meshes are built by several workers each (`LIGHTING.workers`,
+  `public/js/render/voxelLighting.js`, `meshWorkerClient.js`).
 - Block changes made after generation go through `world.setBlock`;
   the server records them, broadcasts `blockChange` and sends the full list in
   `welcome`.
@@ -499,6 +501,7 @@ shared/                      Runs on server and client
   spikeGeometry.js           Spike barricade caltrop boxes (four body diagonals)
   signals.js                 Signal block kinds, on/off and attachment encoded in block ids
   blueprints.js              Blueprint layouts: encoding, turning, placement cells, materials
+  worldCodec.js              Binary encoding of a generated world (the download clients load instead of generating)
 public/
   index.html                 Page shell and import map
   css/style.css

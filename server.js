@@ -19,6 +19,15 @@ app.use('/shared', express.static(path.join(root, 'shared')));
 // Browser copies of npm packages, resolved through the import map in index.html.
 app.use('/vendor/three', express.static(path.join(root, 'node_modules/three/build')));
 app.use('/vendor/simplex-noise', express.static(path.join(root, 'node_modules/simplex-noise/dist/esm')));
+// The match's generated world, for clients to download instead of generating
+// it (PROTOCOL.md, "World download"); the token comes only in `welcome`.
+app.get('/world/:token', async (request, response) => {
+  const file = await game.worldFile(request.params.token);
+  if (!file) { response.status(404).end(); return; }
+  response.set({ 'Content-Type': 'application/octet-stream', 'Content-Encoding': 'gzip', 'Cache-Control': 'no-store',
+    'X-World-Size': String(file.size) });
+  response.end(file.gz);
+});
 
 // PORT env var overrides the default, e.g. to run a second server alongside.
 const port = Number(process.env.PORT) || PORT;

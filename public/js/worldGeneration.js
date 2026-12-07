@@ -18,6 +18,7 @@ export function generateClientWorld(settings, progress, signal) {
       else progress(data);
     };
     worker.onerror = (event) => finish(new Error(event.message || 'World generation worker failed.'));
-    worker.postMessage({ seed: settings.seed, teamCount: settings.teamCount, worldSize: settings.worldSize });
+    worker.postMessage({ seed: settings.seed, teamCount: settings.teamCount, worldSize: settings.worldSize,
+      worldUrl: settings.worldUrl ? new URL(settings.worldUrl, location.href).href : null });
   });
 }
