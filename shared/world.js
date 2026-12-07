@@ -9,6 +9,9 @@ import { BLOCK, isLiquid } from './blocks.js';
 import { biomeName } from './biomes.js';
 
 const CHUNK_VOLUME = CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE;
+// CHUNK_SIZE is a power of two: integer coordinates use shifts and masks.
+const SHIFT = Math.log2(CHUNK_SIZE), MASK = CHUNK_SIZE - 1;
+if (!Number.isInteger(SHIFT)) throw new Error('CHUNK_SIZE must be a power of two');
 // Chunk coordinates stay far below this, so keys are unique numbers.
 const KEY_SPAN = 4096;
 
@@ -63,8 +66,28 @@ export class World {
   // Restore methods without allocating a second set of terrain/chunk buffers.
   static fromData(data) {
     const world = Object.assign(Object.create(World.prototype), data);
-    for (const chunk of world.chunks.values()) Object.setPrototypeOf(chunk, Chunk.prototype);
+    // A few chunks (a mesh job's neighbourhood) are quicker to find in the map.
+    world.indexChunks(world.chunks.size > 64);
+    for (const chunk of world.chunks.values()) { Object.setPrototypeOf(chunk, Chunk.prototype); world.gridChunk(chunk); }
     return world;
+  }
+
+  // A dense index of the chunks inside the map (`chunks` stays the record;
+  // chunks out past it, in extra regions, are only there). Not world data:
+  // not cloned, encoded or saved.
+  indexChunks(dense = true) {
+    if (!dense) { Object.defineProperty(this, 'chunkGrid', { value: null, writable: true, configurable: true }); return; }
+    const cy0 = Math.floor(this.minY / CHUNK_SIZE), cyN = Math.floor((this.sizeY - 1) / CHUNK_SIZE) - cy0 + 1;
+    const nx = Math.ceil(this.sizeX / CHUNK_SIZE), nz = Math.ceil(this.sizeZ / CHUNK_SIZE);
+    Object.defineProperty(this, 'chunkGrid', { value: { cy0, cyN, nx, nz, cells: new Array(nx * nz * cyN).fill(undefined) },
+      writable: true, configurable: true });
+  }
+  gridChunk(chunk) {
+    const g = this.chunkGrid;
+    if (!g) return;
+    const cy = chunk.cy - g.cy0;
+    if (chunk.cx >= 0 && chunk.cx < g.nx && chunk.cz >= 0 && chunk.cz < g.nz && cy >= 0 && cy < g.cyN)
+      g.cells[chunk.cx + g.nx * (chunk.cz + g.nz * cy)] = chunk;
   }
 
   transferables() {
@@ -91,6 +114,7 @@ export class World {
     this.chunksZ = Math.ceil(sizeZ / CHUNK_SIZE);
     // Only chunks that have held a non-air block.
     this.chunks = new Map();
+    this.indexChunks();
     // Keeps built by world gen: [{ cx, cz, floorY }].
     this.keeps = [];
     this.structures = [];
@@ -156,6 +180,10 @@ export class World {
   }
 
   getChunk(cx, cy, cz) {
+    const g = this.chunkGrid;
+    if (!g) return this.chunks.get(chunkKey(cx, cy, cz));
+    const gy = cy - g.cy0;
+    if (cx >= 0 && cx < g.nx && cz >= 0 && cz < g.nz && gy >= 0 && gy < g.cyN) return g.cells[cx + g.nx * (cz + g.nz * gy)];
     return this.chunks.get(chunkKey(cx, cy, cz));
   }
 
@@ -174,6 +202,12 @@ export class World {
   // Integer block coordinates. Outside the world is air (so walking off an
   // edge falls into the void).
   getBlock(x, y, z) {
+    // Integer coordinates inside the map (nearly every call).
+    if (this.chunkGrid && (x | 0) === x && (y | 0) === y && (z | 0) === z && x >= 0 && z >= 0 && x < this.sizeX && z < this.sizeZ) {
+      if (y < this.minY || y >= this.sizeY) return BLOCK.AIR;
+      const g = this.chunkGrid, chunk = g.cells[(x >> SHIFT) + g.nx * ((z >> SHIFT) + g.nz * ((y >> SHIFT) - g.cy0))];
+      return chunk ? chunk.blocks[(x & MASK) + CHUNK_SIZE * ((z & MASK) + CHUNK_SIZE * (y & MASK))] : BLOCK.AIR;
+    }
     if (!this.inBounds(x, y, z)) return BLOCK.AIR;
     const chunk = this.getChunk(
       Math.floor(x / CHUNK_SIZE), Math.floor(y / CHUNK_SIZE), Math.floor(z / CHUNK_SIZE),
@@ -193,6 +227,7 @@ export class World {
       if (id === BLOCK.AIR) return true;
       chunk = new Chunk(cx, cy, cz);
       this.chunks.set(chunkKey(cx, cy, cz), chunk);
+      this.gridChunk(chunk);
     }
     const ly = ((y % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
     const oldId = chunk.get(x % CHUNK_SIZE, ly, z % CHUNK_SIZE);
@@ -221,6 +256,24 @@ export class World {
       const chunk = this.getChunk(cx, cy, cz);
       if (!chunk) { if (airMatches) return top; continue; }
       for (let y = top; y >= bottom; y--) {
+        if (isSolid(chunk.blocks[offset + CHUNK_SIZE * CHUNK_SIZE * (y - cy * CHUNK_SIZE)])) return y;
+      }
+    }
+    return -1;
+  }
+
+  // Lowest y in a column whose block passes isSolid, at most maxY, or -1 if
+  // none (missing chunks are air). Air must not pass.
+  getBottomY(x, z, isSolid, maxY = this.sizeY - 1) {
+    if ((x < 0 || z < 0 || x >= this.sizeX || z >= this.sizeZ) && !this.inExtraRegion(x, z)) return -1;
+    const cx = Math.floor(x / CHUNK_SIZE), cz = Math.floor(z / CHUNK_SIZE);
+    const offset = x % CHUNK_SIZE + CHUNK_SIZE * (z % CHUNK_SIZE);
+    maxY = Math.min(maxY, this.sizeY - 1);
+    for (let cy = Math.floor(this.minY / CHUNK_SIZE); cy <= Math.floor(maxY / CHUNK_SIZE); cy++) {
+      const chunk = this.getChunk(cx, cy, cz);
+      if (!chunk) continue;
+      const bottom = Math.max(this.minY, cy * CHUNK_SIZE), top = Math.min(maxY, (cy + 1) * CHUNK_SIZE - 1);
+      for (let y = bottom; y <= top; y++) {
         if (isSolid(chunk.blocks[offset + CHUNK_SIZE * CHUNK_SIZE * (y - cy * CHUNK_SIZE)])) return y;
       }
     }

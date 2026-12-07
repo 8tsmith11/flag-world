@@ -1,6 +1,6 @@
 import { STRUCTURE_GEN } from '../config.js';
 import { mulberry32 } from '../structures.js';
-import { cellKey } from './buildability.js';
+import { cellKey, cellAt } from './buildability.js';
 
 // Rank, then try in order: the highest-scoring site may not fit a complete plan.
 export function selectSites(map, seed, config = STRUCTURE_GEN) {
@@ -10,13 +10,13 @@ export function selectSites(map, seed, config = STRUCTURE_GEN) {
     const ar = config.anchorRadius ?? 0;
     let eligible = true;
     for (let z = c.z - ar; z <= c.z + ar && eligible; z++) for (let x = c.x - ar; x <= c.x + ar; x++) {
-      const n = map.cells.get(cellKey(x, z));
+      const n = cellAt(map, x, z);
       if (!n || n.keepOut || n.reserved || n.water === 'lake') { eligible = false; break; }
     }
     if (!eligible) continue;
     let slope = 0, water = 0, keepOut = 0, count = 0, low = Infinity, high = -Infinity;
     for (let dz = -r; dz <= r; dz += config.siteStride) for (let dx = -r; dx <= r; dx += config.siteStride) {
-      const n = map.cells.get(cellKey(c.x + dx, c.z + dz));
+      const n = cellAt(map, c.x + dx, c.z + dz);
       if (!n) { keepOut++; count++; continue; }
       slope += n.slope; water += n.water === 'lake'; keepOut += n.keepOut || n.reserved; count++;
       if(!n.keepOut&&!n.reserved&&n.water!=='lake'){low=Math.min(low,n.ground);high=Math.max(high,n.ground);}

@@ -1,4 +1,4 @@
-import { World, Chunk, chunkKey } from '/shared/world.js';
+import { World, chunkKey } from '/shared/world.js';
 import { VoxelLighting } from '/shared/lighting.js';
 let lighting;
 function send(type, buffers, extra = {}) {
@@ -8,8 +8,7 @@ function send(type, buffers, extra = {}) {
 self.onmessage=({data})=>{
   try {
     if(data.type==='init') {
-      const world=Object.assign(Object.create(World.prototype),data.world);
-      for(const chunk of world.chunks.values())Object.setPrototypeOf(chunk,Chunk.prototype);
+      const world=World.fromData(data.world);
       lighting=new VoxelLighting(world);
     } else if(data.type==='load') {
       const buffers=[];

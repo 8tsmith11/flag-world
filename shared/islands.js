@@ -490,21 +490,41 @@ const VOID_HOLE_MAX = 12;
 const SKY_LAYER = { fraction: 0.4, height: [30, 55], salt: 0x5a7c1e3b };
 const HOLE_FILL = new Set([BLOCK.GRASS, BLOCK.DIRT, BLOCK.STONE, BLOCK.SAND, BLOCK.IRON_ORE, BLOCK.COPPER_ORE,
   BLOCK.TIN_ORE, BLOCK.SNOW, BLOCK.ASH, BLOCK.BASALT, BLOCK.PACKED_ICE, BLOCK.ICE, BLOCK.COBBLE, BLOCK.MAGMA]);
+const SOLID_IDS = Uint8Array.from({ length: 256 }, (_, id) => isSolid(id) ? 1 : 0);
+const NO_TOP = -2147483648;
+// The highest solid block of every column in the map (NO_TOP if none), from
+// one pass over the stored chunks.
+function columnTops(world) {
+  const tops = new Int32Array(world.sizeX * world.sizeZ).fill(NO_TOP), S = CHUNK_SIZE, S2 = S * S;
+  for (const chunk of world.chunks.values()) {
+    const blocks = chunk.blocks, x0 = chunk.cx * S, z0 = chunk.cz * S, y0 = chunk.cy * S;
+    for (let lz = 0; lz < S; lz++) {
+      const z = z0 + lz;
+      if (z < 0 || z >= world.sizeZ) continue;
+      for (let lx = 0; lx < S; lx++) {
+        const x = x0 + lx;
+        if (x < 0 || x >= world.sizeX) continue;
+        const k = x + world.sizeX * z;
+        for (let ly = S - 1, i = lx + S * lz + S2 * ly; ly >= 0 && y0 + ly > tops[k]; ly--, i -= S2)
+          if (SOLID_IDS[blocks[i]]) { tops[k] = y0 + ly; break; }
+      }
+    }
+  }
+  return tops;
+}
 function fillVoidHoles(world, islands) {
-  const cache = new Map();
+  const cache = new Map(), tops = columnTops(world);
+  // A column's solid range, or null if it has none. Most columns only need
+  // to be known solid: the bottom is found when a hole's wall is copied.
   const solidRange = (x, z) => {
     const k = x + world.sizeX * z;
-    if (cache.has(k)) return cache.get(k);
-    let range = null;
-    const top = world.getSurfaceY(x, z, isSolid);
-    if (top >= world.minY && isSolid(world.getBlock(x, top, z))) {
-      let bottom = top;
-      for (let y = world.minY; y < top; y++) if (isSolid(world.getBlock(x, y, z))) { bottom = y; break; }
-      range = { top, bottom };
-    }
+    let range = cache.get(k);
+    if (range !== undefined) return range;
+    range = tops[k] === NO_TOP ? null : { top: tops[k], x, z, bottom: undefined };
     cache.set(k, range);
     return range;
   };
+  const bottomOf = (range) => range.bottom ??= world.getBottomY(range.x, range.z, isSolid, range.top);
   const seen = new Set();
   for (const island of islands) {
     const r = Math.ceil(island.radius * 1.3);
@@ -534,12 +554,14 @@ function fillVoidHoles(world, islands) {
         for (const [hx, hz] of group) {
           // The solid neighbour nearest this column (any wall of the group).
           const wall = walls.reduce((a, b) => Math.hypot(b.x - hx, b.z - hz) < Math.hypot(a.x - hx, a.z - hz) ? b : a);
-          for (let y = wall.range.bottom; y <= wall.range.top; y++) {
+          for (let y = bottomOf(wall.range); y <= wall.range.top; y++) {
             const id = world.getBlock(wall.x, y, wall.z);
             if (id === BLOCK.AIR) continue;
             world.setBlock(hx, y, hz, HOLE_FILL.has(id) ? id : BLOCK.STONE);
           }
           cache.delete(hx + world.sizeX * hz);
+          const top = world.getSurfaceY(hx, hz, isSolid);
+          tops[hx + world.sizeX * hz] = top !== -1 || isSolid(world.getBlock(hx, top, hz)) ? top : NO_TOP;
         }
       }
   }
@@ -672,18 +694,20 @@ export function generateIslandWorld(seed, teamCount, config, { createNoise2D, cr
   selectWoodedBiomes(world,terrains,noise);
   progress('ores');
   // One pass over the terrain's chunks keeps ore cost linear in world blocks.
+  const S = CHUNK_SIZE, S2 = S * S;
   for (const chunk of world.chunks.values()) {
-    for (let ly = 0; ly < CHUNK_SIZE; ly++) for (let lz = 0; lz < CHUNK_SIZE; lz++) for (let lx = 0; lx < CHUNK_SIZE; lx++) {
-      if (chunk.get(lx, ly, lz) !== BLOCK.STONE) continue;
-      const x = chunk.cx * CHUNK_SIZE + lx, y = chunk.cy * CHUNK_SIZE + ly, z = chunk.cz * CHUNK_SIZE + lz;
+    const blocks = chunk.blocks;
+    for (let ly = 0, i = 0; ly < S; ly++) for (let lz = 0; lz < S; lz++) for (let lx = 0; lx < S; lx++, i++) {
+      if (blocks[i] !== BLOCK.STONE) continue;
+      const x = chunk.cx * S + lx, y = chunk.cy * S + ly, z = chunk.cz * S + lz;
       // Most neighbours share this chunk. Only boundary cells need a world
       // lookup; exposure and noise-call order stay identical to the old pass.
-      const exposed = (lx + 1 < CHUNK_SIZE ? chunk.get(lx + 1, ly, lz) : world.getBlock(x + 1, y, z)) === BLOCK.AIR
-        || (lx > 0 ? chunk.get(lx - 1, ly, lz) : world.getBlock(x - 1, y, z)) === BLOCK.AIR
-        || (lz + 1 < CHUNK_SIZE ? chunk.get(lx, ly, lz + 1) : world.getBlock(x, y, z + 1)) === BLOCK.AIR
-        || (lz > 0 ? chunk.get(lx, ly, lz - 1) : world.getBlock(x, y, z - 1)) === BLOCK.AIR
-        || (ly > 0 ? chunk.get(lx, ly - 1, lz) : world.getBlock(x, y - 1, z)) === BLOCK.AIR
-        || (ly + 1 < CHUNK_SIZE ? chunk.get(lx, ly + 1, lz) : world.getBlock(x, y + 1, z)) === BLOCK.AIR;
+      const exposed = (lx + 1 < S ? blocks[i + 1] : world.getBlock(x + 1, y, z)) === BLOCK.AIR
+        || (lx > 0 ? blocks[i - 1] : world.getBlock(x - 1, y, z)) === BLOCK.AIR
+        || (lz + 1 < S ? blocks[i + S] : world.getBlock(x, y, z + 1)) === BLOCK.AIR
+        || (lz > 0 ? blocks[i - S] : world.getBlock(x, y, z - 1)) === BLOCK.AIR
+        || (ly > 0 ? blocks[i - S2] : world.getBlock(x, y - 1, z)) === BLOCK.AIR
+        || (ly + 1 < S ? blocks[i + S2] : world.getBlock(x, y + 1, z)) === BLOCK.AIR;
       const threshold = exposed && world.biomeAt(x, z) === 'mountains'
         ? BIOME_SETTINGS.mountainOreThreshold : exposed ? 0.69 : 0.83;
       if (noise3(x / 5 + 2000, y / 5, z / 5 + 2000) > threshold) {

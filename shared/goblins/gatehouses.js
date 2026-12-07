@@ -1,5 +1,5 @@
 import { BLOCK, FACING_DIRS } from '../blocks.js';
-import { cellKey } from '../structures/buildability.js';
+import { cellKey, cellAt } from '../structures/buildability.js';
 
 // Timber gatehouses are content; the neutral wall engine only records gates.
 export function gatehouses(ring, roads, map, C) {
@@ -17,13 +17,13 @@ export function gatehouses(ring, roads, map, C) {
     const sides = group.map(g => alongX ? g.x - cx : g.z - cz);
     const left = Math.min(...sides) - C.gatehousePostWidth, right = Math.max(...sides) + C.gatehousePostWidth;
     const point = (side, depth, height, id) => {
-      const x = cx + (alongX ? side : depth), z = cz + (alongX ? depth : side), c = map.cells.get(cellKey(x, z));
+      const x = cx + (alongX ? side : depth), z = cz + (alongX ? depth : side), c = cellAt(map, x, z);
       if (!c || c.keepOut || c.reserved || c.water === 'lake') return false;
       blocks.push({ x, y: y + height, z, id }); return true;
     };
     for (const side of [left, right]) for (let depth = -(C.gatehouseDepth >> 1); depth <= C.gatehouseDepth >> 1; depth++) {
       const px = cx + (alongX ? side : depth), pz = cz + (alongX ? depth : side);
-      const ground = map.cells.get(cellKey(px, pz))?.ground ?? y;
+      const ground = cellAt(map, px, pz)?.ground ?? y;
       for (let h = Math.min(1, ground - y + 1); h <= C.gatehouseHeight; h++) if (!point(side, depth, h, BLOCK.WOOD)) return null;
     }
     // A lintel and overhead gallery, with braces and hanging banner blocks.
