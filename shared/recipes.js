@@ -93,7 +93,7 @@ export const RECIPES = [
     inputs: needs([ITEM.COPPER_INGOT, 1], [BLOCK.GLASS, 1], [BLOCK.STONE, 2]) },
   { id: 'lamp', station: 'workbench', output: BLOCK.LAMP, count: 1, inputs: needs([BLOCK.GLASS, 1], [BLOCK.TORCH, 1]) },
   ...[['and', BLOCK.GATE_AND], ['or', BLOCK.GATE_OR], ['xor', BLOCK.GATE_XOR], ['not', BLOCK.GATE_NOT],
-    ['delay', BLOCK.GATE_DELAY], ['latch', BLOCK.GATE_LATCH]].map(([kind, output]) => ({ id: `gate_${kind}`, station: 'workbench',
+    ['delay', BLOCK.GATE_DELAY], ['latch', BLOCK.GATE_LATCH], ['extender', BLOCK.GATE_EXTENDER]].map(([kind, output]) => ({ id: `gate_${kind}`, station: 'workbench',
     output, count: 1, inputs: needs([ITEM.COPPER_INGOT, SIGNALS.craft.gateCopper], [BLOCK.STONE, SIGNALS.craft.gateStone]) })),
   { id: 'monkey_signal', station: 'workbench', output: BLOCK.MONKEY_SIGNAL, count: 1,
     inputs: needs([ITEM.COPPER_INGOT, 1], [BLOCK.PLANKS, 2]) },

@@ -2100,7 +2100,7 @@ to the same successful world and record the resolved seed as `world.seed`.
 
 ## Automation: signals, Steam Assembler, blueprints
 
-Ids are `AUTOMATION_IDS` in `shared/config.js` (blocks 173–218, item 345);
+Ids are `AUTOMATION_IDS` in `shared/config.js` (blocks 173–220, item 345);
 tuning is `SIGNALS`, `ASSEMBLER`, `COW_BABY`, `RANCHER`, `OPERATOR`,
 `MONKEY_SIGNAL` and `BLUEPRINT`.
 
@@ -2109,7 +2109,7 @@ tuning is `SIGNALS`, `ASSEMBLER`, `COW_BABY`, `RANCHER`, `OPERATOR`,
   lever 175–184 and button 185–194 (off: floor, then walls facing 0–3; on:
   the same), pressure plate 195/196, day sensor 197/198, clock 199/200,
   lamp 201/202, AND/OR/XOR/NOT/delay/latch gates 203–214 (off/on pairs),
-  Monkey Signal 215/216. Every variant drops its plain item. Levers and
+  Monkey Signal 215/216, Signal Extender 219/220. Every variant drops its plain item. Levers and
   buttons go on the floor or the side of a block (like torches) and break
   without it; plates need a block below.
 - **Power** (`server/signals.js`): every power input lights wire up to
@@ -2127,12 +2127,17 @@ tuning is `SIGNALS`, `ASSEMBLER`, `COW_BABY`, `RANCHER`, `OPERATOR`,
   neighbour.
 - **Gates** read their four sides and answer one tick later: AND 2+ sides,
   OR 1+, XOR an odd number, NOT none; delay follows its sides after
-  1–100 ticks (default 10); latch flips on each rising edge. Gate loops are
+  1–100 ticks (default 10), shifting both edges so a pulse keeps its
+  length; latch flips on each rising edge; the Signal Extender turns on a
+  tick after any side is powered and off only once its sides have been off
+  for its hold time (2–200 ticks, default 20), a new input restarting the
+  wait, so it stretches short pulses. Gate loops are
   fine (a NOT wired into itself blinks); a runaway circuit is capped at 4096
   gate changes a tick.
 - **Right click** (`input.use`) flips a lever, presses a button, cycles a
-  clock's period (1, 2, 3, 5, 10, 15, 30, 60 s) or a delay gate's delay
-  (1, 2, 4, 10, 20, 40, 100 ticks); clocks and delay gates answer with a
+  clock's period (1, 2, 3, 5, 10, 15, 30, 60 s), a delay gate's delay
+  (1, 2, 4, 10, 20, 40, 100 ticks) or an extender's hold (2, 4, 10, 20, 40,
+  100, 200 ticks); clocks, delay gates and extenders answer with a
   `notice`. Crouching with a block places against them instead.
 - **Reactors** act when their power changes (and when first seen powered):
   doors open while powered and close after (never on someone; it tries again

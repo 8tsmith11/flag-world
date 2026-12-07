@@ -17,7 +17,10 @@
 // never pass power on, and gates only output from their top and bottom.
 //
 // Gates read their four sides and answer a tick later (a delay gate after
-// its delay; a latch flips on each rising edge). That one-tick step is what
+// its delay, both edges, so pulses keep their length; a latch flips on each
+// rising edge; a Signal Extender turns on a tick after any side is powered
+// and off only once its sides have been off for its hold time, a new input
+// restarting the wait). That one-tick step is what
 // keeps feedback loops from locking up: within a tick, power only flows from
 // sources and gates to networks to receivers. A runaway circuit is also
 // capped at SIGNALS.maxGateChangesPerTick gate changes a tick (the rest wait
@@ -36,7 +39,7 @@
 // button state, who placed what) is save()d.
 import { SIGNALS, TICK_RATE } from '../shared/config.js';
 import { BLOCK, isDoor, doorState, doorBlock } from '../shared/blocks.js';
-import { signalInfo, withSignal, SIGNAL_SOURCES, SIGNAL_GATES } from '../shared/signals.js';
+import { signalInfo, withSignal, SIGNAL_SOURCES, SIGNAL_GATES, SIGNAL_USABLE } from '../shared/signals.js';
 import { playerBoxOf } from '../shared/physics.js';
 import { S2C } from '../shared/protocol.js';
 
@@ -91,6 +94,9 @@ export class SignalSystem {
     const comp = { key: k, x, y, z, kind: info.kind, out: info.on && (SIGNAL_SOURCES.includes(info.kind) || SIGNAL_GATES.includes(info.kind)) };
     if (info.kind === 'clock') { comp.period = SIGNALS.defaultClock; comp.start = this.game.tick; }
     if (info.kind === 'delay') comp.delay = SIGNALS.defaultDelay;
+    // gen: bumped whenever the hold starts or is cut short, so a scheduled
+    // off from an older hold is ignored.
+    if (info.kind === 'extender') { comp.hold = SIGNALS.defaultExtender; comp.gen = 0; }
     if (info.kind === 'latch') comp.state = comp.out;
     if (info.kind === 'button' && comp.out) comp.until = this.game.tick + SIGNALS.buttonTicks;
     this.comps.set(k, comp);
@@ -209,11 +215,12 @@ export class SignalSystem {
     const due = this.schedule.get(tick);
     if (due) {
       this.schedule.delete(tick);
-      for (const [i, { key: k, value }] of due.entries()) {
+      for (const [i, { key: k, value, gen }] of due.entries()) {
         const comp = this.comps.get(k);
         if (!comp || !SIGNAL_GATES.includes(comp.kind)) continue;
+        if (gen !== undefined) { if (gen !== comp.gen) continue; comp.holding = false; }
         // A runaway circuit: the rest of this tick's changes wait a tick.
-        if (this.gateChanges >= SIGNALS.maxGateChangesPerTick) { for (const e of due.slice(i)) this.later(1, e.key, e.value); break; }
+        if (this.gateChanges >= SIGNALS.maxGateChangesPerTick) { for (const e of due.slice(i)) this.later(1, e.key, e.value, e.gen); break; }
         if (comp.pending === value) delete comp.pending;
         if (comp.out !== value) { this.gateChanges++; this.setOut(comp, value); }
       }
@@ -246,10 +253,10 @@ export class SignalSystem {
     for (const map of [g.cows, g.npcs, g.mobs]) for (const e of map?.nearbyValues?.(at, 2) ?? map?.values?.() ?? []) if (on(e)) return true;
     return false;
   }
-  later(ticks, k, value) {
+  later(ticks, k, value, gen = undefined) {
     const at = this.game.tick + Math.max(1, ticks);
     if (!this.schedule.has(at)) this.schedule.set(at, []);
-    this.schedule.get(at).push({ key: k, value });
+    this.schedule.get(at).push({ key: k, value, ...(gen !== undefined ? { gen } : {}) });
   }
   setOut(comp, value) {
     if (comp.out === value) return;
@@ -324,13 +331,25 @@ export class SignalSystem {
       comp.lastIn = any;
       return;
     }
+    if (comp.kind === 'extender') {
+      if (any) {
+        // Powered: cancel any hold, and come on next tick.
+        if (comp.holding || !comp.lastIn) { comp.gen++; comp.holding = false; }
+        if (!(comp.pending ?? comp.out)) { comp.pending = true; this.later(1, comp.key, true); }
+      } else if (comp.lastIn) {
+        comp.gen++; comp.holding = true; comp.holdUntil = this.game.tick + comp.hold;
+        this.later(comp.hold, comp.key, false, comp.gen);
+      }
+      comp.lastIn = any;
+      return;
+    }
     const value = comp.kind === 'and' ? count >= 2 : comp.kind === 'or' ? count >= 1 : comp.kind === 'xor' ? count % 2 === 1 : count === 0;
     if (value !== (comp.pending ?? comp.out)) { comp.pending = value; this.later(1, comp.key, value); }
   }
 
   // ---- Using signal blocks (players and Operator monkeys) ----
 
-  // Right click on a lever, button, clock or delay gate. Returns a short
+  // Right click on a lever, button, clock, delay gate or extender. Returns a short
   // text for the user (settings), true if something happened, else false.
   use(x, y, z) {
     const comp = this.comps.get(key(x, y, z));
@@ -347,11 +366,16 @@ export class SignalSystem {
       comp.delay = list[(i + 1) % list.length];
       return `Delay gate: ${comp.delay / TICK_RATE} s (${comp.delay} tick${comp.delay === 1 ? '' : 's'})`;
     }
+    if (comp.kind === 'extender') {
+      const list = SIGNALS.extenderTicks, i = list.indexOf(comp.hold);
+      comp.hold = list[(i + 1) % list.length];
+      return `Signal extender: holds ${comp.hold / TICK_RATE} s (${comp.hold} ticks)`;
+    }
     return false;
   }
   // Whether right clicking this block does something (use() would act).
-  usable(id) { return ['lever', 'button', 'clock', 'delay'].includes(signalInfo(id)?.kind); }
-  // Tells a player what a clock or delay gate is set to (after use()).
+  usable(id) { return SIGNAL_USABLE.includes(signalInfo(id)?.kind); }
+  // Tells a player what a clock, delay gate or extender is set to (after use()).
   notify(player, text) { if (typeof text === 'string') this.game.send(player, { type: S2C.NOTICE, text, kind: 'info' }); }
 
   // ---- Saving ----
@@ -359,9 +383,10 @@ export class SignalSystem {
   save() {
     return {
       teams: [...this.teams],
-      comps: [...this.comps.values()].filter((c) => c.kind === 'clock' || c.kind === 'delay' || c.kind === 'latch' || c.kind === 'button')
+      comps: [...this.comps.values()].filter((c) => ['clock', 'delay', 'latch', 'button', 'extender'].includes(c.kind))
         .map((c) => ({ key: c.key, period: c.period, start: c.start, delay: c.delay, state: c.state, lastIn: c.lastIn,
-          until: c.until === undefined ? undefined : c.until - this.game.tick })),
+          until: c.until === undefined ? undefined : c.until - this.game.tick, hold: c.hold,
+          holdLeft: c.holding ? Math.max(1, c.holdUntil - this.game.tick) : undefined })),
       memory: [...this.memory],
     };
   }
@@ -375,6 +400,10 @@ export class SignalSystem {
       if (comp.kind === 'clock' && SIGNALS.clockPeriods.includes(c.period)) { comp.period = c.period; comp.start = c.start ?? 0; }
       if (comp.kind === 'delay' && SIGNALS.delayTicks.includes(c.delay)) comp.delay = c.delay;
       if (comp.kind === 'latch') comp.state = !!c.state;
+      if (comp.kind === 'extender') {
+        if (SIGNALS.extenderTicks.includes(c.hold)) comp.hold = c.hold;
+        if (c.holdLeft > 0) { comp.gen++; comp.holding = true; comp.holdUntil = this.game.tick + c.holdLeft; this.later(c.holdLeft, comp.key, false, comp.gen); }
+      }
       if (c.lastIn !== undefined) comp.lastIn = c.lastIn;
       if (comp.kind === 'button' && c.until !== undefined) comp.until = this.game.tick + c.until;
     }

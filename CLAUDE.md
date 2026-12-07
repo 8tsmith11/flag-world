@@ -217,14 +217,18 @@ including the host, plays by opening `http://<host-ip>:3000`.
 - Signals: block kinds and their id encoding in `shared/signals.js` (the
   on/off state and lever/button attachment live in the block id, so state
   changes are ordinary block changes), simulation in `server/signals.js`
-  (`game.signals`), tuning `SIGNALS`, ids `AUTOMATION_IDS` (blocks 173-218).
+  (`game.signals`), tuning `SIGNALS`, ids `AUTOMATION_IDS` (blocks 173-220).
   Each power input (a source, or a gate's top and bottom) reaches wire up
   to `SIGNALS.wireRange` (32) blocks away along the wire, with no strength
   levels; every gate starts a fresh range. Each input's reach is
   flood-filled only when wire or a source or gate comes or goes, never per
   tick; at runtime a wire is on while its count of on inputs reaching it
   is above 0, so a flip walks only that input's reach and updates arrive
-  the same tick (`maxCellsPerTick` guards runaways). Gates answer a tick later (that
+  the same tick (`maxCellsPerTick` guards runaways). To go further, put a
+  gate on the line: the Signal Extender (an off-delay gate: on a tick after
+  any side is powered, off once its sides have been off for its hold time;
+  stale offs carry an old `gen` and are ignored) is the one meant for it.
+  Gates answer a tick later (that
   step is what keeps loops from locking up; `maxGateChangesPerTick` caps a
   runaway). Ordinary blocks never relay; gates output only from top and
   bottom. Reactors (doors, drawbridges via `Drawbridge.command`, barrels via
@@ -232,7 +236,8 @@ including the host, plays by opening `http://<host-ip>:3000`.
   when blocked; anything new that reacts to power goes in
   `SignalSystem.evaluate`. Reinforced doors and drawbridges only count
   signal blocks of their own team (`signals.placed`). Settings (clock
-  periods, delays, latches, teams) are `signals.save()`d.
+  periods, delays, extender holds and holds in progress, latches, teams)
+  are `signals.save()`d.
   Planned, not built yet (don't implement until asked):
   - Powered blocks, like Minecraft: a lever or button on the side or top
     of a block powers that block, and wire touching the block (on any

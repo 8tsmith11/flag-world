@@ -179,6 +179,40 @@ const clearArea = (x0, z0, x1, z1) => { for (let x = x0; x <= x1; x++) for (let 
   use(levers[0]); run(2); assert.ok(on(lamp), 'a latch turned off when its input did');
   use(levers[0]); run(2); assert.ok(!on(lamp), 'a second pulse did not turn the latch off');
   use(levers[0]); run(2);
+  // Delay keeps a pulse's length: both edges move by the delay.
+  const litTicks = (n) => { let lit = 0; run(n, () => { if (on(lamp)) lit++; return false; }); return lit; };
+  setup('delay');
+  use(levers[0]); run(3); use(levers[0]);
+  assert.equal(litTicks(SIGNALS.defaultDelay * 3), 3, 'a delay gate changed a pulse\'s length');
+  // Signal Extender: on a tick later, off only after its hold with no input.
+  setup('extender');
+  const ext = game.signals.comps.get(`${gate.x},${gate.y},${gate.z}`), hold = SIGNALS.defaultExtender;
+  assert.equal(ext.hold, hold);
+  use(levers[0]); run(1); assert.ok(!on(lamp), 'an extender answered in the same tick');
+  run(1); assert.ok(on(lamp), 'an extender did not come on the next tick');
+  use(levers[0]); run(hold - 1); assert.ok(on(lamp), 'an extender let go before its hold time');
+  run(2); assert.ok(!on(lamp), 'an extender held past its hold time');
+  // A one-tick pulse comes out as long as the hold.
+  use(levers[0]); run(1); use(levers[0]);
+  const stretched = litTicks(hold * 2);
+  assert.ok(stretched >= hold && stretched <= hold + 1, `a 1-tick pulse came out ${stretched} ticks long`);
+  // A new pulse while it holds restarts the wait (the old off is ignored).
+  use(levers[0]); run(2); use(levers[0]); run(hold - 5);
+  use(levers[0]); run(1); use(levers[0]); run(hold - 2);
+  assert.ok(on(lamp), 'a retriggered extender let go at the first hold\'s end');
+  run(4); assert.ok(!on(lamp), 'a retriggered extender never let go');
+  // Right click cycles the hold, with a notice; saves keep it and a hold in progress.
+  assert.match(use(gate), /Signal extender: holds/, 'right clicking the extender did not change it');
+  const longer = SIGNALS.extenderTicks[SIGNALS.extenderTicks.indexOf(hold) + 1];
+  assert.equal(ext.hold, longer);
+  use(levers[0]); run(2); use(levers[0]); run(3);
+  const saved = game.signals.save().comps.find((c) => c.key === ext.key);
+  assert.equal(saved.hold, longer); assert.ok(saved.holdLeft > 0 && saved.holdLeft <= longer, 'a hold in progress was not saved');
+  ext.hold = hold; ext.gen++; ext.holding = false;
+  game.signals.load({ comps: [saved] });
+  assert.equal(ext.hold, longer, 'the hold time did not load');
+  run(saved.holdLeft - 1); assert.ok(on(lamp), 'a loaded hold let go early');
+  run(2); assert.ok(!on(lamp), 'a loaded hold never let go');
   clearArea(9, 9, 11, 11);
   // A NOT gate wired back into itself blinks instead of locking up.
   const g = P(20, 10);
@@ -514,7 +548,7 @@ let custom;
 }
 
 console.log('OK: wire (32-block range, gates restart it, two inputs on one line, same tick, cuts, no relays), doors (both halves, doorway, reinforced teams), TNT, gates (AND, OR, XOR, NOT, '
-  + 'one tick late, delay, latch, looped NOT), button, pressure plate, day sensor, clock, Steam Assembler (chests, output side, steam, no signals), '
+  + 'one tick late, delay keeping pulse length, latch, extender hold, retrigger, setting and save, looped NOT), button, pressure plate, day sensor, clock, Steam Assembler (chests, output side, steam, no signals), '
   + 'Monkey Signal (sitting at home, guards still defend), Operator (lever, door, harvest to deposit, whitelist, lighter, buckets), calves, '
   + 'Rancher (breeds to size, culls the oldest, spares calves), blueprints (saving, cost, chests, turning, library), Builder (materials, waiting at home, '
   + 'repairs, one per placement, clearing), saves');

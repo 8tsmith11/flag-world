@@ -12,7 +12,7 @@ import { SIGNALS } from '/shared/config.js';
 const SIDES = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]];
 const W0 = 0.43, W1 = 0.57;
 const OUT_OFF = 0x4a1a14, OUT_ON = 0xff6a3d;
-export const GATE_COLORS = { and: 0x3d8bff, or: 0x30d158, xor: 0xbf5af2, not: 0xff453a, delay: 0xffd60a, latch: 0x64d2ff };
+export const GATE_COLORS = { and: 0x3d8bff, or: 0x30d158, xor: 0xbf5af2, not: 0xff453a, delay: 0xffd60a, latch: 0x64d2ff, extender: 0xff9f0a };
 
 // Turns a box laid out against the north (-Z) side to wall facing f.
 function rotateBox([x0, y0, z0, x1, y1, z1], facing) {

@@ -138,6 +138,7 @@ export const BLOCK = {
   GATE_NOT: AUTOMATION_IDS.blocks.gateNot,
   GATE_DELAY: AUTOMATION_IDS.blocks.gateDelay,
   GATE_LATCH: AUTOMATION_IDS.blocks.gateLatch,
+  GATE_EXTENDER: AUTOMATION_IDS.blocks.gateExtender,
   MONKEY_SIGNAL: AUTOMATION_IDS.blocks.monkeySignal,
   STEAM_ASSEMBLER: AUTOMATION_IDS.blocks.assembler,
   BLUEPRINT_BENCH: AUTOMATION_IDS.blocks.blueprintBench,

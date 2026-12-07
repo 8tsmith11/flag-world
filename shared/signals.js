@@ -7,7 +7,7 @@
 //                 SIGNALS.wireRange blocks from each input
 //   lever, button, plate, daySensor, clock
 //                 sources: power every side while on
-//   and, or, xor, not, delay, latch
+//   and, or, xor, not, delay, latch, extender
 //                 gates: the four sides are inputs, top and bottom are the
 //                 output (lit while on)
 //   lamp, monkeySignal
@@ -21,12 +21,14 @@ import { AUTOMATION_IDS as A, SIGNALS } from './config.js';
 
 const B = A.blocks;
 export const SIGNAL_SOURCES = ['lever', 'button', 'plate', 'daySensor', 'clock'];
-export const SIGNAL_GATES = ['and', 'or', 'xor', 'not', 'delay', 'latch'];
+export const SIGNAL_GATES = ['and', 'or', 'xor', 'not', 'delay', 'latch', 'extender'];
+// Kinds right clicking uses (switches or sets) instead of placing against.
+export const SIGNAL_USABLE = ['lever', 'button', 'clock', 'delay', 'extender'];
 export const SIGNAL_LIT = ['lamp', 'monkeySignal'];
 
 const PAIRS = { wire: B.wire, plate: B.plate, daySensor: B.daySensor, clock: B.clock, lamp: B.lamp,
   and: B.gateAnd, or: B.gateOr, xor: B.gateXor, not: B.gateNot, delay: B.gateDelay, latch: B.gateLatch,
-  monkeySignal: B.monkeySignal };
+  monkeySignal: B.monkeySignal, extender: B.gateExtender };
 const ATTACHED = { lever: B.lever, button: B.button };
 
 const byId = new Map();
@@ -67,7 +69,7 @@ export function withSignal(id, on) {
 export const SIGNAL_NAMES = {
   wire: 'signal wire', lever: 'lever', button: 'button', plate: 'pressure plate', daySensor: 'day sensor',
   clock: 'clock', lamp: 'lamp', and: 'AND gate', or: 'OR gate', xor: 'XOR gate', not: 'NOT gate',
-  delay: 'delay gate', latch: 'latch gate', monkeySignal: 'monkey signal',
+  delay: 'delay gate', latch: 'latch gate', monkeySignal: 'monkey signal', extender: 'signal extender',
 };
 export const SIGNAL_TIPS = {
   wire: [`Carries a signal up to ${SIGNALS.wireRange} blocks from a lever, button, plate, sensor, clock or gate, instantly`,
@@ -83,7 +85,11 @@ export const SIGNAL_TIPS = {
   or: ['Gate: on while any of its four sides is powered', 'Outputs from its top and bottom'],
   xor: ['Gate: on while an odd number of its four sides are powered', 'Outputs from its top and bottom'],
   not: ['Gate: on while none of its four sides is powered', 'Outputs from its top and bottom'],
-  delay: ['Gate: its output follows its sides after a delay', 'Right click to change the delay', 'Outputs from its top and bottom'],
+  delay: ['Gate: its output follows its sides after a delay, switching on and off late by the same time',
+    'A pulse comes out just as long as it went in', 'Right click to change the delay', 'Outputs from its top and bottom'],
+  extender: ['Gate: on a tick after any side is powered, and stays on until its sides have been off for its hold time',
+    'Stretches short pulses; a new pulse while it holds restarts the wait', 'Right click to change the hold time',
+    `Outputs from its top and bottom, starting a fresh ${SIGNALS.wireRange} blocks of wire`],
   latch: ['Gate: each new pulse into its sides flips its output on or off', 'Outputs from its top and bottom'],
   monkeySignal: ['Place it beside a monkey\'s home spot', 'Monkeys living there only work while it is powered',
     'Switched off, they finish what they are doing and sit at home'],

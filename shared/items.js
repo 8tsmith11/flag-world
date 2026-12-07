@@ -184,7 +184,8 @@ export const ITEM_TIPS = {
 for (const [id, kind] of [[BLOCK.SIGNAL_WIRE, 'wire'], [BLOCK.LEVER, 'lever'], [BLOCK.BUTTON, 'button'],
   [BLOCK.PRESSURE_PLATE, 'plate'], [BLOCK.DAY_SENSOR, 'daySensor'], [BLOCK.CLOCK, 'clock'], [BLOCK.LAMP, 'lamp'],
   [BLOCK.GATE_AND, 'and'], [BLOCK.GATE_OR, 'or'], [BLOCK.GATE_XOR, 'xor'], [BLOCK.GATE_NOT, 'not'],
-  [BLOCK.GATE_DELAY, 'delay'], [BLOCK.GATE_LATCH, 'latch'], [BLOCK.MONKEY_SIGNAL, 'monkeySignal']]) ITEM_TIPS[id] = SIGNAL_TIPS[kind];
+  [BLOCK.GATE_DELAY, 'delay'], [BLOCK.GATE_LATCH, 'latch'], [BLOCK.GATE_EXTENDER, 'extender'],
+  [BLOCK.MONKEY_SIGNAL, 'monkeySignal']]) ITEM_TIPS[id] = SIGNAL_TIPS[kind];
 
 const blockItems = new Map();
 

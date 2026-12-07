@@ -993,7 +993,7 @@ export const ANCIENT = {
 export const AUTOMATION_IDS = {
   blocks: { wire: 173, lever: 175, button: 185, plate: 195, daySensor: 197, clock: 199, lamp: 201,
     gateAnd: 203, gateOr: 205, gateXor: 207, gateNot: 209, gateDelay: 211, gateLatch: 213,
-    monkeySignal: 215, assembler: 217, blueprintBench: 218 },
+    monkeySignal: 215, assembler: 217, blueprintBench: 218, gateExtender: 219 },
   items: { blueprint: 345 },
 };
 
@@ -1005,7 +1005,9 @@ export const AUTOMATION_IDS = {
 // up, and every gate starts a fresh range.
 //   buttonTicks: how long a button stays on; clockPulseTicks: how long a
 //   clock's pulse lasts; clockPeriods / delayTicks: the settings right
-//   clicking cycles through (seconds / ticks); a powered explosive barrel
+//   clicking cycles through (seconds / ticks); extenderTicks: a Signal
+//   Extender's hold times (ticks) right clicking cycles through, with
+//   defaultExtender; a powered explosive barrel
 //   burns the lighter's fuse (EXPLOSIVES.barrel.fuseSeconds); retrySeconds:
 //   how often a door, drawbridge or other reactor that couldn't follow its
 //   power (blocked, moving, out of steam) tries again; maxGateChangesPerTick:
@@ -1015,6 +1017,7 @@ export const AUTOMATION_IDS = {
 export const SIGNALS = {
   wireRange: 32, buttonTicks: 20, clockPulseTicks: 5, clockPeriods: [1, 2, 3, 5, 10, 15, 30, 60], defaultClock: 2,
   delayTicks: [1, 2, 4, 10, 20, 40, 100], defaultDelay: 10, retrySeconds: 1,
+  extenderTicks: [2, 4, 10, 20, 40, 100, 200], defaultExtender: 20,
   maxGateChangesPerTick: 4096, maxCellsPerTick: 20000,
   wireColor: 0x6b2a1e, wirePowered: 0xff5a2e, wireEmission: 4, gateEmission: 5, lampEmission: 13,
   craft: { wirePerCopper: 5, gateCopper: 1, gateStone: 2 },

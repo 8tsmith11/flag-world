@@ -2,7 +2,7 @@
 // screen, then on WELCOME builds the local world from the server's seed and
 // runs fixed-rate input ticks and a per-frame render loop.
 
-import { signalInfo } from '/shared/signals.js';
+import { signalInfo, SIGNAL_USABLE } from '/shared/signals.js';
 import { benchBox } from './automationPanels.js';
 import { GhostBlocks } from './render/ghostBlocks.js';
 import {
@@ -1160,8 +1160,8 @@ function frame(now) {
     }
     // Right click on a door opens or closes it instead of placing.
     const tilling = getItemDef(heldItem()).tool === 'hoe' && (target?.id === BLOCK.GRASS || target?.id === BLOCK.DIRT);
-    // Levers, buttons, clocks and delay gates are used (switched or set) too.
-    const signalUse = ['lever', 'button', 'clock', 'delay'].includes(signalInfo(target?.id)?.kind);
+    // Levers, buttons, clocks, delay gates and extenders are used (switched or set) too.
+    const signalUse = SIGNAL_USABLE.includes(signalInfo(target?.id)?.kind);
     const useTarget = controls.place && target && (changingFace || tilling || isMatureCrop(target.id)
       || (!placingWhileCrouched && (isDoor(target.id) || signalUse))
       || (getItemDef(heldItem()).tool === 'lighter' && !!getBlockDef(target.id).ignite)
