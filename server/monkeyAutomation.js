@@ -352,11 +352,14 @@ export const automationRoles = {
     const placeable = layer.places.filter((c) => free(c) && this.supported(c));
     const ready = placeable.filter((c) => m.count((i) => i === blueprintMaterial(c.id)) > 0).sort((a, b) => near(a) - near(b))[0];
     if (ready) return { kind: 'build', at: ready, cell: ready, what: 'the build', going: 'Building' };
-    // Fetch this layer's materials (and whatever else of the build fits).
+    // Fetch this layer's materials (and whatever else of the build fits),
+    // only if the chest holds something it still lacks: otherwise it waits
+    // at home, not by the chest.
     const supply = this.container(m.config.supply);
     const want = new Map(layer.places.map((c) => [blueprintMaterial(c.id), 0]));
+    const lacks = (item) => m.count((i) => i === item) < (needs.get(item) ?? 0);
     if (supply && this.tryable(m, m.config.supply) && this.room(m)
-      && supply.slots.some((s) => s && !s.mods?.length && (want.has(s.item) || needs.has(s.item))))
+      && supply.slots.some((s) => s && !s.mods?.length && lacks(s.item)))
       return { kind: 'fetchMaterials', at: m.config.supply, needs, what: 'its supply chest', going: 'Fetching materials' };
     const name = getItemDef([...want.keys()].find((item) => !m.count((i) => i === item)) ?? [...want.keys()][0]).name;
     m.status = !supply ? 'Its supply chest is missing' : placeable.length ? `Waiting for materials: ${name}` : 'Waiting for room to build';

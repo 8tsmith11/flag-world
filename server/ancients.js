@@ -560,14 +560,19 @@ export class AncientSystem {
     return [...this.records.values()].map((r) => ({ kind: r.kind, status: r.status === 'dueling' ? 'seated' : r.status,
       team: r.team, claimTeam: r.claimTeam, kneelTicks: r.status === 'kneeling' ? Math.max(0, r.kneelUntil - this.game.tick) : 0,
       mode: r.mode, points: r.points, destroy: r.destroy, post: r.post ?? null,
-      cooldownTicks: Math.max(0, r.cooldownUntil - this.game.tick),
+      cooldownTicks: Math.max(0, r.cooldownUntil - this.game.tick), seat: r.seat,
       x: r.status === 'claimed' && !r.raid ? r.npc.state.x : r.seat.x, y: r.status === 'claimed' && !r.raid ? r.npc.state.y : r.seat.y,
       z: r.status === 'claimed' && !r.raid ? r.npc.state.z : r.seat.z }));
   }
+  // Each saved Ancient goes back to the one of its kind with its seat (more
+  // than one of a kind can exist: creative eggs hatch full Ancients).
   load(list) {
+    const taken = new Set(), same = (a, b) => a && b && Math.abs(a.x - b.x) < 0.01 && Math.abs(a.y - b.y) < 0.01 && Math.abs(a.z - b.z) < 0.01;
     for (const data of list ?? []) {
-      const rec = this.byKind(data.kind);
+      const free = [...this.records.values()].filter((r) => r.kind === data.kind && !taken.has(r));
+      const rec = data.seat ? free.find((r) => same(r.seat, data.seat)) : free[0];
       if (!rec) continue;
+      taken.add(rec);
       rec.mode = data.mode === 'patrol' ? 'patrol' : 'turret';
       rec.points = Array.isArray(data.points) ? data.points.slice(0, MAX_POINTS) : [];
       rec.destroy = data.destroy === true; rec.post = data.post ?? null;

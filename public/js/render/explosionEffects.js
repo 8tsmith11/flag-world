@@ -11,32 +11,49 @@ import { BLOCK } from '/shared/blocks.js';
 const BALL = new THREE.SphereGeometry(0.5, 8, 6);
 const CHIP = new THREE.BoxGeometry(0.12, 0.12, 0.12);
 const SPARK = new THREE.BoxGeometry(0.05, 0.05, 0.05);
-const material = (color) => new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false });
+// Blast lights live in the scene from the start (dark until used): adding
+// a light changes every lit material's shader and recompiles them all, a
+// long stall on the frame an explosion happens.
+const LIGHT_POOL = 3;
 
 export class ExplosionEffects {
   constructor(scene, sounds) {
     this.scene = scene;
     this.sounds = sounds;
     this.particles = [];
+    // Finished particles' meshes, reused (each keeps its compiled material).
+    this.spare = [];
     this.lights = [];
+    this.lightPool = [];
+    for (let i = 0; i < LIGHT_POOL; i++) {
+      const light = new THREE.PointLight(0xffb050, 0, 1, 2);
+      scene.add(light);
+      this.lightPool.push(light);
+    }
     this.barrels = new Map();
     this.beeps = new Map();
     this.shake = 0;
   }
 
   add(geometry, color, x, y, z, vx, vy, vz, life, grow = 0, gravity = 0, scale = 1) {
-    const mesh = new THREE.Mesh(geometry, material(color));
+    let mesh = this.spare.pop();
+    if (mesh) { mesh.geometry = geometry; mesh.material.color.setHex(color); mesh.material.opacity = 1; mesh.visible = true; }
+    else {
+      mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false }));
+      this.scene.add(mesh);
+    }
     mesh.position.set(x, y, z); mesh.scale.setScalar(scale);
-    this.scene.add(mesh);
     this.particles.push({ mesh, vx, vy, vz, life, remaining: life, grow, gravity });
   }
 
   // A blast of the given radius at x, y, z ('grenade' or 'barrel').
   explode(x, y, z, radius, kind, listener) {
     const big = kind === 'barrel', r = () => Math.random() - 0.5;
-    const light = new THREE.PointLight(0xffb050, big ? 60 : 25, radius * 5, 2);
+    // The oldest flash gives up its light if all are busy.
+    let light = this.lightPool.pop();
+    if (!light) { light = this.lights.shift().light; }
+    light.intensity = big ? 60 : 25; light.distance = radius * 5;
     light.position.set(x, y + 0.3, z);
-    this.scene.add(light);
     this.lights.push({ light, life: 0.35, remaining: 0.35, start: light.intensity });
     for (let i = 0; i < (big ? 26 : 12); i++) {
       const s = radius * (0.5 + Math.random() * 0.6);
@@ -89,7 +106,7 @@ export class ExplosionEffects {
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.remaining -= dt;
-      if (p.remaining <= 0) { this.scene.remove(p.mesh); p.mesh.material.dispose(); this.particles.splice(i, 1); continue; }
+      if (p.remaining <= 0) { this.retire(p.mesh); this.particles[i] = this.particles[this.particles.length - 1]; this.particles.pop(); continue; }
       p.vy -= p.gravity * dt;
       p.mesh.position.x += p.vx * dt; p.mesh.position.y += p.vy * dt; p.mesh.position.z += p.vz * dt;
       if (p.grow) p.mesh.scale.multiplyScalar(1 + p.grow * dt * 0.6);
@@ -98,16 +115,22 @@ export class ExplosionEffects {
     for (let i = this.lights.length - 1; i >= 0; i--) {
       const l = this.lights[i];
       l.remaining -= dt;
-      if (l.remaining <= 0) { this.scene.remove(l.light); l.light.dispose?.(); this.lights.splice(i, 1); continue; }
+      if (l.remaining <= 0) { l.light.intensity = 0; this.lightPool.push(l.light); this.lights.splice(i, 1); continue; }
       l.light.intensity = l.start * l.remaining / l.life;
     }
     this.shake = Math.max(0, this.shake - dt * 1.2);
     if (this.beeps.size > 64) this.beeps.clear();
   }
 
+  retire(mesh) {
+    mesh.visible = false;
+    if (this.spare.length < 256) { this.spare.push(mesh); return; }
+    this.scene.remove(mesh); mesh.material.dispose();
+  }
+
   clear() {
-    for (const p of this.particles) { this.scene.remove(p.mesh); p.mesh.material.dispose(); }
-    for (const l of this.lights) this.scene.remove(l.light);
+    for (const p of this.particles) this.retire(p.mesh);
+    for (const l of this.lights) { l.light.intensity = 0; this.lightPool.push(l.light); }
     this.particles = []; this.lights = []; this.barrels.clear(); this.beeps.clear(); this.shake = 0;
   }
 }

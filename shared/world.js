@@ -5,12 +5,14 @@
 // a big world that is mostly sky costs memory only where there is land.
 
 import { CHUNK_SIZE, WORLD_SIZE_Y, VOID_Y } from './config.js';
-import { BLOCK } from './blocks.js';
+import { BLOCK, isLiquid } from './blocks.js';
 import { biomeName } from './biomes.js';
 
 const CHUNK_VOLUME = CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE;
 // Chunk coordinates stay far below this, so keys are unique numbers.
 const KEY_SPAN = 4096;
+
+const LIQUID = Uint8Array.from({ length: 256 }, (_, id) => isLiquid(id) ? 1 : 0);
 
 export function chunkKey(cx, cy, cz) {
   return cx + KEY_SPAN * (cz + KEY_SPAN * cy);
@@ -38,8 +40,21 @@ export class Chunk {
   }
 
   set(lx, ly, lz, id) {
-    this.blocks[Chunk.index(lx, ly, lz)] = id;
+    const i = Chunk.index(lx, ly, lz);
+    if (this.liquids !== undefined) this.liquids += LIQUID[id] - LIQUID[this.blocks[i]];
+    this.blocks[i] = id;
     this.version++;
+  }
+
+  // How many water and lava blocks it holds (counted the first time it's
+  // asked, then kept up to date by set()).
+  liquidCount() {
+    if (this.liquids === undefined) {
+      let n = 0;
+      for (let i = 0; i < CHUNK_VOLUME; i++) n += LIQUID[this.blocks[i]];
+      this.liquids = n;
+    }
+    return this.liquids;
   }
 }
 
@@ -142,6 +157,18 @@ export class World {
 
   getChunk(cx, cy, cz) {
     return this.chunks.get(chunkKey(cx, cy, cz));
+  }
+
+  // Whether any chunk within r blocks of x, y, z holds water or lava (the
+  // fluid simulations skip changes nowhere near any).
+  liquidNear(x, y, z, r) {
+    const x0 = Math.floor((x - r) / CHUNK_SIZE), x1 = Math.floor((x + r) / CHUNK_SIZE);
+    const y0 = Math.floor((y - r) / CHUNK_SIZE), y1 = Math.floor((y + r) / CHUNK_SIZE);
+    const z0 = Math.floor((z - r) / CHUNK_SIZE), z1 = Math.floor((z + r) / CHUNK_SIZE);
+    for (let cy = y0; cy <= y1; cy++) for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) {
+      if (this.chunks.get(chunkKey(cx, cy, cz))?.liquidCount() > 0) return true;
+    }
+    return false;
   }
 
   // Integer block coordinates. Outside the world is air (so walking off an

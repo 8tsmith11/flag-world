@@ -11,7 +11,7 @@ import { Game } from '../server/game.js';
 import { TEAMS } from '../shared/protocol.js';
 import { BLOCK, doorBlock, doorState, getBlockDef } from '../shared/blocks.js';
 import { ITEM } from '../shared/items.js';
-import { TICK_RATE, SIGNALS, COW_BABY, ASSEMBLER } from '../shared/config.js';
+import { TICK_RATE, SIGNALS, COW_BABY, ASSEMBLER, EXPLOSIVES } from '../shared/config.js';
 import { signalBlock, signalInfo } from '../shared/signals.js';
 import { defaultMonkeyConfig } from '../shared/monkeys.js';
 import { placementCells, blueprintMatches, decodeCells, turnBlock, turnCell } from '../shared/blueprints.js';
@@ -110,7 +110,7 @@ const clearArea = (x0, z0, x1, z1) => { for (let x = x0; x <= x1; x++) for (let 
   use(P(44, 41)); run(1);
   assert.equal(get(barrel), BLOCK.AIR, 'a powered barrel was not lit');
   assert.equal(game.explosives.barrels.size, lit + 1, 'no lit barrel appeared');
-  run(TICK_RATE * (SIGNALS.barrelFuseSeconds + 1));
+  run(TICK_RATE * (EXPLOSIVES.barrel.fuseSeconds + 1));
   for (let x = ox; x < ox + 48; x++) for (let z = oz; z < oz + 48; z++) world.setBlock(x, Y, z, BLOCK.STONE);
   clearArea(38, 36, 47, 47);
 }
@@ -409,20 +409,25 @@ let custom;
 {
   const bp = game.blueprints.get(custom), place = { x: ox + 14, y: Y + 1, z: oz + 14, rot: 1, mirror: false, confirmed: true };
   const supply = chestAt(P(12, 12));
-  supply.slots[0] = { item: BLOCK.STONE, count: 5 }; supply.slots[1] = { item: ITEM.DOOR, count: 1 };
+  supply.slots[0] = { item: BLOCK.STONE, count: 5 }; supply.slots[1] = { item: ITEM.DOOR, count: 2 };
   set(P(15, 15), BLOCK.DIRT);                     // in the way, where the floor goes
-  const m = monkey(12, 18, { role: 'builder', supply: P(12, 12), build: place });
+  const home = P(9, 21, 0);
+  const m = monkey(12, 18, { role: 'builder', supply: P(12, 12), build: place, home });
+  const atHome = () => Math.hypot(m.state.x - home.x - 0.5, m.state.z - home.z - 0.5) <= 1.5;
   m.inventory.add(ITEM.BLUEPRINT, 1, game.blueprints.stack(custom).mods);
   const cells = placementCells(bp, place);
   const built = () => cells.filter((c) => c.id && blueprintMatches(get(c), c.id)).length;
   const goal = cells.filter((c) => c.id).length;
   run(TICK_RATE * 60, () => /Waiting for materials/.test(m.status));
   assert.match(m.status, /Waiting for materials|blocked|room/i, `builder short of stone: ${m.status}`);
+  // Not building: it waits at home, not by the chest or the site.
+  assert.ok(run(TICK_RATE * 20, atHome), `a builder waiting for materials did not go home (${m.status})`);
   // Clear empty space off, no hammer: the dirt stays (blocked).
   assert.equal(get(P(15, 15)), BLOCK.DIRT);
   supply.slots[2] = { item: BLOCK.STONE, count: 10 }; supply.slots[3] = { item: BLOCK.TORCH, count: 1 };
   set(P(15, 15), BLOCK.AIR);
   assert.ok(run(TICK_RATE * 120, () => built() === goal), `the builder built ${built()} of ${goal} (${m.status})`);
+  assert.ok(run(TICK_RATE * 20, atHome), `a builder with its build done did not go home (${m.status})`);
   // Bottom up: nothing above the floor before the floor was done is checked by order; repairs:
   const hole = cells.find((c) => c.id === BLOCK.STONE);
   set(hole, BLOCK.AIR);
@@ -483,6 +488,6 @@ let custom;
 console.log('OK: wire (length, same tick, cuts, no relays), doors (both halves, doorway, reinforced teams), TNT, gates (AND, OR, XOR, NOT, '
   + 'one tick late, delay, latch, looped NOT), button, pressure plate, day sensor, clock, Steam Assembler (chests, output side, steam, no signals), '
   + 'Monkey Signal (sitting at home, guards still defend), Operator (lever, door, harvest to deposit, whitelist, lighter, buckets), calves, '
-  + 'Rancher (breeds to size, culls the oldest, spares calves), blueprints (saving, cost, chests, turning, library), Builder (materials, '
+  + 'Rancher (breeds to size, culls the oldest, spares calves), blueprints (saving, cost, chests, turning, library), Builder (materials, waiting at home, '
   + 'repairs, one per placement, clearing), saves');
 process.exit(0);

@@ -74,7 +74,10 @@ export class SignalSystem {
     const same = now && old && now.kind === old.kind && now.attach === old.attach;
     if (old && !same) this.remove(k, old);
     if (now && !same) this.add(k, now);
-    this.dirtyCells.add(k);
+    // Only signal blocks and reactors have anything to re-read (a blast
+    // breaking hundreds of plain blocks shouldn't queue them all).
+    if (now || isDoor(id) || id === BLOCK.DRAWBRIDGE || id === BLOCK.EXPLOSIVE_BARREL) this.dirtyCells.add(k);
+    else { this.memory.delete(k); this.retry.delete(k); }
   }
   add(k, info) {
     const [x, y, z] = parse(k);
@@ -262,7 +265,7 @@ export class SignalSystem {
       if (bridge) this.react(k, this.poweredAt(x, y, z, bridge.team), (on) => this.drawbridge(x, y, z, bridge, on), tick);
     } else if (id === BLOCK.EXPLOSIVE_BARREL) {
       this.react(k, this.poweredAt(x, y, z), (on) => !on
-        || !!this.game.explosives?.ignite(x, y, z, { source: null, seconds: SIGNALS.barrelFuseSeconds }), tick);
+        || !!this.game.explosives?.ignite(x, y, z, { source: null }), tick);
     } else { this.memory.delete(k); this.retry.delete(k); }
   }
   // Follows an edge of power with act(on) (true when done; false: try again

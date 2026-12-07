@@ -57,7 +57,10 @@ including the host, plays by opening `http://<host-ip>:3000`.
   margin clear of other boxes; anything new that reshapes ground must do the
   same (`node scripts/structure-sites-check.js`).
 - Chunks are sparse: `World` only stores chunks that have held a non-air
-  block, and `getBlock` returns air for missing ones. Clients mesh only chunks
+  block, and `getBlock` returns air for missing ones. Every block write goes
+  through `Chunk.set`, which keeps the chunk's liquid count
+  (`liquidCount`, `World.liquidNear`) that lets the water and lava sims skip
+  dry changes. Clients mesh only chunks
   within the view distance (a client setting, `VIEW_DISTANCE`), nearest first,
   with fog ending at that distance.
 - Block changes made after generation go through `world.setBlock`;

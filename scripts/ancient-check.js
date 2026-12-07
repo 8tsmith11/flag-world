@@ -9,6 +9,7 @@
 //   - raids: refused while carrying a flag, warn the target, fly via the
 //     central island, attack, come home; each Ancient has its own cooldown
 //   - every element runs its moveset in a duel without errors
+//   - Ancients hatched from creative eggs are full Ancients
 //   - two duels at once, and saving
 //   node scripts/ancient-check.js
 import assert from 'node:assert/strict';
@@ -18,6 +19,7 @@ import { ANCIENT as C, TICK_RATE } from '../shared/config.js';
 import { NPC_KIND } from '../shared/npcs.js';
 import { ANCIENTS } from '../shared/ancients.js';
 import { BLOCK, isSolid } from '../shared/blocks.js';
+import { ITEM as ITEMS } from '../shared/itemIds.js';
 
 const game = new Game(); game.save = () => null; // no save files from checks
 game.worldSize = 'small'; game.hostId = 1; game.nextId = 3;
@@ -315,6 +317,37 @@ a.immortal = false; b.immortal = false;
   a.creative = false; a.inventory.slots[a.selected] = null;
 }
 
+// ---- Creative eggs hatch full Ancients ----
+{
+  const egg = ITEMS.ANCIENT_FIRE_MONKEY_EGG;
+  assert.ok(egg, 'no Ancient Fire Monkey egg');
+  const before = game.ancients.records.size;
+  a.creative = true; run(1);
+  const ground = { x: Math.floor(a.state.x) + 2, y: Math.floor(a.state.y) - 1, z: Math.floor(a.state.z) };
+  game.world.setBlock(ground.x, ground.y, ground.z, BLOCK.STONE);
+  for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) for (let y = 1; y <= 5; y++)
+    game.world.setBlock(ground.x + dx, ground.y + y, ground.z + dz, BLOCK.AIR);
+  a.inventory.slots[a.selected] = { item: egg, count: 1 };
+  game.stepSpawnEgg(a, ground, a.selected);
+  a.creative = false; a.inventory.slots[a.selected] = null;
+  assert.equal(game.ancients.records.size, before + 1, 'a creative Ancient got no Ancient record');
+  const hatched = [...game.ancients.records.values()].at(-1);
+  assert.equal(hatched.status, 'seated'); assert.equal(hatched.npc.hp, C.hp);
+  game.hurt(hatched.npc, 50, a);
+  assert.equal(hatched.npc.hp, C.hp, 'a creative Ancient took damage while seated');
+  for (const r of game.ancients.records.values()) if (r !== hatched && r.status !== 'seated') game.ancients.returnHome(r);
+  near(a, hatched); run(1); clear(); talk(a, hatched);
+  assert.equal(messages(1, S2C.ANCIENT).at(-1)?.view, 'offer', 'a creative Ancient offered no duel');
+  // Saving keeps each Ancient's own state, not its namesake's.
+  const original = rec(NPC_KIND.ANCIENT_FIRE_MONKEY);
+  const status = original.status;
+  game.ancients.kneel(hatched, a.team); talk(a, hatched);
+  assert.equal(hatched.status, 'claimed', 'a creative Ancient could not be claimed');
+  game.ancients.load(game.ancients.save());
+  assert.equal(original.status, status, 'loading gave the world\'s Ancient the creative one\'s state');
+  game.ancients.returnHome(hatched);
+}
+
 // ---- Saving ----
 {
   const water = rec(NPC_KIND.ANCIENT_WATER_MONKEY);
@@ -326,4 +359,4 @@ a.immortal = false; b.immortal = false;
   assert.equal(water.status, 'claimed'); assert.equal(water.team, a.team); assert.equal(water.mode, 'patrol');
 }
 
-console.log('OK: unclaimed Ancients (no damage, offers, rival/flag refusals), duels (arena sides, countdown, losing and falling return you unharmed, no arena damage), kneeling and claiming (winner only, announced), defending, enemies taking a claimed Ancient, getting up at the seat, raids (flag refusal, warning, route, cooldown), every element\'s moveset with two duels at once, dragons and Crawlers fighting back, a raider and a defender fighting each other, patrol points kept to its island, waiting at each and no flying off, the creative Taming Rod, saves');
+console.log('OK: unclaimed Ancients (no damage, offers, rival/flag refusals), duels (arena sides, countdown, losing and falling return you unharmed, no arena damage), kneeling and claiming (winner only, announced), defending, enemies taking a claimed Ancient, getting up at the seat, raids (flag refusal, warning, route, cooldown), every element\'s moveset with two duels at once, dragons and Crawlers fighting back, a raider and a defender fighting each other, patrol points kept to its island, waiting at each and no flying off, the creative Taming Rod, Ancients from creative eggs, saves');

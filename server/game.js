@@ -89,7 +89,7 @@ import { inDragonArena, inFireSanctum } from '../shared/fireTempleArena.js';
 import { FIRE_TEMPLE, DRAGON_ARENA } from '../shared/config.js';
 import { DragonLord } from './dragonLord.js';
 import { AncientSystem } from './ancients.js';
-import { inAncientArena } from '../shared/ancients.js';
+import { inAncientArena, isAncient } from '../shared/ancients.js';
 import { appendFileSync } from 'node:fs';
 import { MONKEY_GAMES } from '../shared/monkeys.js';
 import { SignalSystem } from './signals.js';
@@ -809,9 +809,11 @@ export class Game {
     }
     // NPCs at their saved places; ones that died stay dead.
     this.spawnNpcs();
+    const taken = new Set();
     for (const npc of [...this.npcs.values()]) {
-      const data = save.npcs.find(n => n.npc === npc.npc && n.team === npc.team);
+      const data = save.npcs.find(n => n.npc === npc.npc && n.team === npc.team && !taken.has(n));
       if (!data) { this.npcs.delete(npc.id); continue; }
+      taken.add(data);
       Object.assign(npc.state, { x: data.x, y: data.y, z: data.z });
       npc.home = data.home; if (npc.hp !== null) npc.hp = data.hp;
     }
@@ -1449,6 +1451,9 @@ export class Game {
           : new Npc(this.nextId++, { npc: egg.npc, x, y, z, yaw: 0 },
             egg.npc === NPC_KIND.WISE_MONKEY ? player.team : null, this.tick);
         this.npcs.set(mob.id, mob);
+        // An Ancient Monkey from an egg is a full Ancient, seated where it
+        // hatched: duels, kneeling, claiming, defense and raids.
+        if (isAncient(egg.npc)) this.ancients?.add(mob);
         break;
       case 'cow': {
         mob = new Cow(this.nextId++, new Herd(this.nextId++), x, y, z);

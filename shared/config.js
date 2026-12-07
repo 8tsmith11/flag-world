@@ -1003,14 +1003,14 @@ export const AUTOMATION_IDS = {
 // gates after their delay), which is what keeps loops from locking up.
 //   buttonTicks: how long a button stays on; clockPulseTicks: how long a
 //   clock's pulse lasts; clockPeriods / delayTicks: the settings right
-//   clicking cycles through (seconds / ticks); barrelFuseSeconds: a powered
-//   explosive barrel's fuse; retrySeconds: how often a door, drawbridge or
-//   other reactor that couldn't follow its power (blocked, moving, out of
-//   steam) tries again; maxGateChangesPerTick: a runaway circuit stalls
+//   clicking cycles through (seconds / ticks); a powered explosive barrel
+//   burns the lighter's fuse (EXPLOSIVES.barrel.fuseSeconds); retrySeconds:
+//   how often a door, drawbridge or other reactor that couldn't follow its
+//   power (blocked, moving, out of steam) tries again; maxGateChangesPerTick: a runaway circuit stalls
 //   (its gates wait a tick) past this many gate changes in one tick.
 export const SIGNALS = {
   buttonTicks: 20, clockPulseTicks: 5, clockPeriods: [1, 2, 3, 5, 10, 15, 30, 60], defaultClock: 2,
-  delayTicks: [1, 2, 4, 10, 20, 40, 100], defaultDelay: 10, barrelFuseSeconds: 1, retrySeconds: 1,
+  delayTicks: [1, 2, 4, 10, 20, 40, 100], defaultDelay: 10, retrySeconds: 1,
   maxGateChangesPerTick: 4096, maxCellsPerTick: 20000,
   wireColor: 0x6b2a1e, wirePowered: 0xff5a2e, wireEmission: 4, gateEmission: 5, lampEmission: 13,
   craft: { wirePerCopper: 5, gateCopper: 1, gateStone: 2 },

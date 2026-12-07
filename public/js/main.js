@@ -822,7 +822,9 @@ conn.on(S2C.FURNACE_LIT, (msg) => furnaceEffects?.setLit(msg.x, msg.y, msg.z, ms
 conn.on(S2C.BOILER_LIT, (msg) => fluidRenderer?.setBoilerLit(msg.x,msg.y,msg.z,msg.lit));
 conn.on(S2C.FLUID_STATE, (msg) => fluidRenderer?.sync(msg.nodes));
 
-function applyBlockChange(msg) {
+// withSound false skips the break/place sound (a blast's hundreds of
+// blocks play only a handful).
+function applyBlockChange(msg, withSound = true) {
   if (!world) return;
   if (msg.team !== undefined) {
     const door = isDoor(msg.id) ? doorState(msg.id) : doorState(world.getBlock(msg.x, msg.y, msg.z));
@@ -831,9 +833,9 @@ function applyBlockChange(msg) {
     else world.doorTeams.set(key, msg.team);
   }
   const oldId = world.getBlock(msg.x, msg.y, msg.z);
-  if (oldId !== BLOCK.AIR && msg.id === BLOCK.AIR) sounds.blockBreak(oldId,
+  if (withSound && oldId !== BLOCK.AIR && msg.id === BLOCK.AIR) sounds.blockBreak(oldId,
     { x: msg.x + 0.5, y: msg.y + 0.5, z: msg.z + 0.5 }, camera.position);
-  if (oldId === BLOCK.AIR && msg.id !== BLOCK.AIR) sounds.blockPlace(msg.id,
+  if (withSound && oldId === BLOCK.AIR && msg.id !== BLOCK.AIR) sounds.blockPlace(msg.id,
     { x: msg.x + 0.5, y: msg.y + 0.5, z: msg.z + 0.5 });
   if (isFurnace(oldId) && !isFurnace(msg.id)) {
     furnaceEffects?.setLit(msg.x, msg.y, msg.z, false);
@@ -843,9 +845,11 @@ function applyBlockChange(msg) {
     quarryEffects?.changed(msg.x, msg.y, msg.z, msg.id);
   }
 }
-conn.on(S2C.BLOCK_CHANGE, applyBlockChange);
+conn.on(S2C.BLOCK_CHANGE, (msg) => applyBlockChange(msg));
+const BLOCK_SOUNDS_PER_MESSAGE = 6;
 conn.on(S2C.BLOCK_CHANGES, (msg) => {
-  for (const change of msg.changes) applyBlockChange(change);
+  const every = Math.max(1, Math.ceil(msg.changes.length / BLOCK_SOUNDS_PER_MESSAGE));
+  msg.changes.forEach((change, i) => applyBlockChange(change, i % every === 0));
 });
 
 conn.on(S2C.STATE, (msg) => {
