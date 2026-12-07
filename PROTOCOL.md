@@ -638,8 +638,16 @@ drops go into its inventory.
   blocks.
 - Monkey Signal: a monkey whose `home` block (or the cell above it) touches
   a Monkey Signal only works while one of them is powered. Switched off, it
-  finishes its task, walks home and sits (status `Switched off`); a guard
-  still fights whoever hurts it or comes within 4 blocks in sight.
+  starts no new unit of work but finishes the one it's on, delivering what
+  it carries, then walks home and sits (status `Switched off`). A unit is: a
+  courier's fetch and delivery; a collector's load (it picks up nothing
+  more); a lumberjack's tree (felled, replanted, wood delivered); a quarry
+  monkey's lot; a farmer's crops that were ripe when it was switched off; a
+  fisherman's cast (it waits for the bite); the rest of an operator's lap of
+  targets; a rancher's feeding pair or cull; a builder's supply trip (it
+  places all it fetched). A pulse that comes and goes between two of its
+  thinks still lets one unit start. A guard still fights whoever hurts it or
+  comes within 4 blocks in sight; guards and lookouts have no rounds.
 - Guard (`server/monkeyGuard.js`): walks `waypoints` in order, looping (one
   point: stays there). Fights whatever `server/hostility.js` calls hostile to
   its team (enemy players and tamed monkeys, goblins, Crawlers, Void Eels,

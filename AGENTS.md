@@ -163,6 +163,11 @@ including the host, plays by opening `http://<host-ip>:3000`.
   (`config.destSlots`, `SLOT_OPTIONS`) and courier/collector destination item
   lists (`config.destFilters`, `routes`) in `server/monkeyWorkers.js`. New
   config fields must default when a saved config lacks them (`parseConfig`).
+  Monkey Signal rounds: tasks that begin a unit of work carry `starts: true`
+  and role work checks `m.mayStart`; `nextTask` refuses them while
+  switched off unless `m.wake` (set when the signal comes on, read only
+  there, cleared at the next think) lets one round start. Anything new a
+  monkey does must mark where its rounds begin.
   Babies (`m.baby`, `growAt`) start wild (tamed by their game, which each wild
   monkey picks once: `m.tameGame`) and take no job but Idle until grown.
   Monkeys work from close by (`spotsNear`, `workReach`), swing an arm when

@@ -5,9 +5,13 @@
 //
 // Monkey Signal: a monkey whose home block (or the cell above it) touches a
 // Monkey Signal only works while one of those signals is powered. Switched
-// off it finishes its current task, walks home and sits; a guard still
-// fights whatever hurts it or comes within MONKEY_SIGNAL.alertRange, then
-// sits down again.
+// off it starts no new round of work but finishes the one it's on (the rest
+// of an Operator's lap, a Rancher's feeding pair or cull, everything a
+// Builder's supply trip brought), delivers or deposits, then walks home and
+// sits. Tasks that begin a round are marked `starts` (see nextTask in
+// server/monkeyWorkers.js; a pulse between thinks wakes it for one round).
+// A guard still fights whatever hurts it or comes within
+// MONKEY_SIGNAL.alertRange, then sits down again.
 //
 // Operator: walks its targets in order and right clicks each with its tool
 // (operatorTool: the whitelist), pausing OPERATOR.pauseSeconds at each.
@@ -131,13 +135,17 @@ export const automationRoles = {
     if (!operatorTool(m.tool)) { m.status = `Can't operate anything with a ${getItemDef(m.tool.item).name}`; return null; }
     for (let i = 0; i < targets.length; i++) {
       const index = ((m.opIndex ?? 0) + i) % targets.length;
-      if (this.tryable(m, targets[index])) return { kind: 'operate', at: targets[index], index, what: 'its target', going: 'Going to its next target' };
+      if (!this.tryable(m, targets[index])) continue;
+      // Wrapping round to an earlier target begins a new lap (a round).
+      const starts = m.opLast === undefined || index <= m.opLast;
+      if (starts && !m.mayStart) return null;
+      return { kind: 'operate', at: targets[index], index, what: 'its target', going: 'Going to its next target', starts };
     }
     return null;
   },
   act_operate(m, t) {
     if (t.waitUntil !== undefined) return this.game.tick >= t.waitUntil;
-    m.opIndex = (t.index + 1) % Math.max(1, m.config.targets.length);
+    m.opIndex = (t.index + 1) % Math.max(1, m.config.targets.length); m.opLast = t.index;
     m.status = this.operate(m, t.at);
     this.gesture(m);
     this.game.teamProgress?.discover(m.team, 'operatorUsed');
@@ -228,21 +236,23 @@ export const automationRoles = {
     m.herdTrend = want && m.herdTrend?.want === want ? { want, n: m.herdTrend.n + 1 } : { want, n: 1 };
     const sure = m.herdTrend.n >= RANCHER.settleThinks || m.task?.kind === 'feed';
     if (want && !sure) { m.status = 'Counting the herd'; return deposit; }
-    if (adults.length > target) {
+    if (adults.length > target && m.mayStart) {
       const oldest = adults.filter((c) => this.tryable(m, cellOf(c))).sort((a, b) => a.born - b.born || a.id - b.id)[0];
-      if (oldest) return { kind: 'cull', id: oldest.id, at: cellOf(oldest), what: 'a cow', going: 'Going to cull the oldest cow' };
+      if (oldest) return { kind: 'cull', id: oldest.id, at: cellOf(oldest), what: 'a cow', going: 'Going to cull the oldest cow', starts: true };
     }
-    if (adults.length + calves + Math.floor(loving / 2) < target) {
+    // Feeding a pair: the first cow starts a round, its partner finishes it.
+    const pairStart = loving % 2 === 0;
+    if (adults.length + calves + Math.floor(loving / 2) < target && (m.mayStart || !pairStart)) {
       const ready = adults.filter((c) => g.canFeedCow(c) && this.tryable(m, cellOf(c)));
       if (ready.length >= (loving % 2 ? 1 : 2)) {
         if (m.count((i) => i === ITEM.WHEAT)) {
           const cow = ready.sort((a, b) => near(a) - near(b))[0];
-          return { kind: 'feed', id: cow.id, at: cellOf(cow), what: 'a cow', going: 'Bringing wheat to a cow' };
+          return { kind: 'feed', id: cow.id, at: cellOf(cow), what: 'a cow', going: 'Bringing wheat to a cow', starts: pairStart };
         }
         for (const at of [m.config.supply, m.config.deposit]) {
           const c = this.container(at);
           if (c && this.tryable(m, at) && this.sourceSlots(c).some((j) => c.slots[j]?.item === ITEM.WHEAT && !c.slots[j].mods?.length))
-            return { kind: 'fetch', at, item: ITEM.WHEAT, count: RANCHER.wheatFetch, what: 'its wheat supply', going: 'Fetching wheat' };
+            return { kind: 'fetch', at, item: ITEM.WHEAT, count: RANCHER.wheatFetch, what: 'its wheat supply', going: 'Fetching wheat', starts: pairStart };
         }
         if (deposit) return deposit;
         m.status = m.config.supply ? 'Needs wheat in its supply' : 'Select a wheat supply';
@@ -346,9 +356,11 @@ export const automationRoles = {
     if (!layer) { m.status = 'Built; watching for damage'; m.idleUntil = g.tick + RECHECK_TICKS; return null; }
     const near = (c) => Math.hypot(c.x + 0.5 - m.state.x, c.y - m.state.y, c.z + 0.5 - m.state.z);
     const free = (c) => this.tryable(m, c) && !g.entityIn(c.x, c.y, c.z);
-    const breakCell = layer.breaks.filter(free).sort((a, b) => near(a) - near(b))[0];
+    // Clearing and supply trips start rounds; placing what it carries
+    // finishes one (switched off, it still places everything it fetched).
+    const breakCell = m.mayStart && layer.breaks.filter(free).sort((a, b) => near(a) - near(b))[0];
     if (breakCell) return { kind: 'break', at: breakCell, cells: [breakCell], what: 'a block in the way', going: 'Clearing the site',
-      check: (c, id) => !this.replaceable(id) && !blueprintMatches(id, c.id ?? BLOCK.AIR) };
+      starts: true, check: (c, id) => !this.replaceable(id) && !blueprintMatches(id, c.id ?? BLOCK.AIR) };
     const placeable = layer.places.filter((c) => free(c) && this.supported(c));
     const ready = placeable.filter((c) => m.count((i) => i === blueprintMaterial(c.id)) > 0).sort((a, b) => near(a) - near(b))[0];
     if (ready) return { kind: 'build', at: ready, cell: ready, what: 'the build', going: 'Building' };
@@ -358,9 +370,9 @@ export const automationRoles = {
     const supply = this.container(m.config.supply);
     const want = new Map(layer.places.map((c) => [blueprintMaterial(c.id), 0]));
     const lacks = (item) => m.count((i) => i === item) < (needs.get(item) ?? 0);
-    if (supply && this.tryable(m, m.config.supply) && this.room(m)
+    if (supply && m.mayStart && this.tryable(m, m.config.supply) && this.room(m)
       && supply.slots.some((s) => s && !s.mods?.length && lacks(s.item)))
-      return { kind: 'fetchMaterials', at: m.config.supply, needs, what: 'its supply chest', going: 'Fetching materials' };
+      return { kind: 'fetchMaterials', at: m.config.supply, needs, what: 'its supply chest', going: 'Fetching materials', starts: true };
     const name = getItemDef([...want.keys()].find((item) => !m.count((i) => i === item)) ?? [...want.keys()][0]).name;
     m.status = !supply ? 'Its supply chest is missing' : placeable.length ? `Waiting for materials: ${name}` : 'Waiting for room to build';
     return null;

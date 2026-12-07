@@ -93,5 +93,6 @@ export const SIGNAL_TIPS = {
     `Outputs from its top and bottom, starting a fresh ${SIGNALS.wireRange} blocks of wire`],
   latch: ['Gate: each new pulse into its sides flips its output on or off', 'Outputs from its top and bottom'],
   monkeySignal: ['Place it beside a monkey\'s home spot', 'Monkeys living there only work while it is powered',
-    'Switched off, they finish what they are doing and sit at home'],
+    'Switched off, they finish the round they are on (a tree, a load, a lap, a cast...), deliver it and sit at home',
+    'Even a short pulse lets them do one round'],
 };

@@ -11,7 +11,7 @@ import { Game } from '../server/game.js';
 import { TEAMS } from '../shared/protocol.js';
 import { BLOCK, doorBlock, doorState, getBlockDef } from '../shared/blocks.js';
 import { ITEM } from '../shared/items.js';
-import { TICK_RATE, SIGNALS, COW_BABY, ASSEMBLER, EXPLOSIVES } from '../shared/config.js';
+import { TICK_RATE, SIGNALS, COW_BABY, ASSEMBLER, EXPLOSIVES, MONKEY_WORK, RANCHER } from '../shared/config.js';
 import { signalBlock, signalInfo } from '../shared/signals.js';
 import { defaultMonkeyConfig } from '../shared/monkeys.js';
 import { placementCells, blueprintMatches, decodeCells, turnBlock, turnCell } from '../shared/blueprints.js';
@@ -367,6 +367,132 @@ const clearArea = (x0, z0, x1, z1) => { for (let x = x0; x <= x1; x++) for (let 
   clearArea(26, 30, 34, 34);
 }
 
+// ---- Monkey Signal rounds: switched off, a monkey finishes the unit of work it's on ----
+{
+  const switched = (dx, dz) => {
+    const home = P(dx, dz, 0), lever = P(dx + 2, dz);
+    set(P(dx + 1, dz), signalBlock('monkeySignal', false)); set(lever, signalBlock('lever', false));
+    return { home, lever };
+  };
+  const atHome = (m, home) => Math.hypot(m.state.x - home.x - 0.5, m.state.z - home.z - 0.5) < 2;
+  const carried = (m) => game.monkeys.carried(m);
+  // Courier: a load in hand is delivered, then no more fetches.
+  {
+    const { home, lever } = switched(30, 30);
+    const src = chestAt(P(36, 36)), dst = chestAt(P(24, 36));
+    src.slots[0] = { item: BLOCK.DIRT, count: 64 };
+    const m = monkey(30, 30, { role: 'courier', home, sources: [P(36, 36)], dests: [P(24, 36)] });
+    use(lever);
+    assert.ok(run(TICK_RATE * 20, () => carried(m) > 0), 'a courier never picked anything up');
+    use(lever);
+    const held = carried(m), before = count(dst.slots, BLOCK.DIRT), left = count(src.slots, BLOCK.DIRT);
+    run(TICK_RATE * 25);
+    assert.equal(count(dst.slots, BLOCK.DIRT), before + held, 'a switched-off courier did not deliver what it carried');
+    assert.equal(count(src.slots, BLOCK.DIRT), left, 'a switched-off courier fetched again');
+    assert.ok(atHome(m, home) && m.status === 'Switched off', `a courier did not go home after its round (${m.status})`);
+    // A pulse shorter than a think gives exactly one round.
+    use(lever); run(1); use(lever);
+    run(TICK_RATE * 30);
+    assert.equal(count(src.slots, BLOCK.DIRT), left - MONKEY_WORK.capacity, 'a short pulse did not give exactly one fetch');
+    assert.equal(count(dst.slots, BLOCK.DIRT), before + held + MONKEY_WORK.capacity, 'the pulse\'s round was not delivered');
+    assert.ok(!m.wake && atHome(m, home), 'a wake outlived its think, or the monkey did not go home');
+    game.npcs.delete(m.id); clearArea(23, 29, 37, 37);
+  }
+  // Operator: it finishes the lap it's on, and starts no other.
+  {
+    const { home, lever } = switched(30, 30);
+    const targets = [P(25, 34), P(28, 34), P(34, 34)];
+    for (const p of targets) set(p, signalBlock('lever', false));
+    const m = monkey(30, 30, { role: 'operator', home, targets });
+    use(lever);
+    assert.ok(run(TICK_RATE * 20, () => on(targets[0])), 'the operator did not start its lap');
+    use(lever);
+    run(TICK_RATE * 25);
+    assert.ok(on(targets[1]) && on(targets[2]), 'a switched-off operator did not finish its lap');
+    assert.ok(on(targets[0]), 'a switched-off operator began another lap');
+    assert.ok(atHome(m, home), 'the operator did not go home after its lap');
+    game.npcs.delete(m.id); clearArea(23, 29, 37, 37);
+  }
+  // Farmer: the crops ripe when it was switched off, harvested and delivered; none that ripen later.
+  {
+    const { home, lever } = switched(30, 30);
+    const dst = chestAt(P(30, 36)), a = P(26, 33), b = P(34, 33);
+    for (const p of [a, b]) { set({ ...p, y: p.y - 1 }, BLOCK.FARMLAND); set(p, BLOCK.WHEAT); }
+    const m = monkey(30, 30, { role: 'farmer', home, cornerA: P(25, 32, 0), cornerB: P(35, 34, 0), dests: [P(30, 36)] });
+    use(lever); run(TICK_RATE * 2);
+    set(b, BLOCK.WHEAT + 3); use(lever);
+    assert.ok(run(TICK_RATE * 30, () => count(dst.slots, ITEM.WHEAT) > 0), `a switched-off farmer did not harvest and deliver what was ripe (${m.status})`);
+    assert.notEqual(get(b), BLOCK.WHEAT + 3);
+    set(a, BLOCK.WHEAT + 3);
+    run(TICK_RATE * 20);
+    assert.equal(get(a), BLOCK.WHEAT + 3, 'a switched-off farmer harvested a crop that ripened after');
+    game.npcs.delete(m.id); clearArea(23, 29, 37, 37);
+    for (const p of [a, b]) set({ ...p, y: p.y - 1 }, BLOCK.STONE);
+  }
+  // Lumberjack: the tree it chose comes down and its wood is delivered; the next stays.
+  {
+    const { home, lever } = switched(30, 30);
+    const dst = chestAt(P(30, 36)), sites = [P(26, 33), P(34, 33)];
+    for (const site of sites) {
+      for (let y = 1; y <= 3; y++) set({ ...site, y: site.y + y - 1 }, BLOCK.WOOD);
+      for (const [dx, dz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) set({ x: site.x + dx, y: site.y + 3, z: site.z + dz }, BLOCK.LEAVES);
+    }
+    const m = monkey(30, 30, { role: 'lumberjack', home, sites, dests: [P(30, 36)] });
+    use(lever);
+    assert.ok(run(TICK_RATE * 20, () => m.task?.kind === 'break'), 'the lumberjack did not pick a tree');
+    const chosen = m.task.at, other = sites.find((p) => p.x !== chosen.x);
+    use(lever);
+    assert.ok(run(TICK_RATE * 40, () => count(dst.slots, BLOCK.WOOD) >= 3), `a switched-off lumberjack did not finish its tree (${m.status})`);
+    assert.equal(get(other), BLOCK.WOOD, 'a switched-off lumberjack started another tree');
+    game.npcs.delete(m.id); clearArea(23, 29, 37, 37);
+  }
+  // Quarry: the batch it's on, delivered; then home.
+  {
+    const { home, lever } = switched(30, 30);
+    const dst = chestAt(P(30, 36));
+    for (let x = 24; x <= 29; x++) for (let z = 32; z <= 35; z++) set(P(x, z), BLOCK.DIRT);
+    const m = monkey(30, 30, { role: 'quarry', home, cornerA: P(24, 32), cornerB: P(29, 35), quarry: { ...defaultMonkeyConfig().quarry, depth: 1 },
+      dests: [P(30, 36)], collect: true });
+    m.gear[0] = { item: ITEM.STONE_HAMMER, count: 1 };
+    use(lever);
+    assert.ok(run(TICK_RATE * 20, () => m.task?.kind === 'break' && (m.task.broke ?? 0) > 0), 'the quarry monkey did not start digging');
+    use(lever);
+    run(TICK_RATE * 30);
+    let dirt = 0; for (let x = 24; x <= 29; x++) for (let z = 32; z <= 35; z++) if (get(P(x, z)) === BLOCK.DIRT) dirt++;
+    assert.ok(dirt > 0 && dirt < 24, `a switched-off quarry monkey dug ${24 - dirt} of 24 blocks`);
+    assert.ok(carried(m) === 0 && count(dst.slots, BLOCK.DIRT) === 24 - dirt, 'a switched-off quarry monkey kept its load');
+    assert.ok(atHome(m, home), 'the quarry monkey did not go home');
+    game.npcs.delete(m.id); clearArea(23, 29, 37, 37);
+  }
+  // Collector and fisherman: switched off they begin nothing (a pickup, a
+  // cast), a wake lets one begin, and a line already out is still seen
+  // through.
+  {
+    const dst = P(30, 36), m = monkey(30, 30, { role: 'collector', dests: [dst], radius: 8 });
+    chestAt(dst);
+    const drop = game.spawnItem(BLOCK.DIRT, 1, ox + 30.5, Y + 1, oz + 33.5, 0, 0, 0, 0);
+    m.off = true; m.wake = false;
+    assert.equal(game.monkeys.nextTask(m), null, 'a switched-off collector began a pickup');
+    m.wake = true;
+    const t = game.monkeys.nextTask(m);
+    assert.ok(t?.kind === 'pickup' && t.starts && !m.wake, 'a woken collector did not begin one pickup');
+    game.removeItem(drop); game.npcs.delete(m.id);
+    const f = monkey(30, 30, { role: 'fisherman', fishSpot: P(30, 33, 0), dests: [dst], sources: [dst] });
+    f.gear[0] = { item: ITEM.WOOD_FISHING_ROD, count: 1 };
+    const fishing = game.fishing, saved = { castTarget: fishing.castTarget, bobberOf: fishing.bobberOf, monkeyBait: fishing.monkeyBait };
+    let bobber = null;
+    Object.assign(fishing, { castTarget: () => 'water', bobberOf: () => bobber, monkeyBait: () => true });
+    f.off = true; f.wake = false;
+    assert.equal(game.monkeys.nextTask(f), null, 'a switched-off fisherman cast again');
+    bobber = {};
+    assert.equal(game.monkeys.nextTask(f)?.kind, 'fish', 'a switched-off fisherman left its line in the water');
+    bobber = null; f.wake = true;
+    assert.ok(game.monkeys.nextTask(f)?.starts, 'a woken fisherman did not cast');
+    Object.assign(fishing, saved); game.npcs.delete(f.id);
+    clearArea(23, 29, 37, 37);
+  }
+}
+
 // ---- Operator: levers, doors, crops, TNT, buckets ----
 {
   const lever = P(5, 30), lamp = P(5, 29), door = P(8, 30), deposit = P(11, 33);
@@ -460,6 +586,20 @@ const clearArea = (x0, z0, x1, z1) => { for (let x = x0; x <= x1; x++) for (let 
   assert.ok(!calf.dead, 'the rancher hurt a calf');
   run(TICK_RATE * 20, () => count(deposit.slots, ITEM.BEEF) > 0);
   assert.ok(count(deposit.slots, ITEM.BEEF) >= 2, 'culled beef did not reach the deposit');
+  // Rounds: switched off it starts no cull and no new pair, but feeds the
+  // partner of a cow already in love.
+  const think = () => { let t = null; for (let i = 0; i <= RANCHER.settleThinks; i++) { m.task = null; t = game.monkeys.nextTask(m); } m.task = null; return t; };
+  const grown = penCows().filter((c) => !c.baby);
+  for (const c of grown) { c.loveUntil = 0; c.breedReadyTick = 0; }
+  m.inventory.add(ITEM.WHEAT, 4); m.off = true; m.wake = false;
+  game.monkeys.applyConfig(m, { ...m.config, herdSize: 1 }); m.off = true;
+  assert.notEqual(think()?.kind, 'cull', 'a switched-off rancher started a cull');
+  game.monkeys.applyConfig(m, { ...m.config, herdSize: 10 }); m.off = true;
+  assert.notEqual(think()?.kind, 'feed', 'a switched-off rancher started a new pair');
+  grown[0].loveUntil = game.tick + 1000;
+  const partner = think();
+  assert.ok(partner?.kind === 'feed' && !partner.starts, 'a switched-off rancher did not finish its pair');
+  m.off = false;
   game.npcs.delete(m.id);
   for (const c of penCows()) game.removeCow(c);
   clearArea(28, 2, 38, 10);
@@ -550,6 +690,21 @@ let custom;
   const hole = cells.find((c) => c.id === BLOCK.STONE);
   set(hole, BLOCK.AIR);
   assert.ok(run(TICK_RATE * 30, () => get(hole) === BLOCK.STONE), 'the builder did not repair a missing block');
+  // Rounds: switched off, it places everything its supply trip brought, and makes no new trip.
+  set(P(10, 21), signalBlock('monkeySignal', false)); set(P(11, 21), signalBlock('lever', false));
+  supply.slots[5] = { item: BLOCK.STONE, count: 10 };
+  const holes = cells.filter((c) => c.id === BLOCK.STONE).slice(0, 3);
+  run(TICK_RATE * 3);
+  for (const c of holes.slice(0, 2)) set(c, BLOCK.AIR);
+  use(P(11, 21));
+  assert.ok(run(TICK_RATE * 30, () => m.count((i) => i === BLOCK.STONE) > 0), `the builder did not fetch for its holes (${m.status})`);
+  use(P(11, 21));
+  assert.ok(run(TICK_RATE * 30, () => holes.slice(0, 2).every((c) => get(c) === BLOCK.STONE)), `a switched-off builder did not place what it fetched (${m.status})`);
+  set(holes[2], BLOCK.AIR);
+  run(TICK_RATE * 20);
+  assert.equal(get(holes[2]), BLOCK.AIR, 'a switched-off builder made a new supply trip');
+  set(P(10, 21), BLOCK.AIR); set(P(11, 21), BLOCK.AIR);
+  assert.ok(run(TICK_RATE * 30, () => get(holes[2]) === BLOCK.STONE), 'the builder did not get back to work');
   // One builder per placement.
   const other = monkey(12, 20, { role: 'idle' });
   game.monkeys.action(host, { id: other.id, action: 'configure', revision: other.revision,
@@ -605,7 +760,7 @@ let custom;
 
 console.log('OK: wire (32-block range, gates restart it, two inputs on one line, same tick, cuts, no relays), doors (both halves, doorway, reinforced teams), TNT, powered blocks (through a wall, gates, team, no relay or fresh range, glass/chests/furnaces/leaves, plates, support removal), gates (AND, OR, XOR, NOT, '
   + 'one tick late, delay keeping pulse length, latch, extender hold, retrigger, setting and save, looped NOT), button, pressure plate, day sensor, clock, Steam Assembler (chests, output side, steam, no signals), '
-  + 'Monkey Signal (sitting at home, guards still defend), Operator (lever, door, harvest to deposit, whitelist, lighter, buckets), calves, '
+  + 'Monkey Signal (sitting at home, guards still defend, rounds: courier load and one-pulse round, operator lap, farmer ripe crops, lumberjack tree, quarry batch, collector, fisherman line, rancher pair, builder trip), Operator (lever, door, harvest to deposit, whitelist, lighter, buckets), calves, '
   + 'Rancher (breeds to size, culls the oldest, spares calves), blueprints (saving, cost, chests, turning, library), Builder (materials, waiting at home, '
   + 'repairs, one per placement, clearing), saves');
 process.exit(0);

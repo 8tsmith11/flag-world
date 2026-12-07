@@ -254,6 +254,7 @@ export class MonkeyWorkers {
     const was=JSON.stringify(m.config);
     m.config=config;m.revision++;
     if(was!==JSON.stringify(config)){this.dropTask(m);m.quarry.signature=null;m.farmScan=null;m.idleUntil=0;m.badSpots.clear();m.failed.clear();
+      m.opLast=undefined;m.offRipe=null;
       m.target=null;m.patrolIndex=0;m.drawTicks=0;}
     m.status='Ready';this.viewAll(m);
     if(config.role!=='idle')this.game.teamProgress?.event(m.team,`role:${config.role}`);
@@ -653,9 +654,12 @@ export class MonkeyWorkers {
     // Any other tamed monkey holding a weapon fights back when attacked,
     // then goes back to work from where it was hit.
     let fighting=false;
-    // Monkey Signal: switched off, it finishes its task and sits at home.
+    // Monkey Signal: switched off, it finishes the round of work it's on and
+    // sits at home. m.off is the raw signal state. m.wake belongs only to the
+    // round-start check in nextTask: set when the signal comes on, so a pulse
+    // shorter than a think still lets one round start.
     const off=m.team!==null&&!m.baby&&this.switchedOff(m);
-    if(off!==!!m.off){m.off=off;if(off)m.idleUntil=0;}
+    if(off!==!!m.off){m.off=off;m.idleUntil=0;if(!off){m.wake=true;m.offRipe=null;}}
     if(m.team!==null&&!m.baby) {
       if(m.config.role==='guard'&&off) {
         // A switched-off guard still defends itself, and its home.
@@ -683,19 +687,26 @@ export class MonkeyWorkers {
       :m.working||tick<(m.swingUntil??0)?'work':m.team!==null&&m.config.role!=='idle'&&!m.baby&&!m.off?'ready':'sit';
     if(m.team===null||(m.baby&&m.config.role!=='idle')||fighting||tick%C.thinkTicks!==m.id%C.thinkTicks)return;
     m.working=false;
-    if(m.off&&!m.task){this.idle(m);m.status='Switched off';return;}
-    if(m.config.role==='guard'){guardPatrol(this,m,tick);return;}
-    if(m.config.role==='lookout'){lookoutWatch(this,m,tick);return;}
+    this.think(m,tick);
+    // A wake lasts one think, work found or not (no stale wakes).
+    m.wake=false;
+  }
+  think(m,tick) {
+    const role=m.config.role;
+    if(m.off&&!m.task&&(role==='guard'||role==='lookout'||role==='idle')){this.idle(m);m.status='Switched off';return;}
+    if(role==='guard'){guardPatrol(this,m,tick);return;}
+    if(role==='lookout'){lookoutWatch(this,m,tick);return;}
     if(m.task){this.doTask(m,tick);return;}
-    if(tick<m.idleUntil){this.idle(m);return;}
+    if(tick<m.idleUntil){this.idle(m);if(m.off)m.status='Switched off';return;}
     m.skipped=null;
     const task=this.nextTask(m);
     if(task){m.task=task;this.doTask(m,tick);return;}
-    m.idleUntil=Math.max(m.idleUntil,tick+(m.config.role==='quarry'?this.quarryRecheck(m.quarry):C.idleRecheckTicks));
+    m.idleUntil=Math.max(m.idleUntil,tick+(role==='quarry'?this.quarryRecheck(m.quarry):C.idleRecheckTicks));
     // Nothing to do but targets it couldn't get to: say so, and stay home
     // until the first of them may be tried again (no shuttling back and forth).
     if(m.skipped){m.status=`Can't reach ${m.skipped.what}`;m.idleUntil=Math.max(m.idleUntil,m.skipped.until);}
     this.idle(m);
+    if(m.off)m.status='Switched off';
   }
   dropTask(m) {m.task=null;m.path=[];m.pathKey=null;m.working=false;m.stuckOut=0;}
   // A short arm swing for using something (chests, planting, picking up).
@@ -742,7 +753,19 @@ export class MonkeyWorkers {
   // The next task, or null (with m.status saying why).
   // Whether this monkey keeps what it gathers (Collect drops on).
   collects(m) {return m.config.collect!==false||!GATHERING_ROLES.includes(m.config.role);}
+  // Rounds (Monkey Signal): tasks that begin a new unit of work are marked
+  // `starts` (a courier's fetch, a tree, a quarry lot, a cast, an operator
+  // lap, the first cow of a pair, a builder's supply trip). Switched off, a
+  // monkey may not begin one (m.mayStart false; role work checks it), but
+  // finishes the unit it's on and delivers. m.wake is read here and only
+  // here: a monkey woken by a pulse may begin one round.
   nextTask(m) {
+    m.mayStart=!m.off||!!m.wake;
+    const task=this.chooseTask(m);
+    if(task?.starts){if(!m.mayStart)return null;m.wake=false;}
+    return task;
+  }
+  chooseTask(m) {
     const role=m.config.role;
     if(role==='idle')return null;
     if(role==='operator')return this.operatorWork(m);
@@ -901,6 +924,7 @@ export class MonkeyWorkers {
     if(!where||!stats.environments.includes(where)){m.status='Invalid fishing location';return null;}
     if(!this.tryable(m,spot))return null;
     if(fishing.bobberOf(m))return {kind:'fish',at:spot,stand:true,cast:true,what:'its fishing spot',going:'Going back to its line'};
+    if(!m.mayStart)return null;
     if(!fishing.monkeyBait(m)) {
       const sources=m.config.sources;
       if(!sources.length){m.status='Select a bait source';return null;}
@@ -908,11 +932,11 @@ export class MonkeyWorkers {
       for(let i=0;i<sources.length;i++) {
         const index=(m.sourceIndex+i)%sources.length,c=this.container(sources[index]);
         if(c&&this.tryable(m,sources[index])&&this.sourceSlots(c).some(j=>c.slots[j]&&isBait(c.slots[j].item)&&!c.slots[j].mods?.length))
-          return {kind:'fetchBait',at:sources[index],index,what:'its bait source',going:'Retrieving bait'};
+          return {kind:'fetchBait',at:sources[index],index,what:'its bait source',going:'Retrieving bait',starts:true};
       }
       m.status='Missing bait';return null;
     }
-    return {kind:'fish',at:spot,stand:true,what:'its fishing spot',going:'Going to its fishing spot'};
+    return {kind:'fish',at:spot,stand:true,what:'its fishing spot',going:'Going to its fishing spot',starts:true};
   }
   act_fetchBait(m,t) {
     const c=this.container(t.at);
@@ -954,17 +978,19 @@ export class MonkeyWorkers {
   courierWork(m) {
     const sources=m.config.sources;
     if(!sources.length){m.status='Select a source';return null;}
+    if(!m.mayStart)return null;
     if(!this.room(m)){m.status='Inventory is full';return null;}
     for(let i=0;i<sources.length;i++) {
       const index=(m.sourceIndex+i)%sources.length,c=this.container(sources[index]);
       if(!c||!this.tryable(m,sources[index]))continue;
       if(this.sourceSlots(c).some(j=>c.slots[j]&&monkeyFilter(m.config,c.slots[j].item)&&this.routable(m,c.slots[j].item)))
-        return {kind:'fetch',at:sources[index],index,what:'a source',going:'Fetching'};
+        return {kind:'fetch',at:sources[index],index,what:'a source',going:'Fetching',starts:true};
     }
     m.status='Waiting for source items';return null;
   }
   collectorWork(m) {
     const center=m.config.dests[0];
+    if(!m.mayStart)return null;
     if(!this.room(m)){m.status='Inventory is full';return null;}
     const drops=[...(this.game.items.nearbyValues?.(center,m.config.radius)??this.game.items.values())].filter(e=>!e.pickupTicks
       &&monkeyRange(m.config,e.state)&&monkeyFilter(m.config,e.item)&&this.routable(m,e.item)&&e.monkeyDrop!==m.id
@@ -973,7 +999,7 @@ export class MonkeyWorkers {
     const chosen=drops.sort((a,b)=>distance(a.state,m.state)-distance(b.state,m.state))[0];
     if(!chosen){m.status='Waiting for items';return null;}
     return {kind:'pickup',id:chosen.id,at:{x:Math.floor(chosen.state.x),y:Math.floor(chosen.state.y),z:Math.floor(chosen.state.z)},
-      what:'an item',going:'Collecting'};
+      what:'an item',going:'Collecting',starts:true};
   }
   // The connected logs and branches of the tree standing on `site` (up to
   // treeRadius sideways), or null when no leaves crown it (not grown).
@@ -999,13 +1025,14 @@ export class MonkeyWorkers {
     if(!sites.length){m.status='Select tree sites';return null;}
     if(!this.room(m)){m.status='Inventory is full';return null;}
     const near=s=>distance(s,m.state);
-    for(const site of [...sites].sort((a,b)=>near(a)-near(b))) {
+    // A new tree starts a round; replanting and saplings finish one.
+    if(m.mayStart)for(const site of [...sites].sort((a,b)=>near(a)-near(b))) {
       const tree=this.treeAt(site);
       if(!tree||!this.tryable(m,site))continue;
       // Breaking list: lowest first in the array, so popping takes the top down.
       const cells=tree.sort((a,b)=>a.y-b.y);
       // A tree comes down from its trunk: no need to reach every branch.
-      return {kind:'break',at:site,cells,anyReach:true,what:'a tree',going:'Going to a tree',
+      return {kind:'break',at:site,cells,anyReach:true,what:'a tree',going:'Going to a tree',starts:true,
         after:()=>{m.status='Tree chopped';}};
     }
     // Saplings that fell near the sites (not ones it dropped itself). With
@@ -1048,6 +1075,7 @@ export class MonkeyWorkers {
     const signature=JSON.stringify([m.config.quarry,m.config.cornerA,m.config.cornerB,m.config.blocks]);
     if(q.signature!==signature){q.signature=signature;q.cells=quarryCells(m.config);q.index=0;q.done=false;q.wrapAt=0;}
     if(!q.cells.length){m.status=m.config.quarry.shape==='blocks'?'Select blocks to break':'Select the area';return null;}
+    if(!m.mayStart)return null;
     if(!this.room(m)){m.status='Inventory is full';return null;}
     const w=this.game.world;let scanned=0;
     if(q.index>=q.cells.length) {
@@ -1066,7 +1094,7 @@ export class MonkeyWorkers {
       const cells=[cell];
       for(let j=q.index+1;j<q.cells.length&&cells.length<8;j++){const c=q.cells[j];if(distance(c,cell)<=2)cells.push(c);else break;}
       q.index++;
-      return {kind:'break',at:cell,cells:cells.reverse(),what:'the next block',going:'Going to dig',
+      return {kind:'break',at:cell,cells:cells.reverse(),what:'the next block',going:'Going to dig',starts:true,
         check:(c,blockId)=>this.quarryable(m,c,blockId),
         onFail:()=>{(q.skip??=new Map()).set(key(cell),tick+C.badSpotTicks*4);}};
     }
@@ -1092,16 +1120,24 @@ export class MonkeyWorkers {
       m.farmScan={at:tick,cells:farmland};
     }
     const near=c=>distance(c,m.state);
+    // A round is the crops ripe when it began: switched off, the ones ripe
+    // then (m.offRipe); woken by a pulse, the ones ripe now.
+    if(m.off&&(m.mayStart||!m.offRipe))m.offRipe=new Set(m.farmScan.cells.filter(c=>isMatureCrop(w.getBlock(c.x,c.y,c.z))).map(key));
     let ripe=null,bare=null,needSeed=false;
     for(const c of m.farmScan.cells) {
       const id=w.getBlock(c.x,c.y,c.z),crop=cropAt(id);
-      if(crop){m.cropMemory.set(key(c),crop.crop.name);if(isMatureCrop(id)&&(!ripe||near(c)<near(ripe))&&this.tryable(m,c))ripe=c;continue;}
+      if(crop){m.cropMemory.set(key(c),crop.crop.name);if(isMatureCrop(id)&&(!m.off||m.offRipe.has(key(c)))&&(!ripe||near(c)<near(ripe))&&this.tryable(m,c))ripe=c;continue;}
       if(id!==BLOCK.AIR||w.getBlock(c.x,c.y-1,c.z)!==BLOCK.FARMLAND||!this.tryable(m,c))continue;
       const kind=m.cropMemory.get(key(c))??m.lastCrop;if(!kind)continue;
       if(!m.count(i=>i===CROPS[kind].seed)){needSeed=true;continue;}
       if(!bare||near(c)<near(bare))bare=c;
     }
-    if(ripe&&this.room(m))return {kind:'harvest',at:ripe,what:'a crop',going:'Going to harvest'};
+    if(ripe&&this.room(m)) {
+      // The first harvest of a pulse's round starts it; the rest finish it.
+      const starts=m.off&&m.mayStart;
+      if(m.off)m.offRipe.delete(key(ripe));
+      return {kind:'harvest',at:ripe,what:'a crop',going:'Going to harvest',starts};
+    }
     if(bare) {
       const kind=m.cropMemory.get(key(bare))??m.lastCrop;m.lastCrop=kind;
       return {kind:'place',at:bare,item:CROPS[kind].seed,block:CROPS[kind].stages[0],soil:[BLOCK.FARMLAND],what:'farmland',going:'Replanting',done:'Replanted'};
