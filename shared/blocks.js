@@ -609,6 +609,14 @@ export function canBreak(id, toolStrength) {
 export function blocksAttack(id) { return isTargetable(id) && !isLiquid(id) && getBlockDef(id).blocksAttack; }
 
 export const TREE_SIDES = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
+// Whether a lever, button or pressure plate attached to this block powers it
+// (server/signals.js): only solid, full-cube building blocks. No glass,
+// leaves, doors, ladders, rope, signal blocks, shaped blocks or containers
+// and machines (anything with a tile entity).
+export function conductsPower(id) {
+  const def = getBlockDef(id);
+  return !!def && def.solid && !def.transparent && !def.shape && !def.tileEntity && !def.signal && id !== BLOCK.LEAVES;
+}
 export function isTreeSupport(id) { return id === BLOCK.WOOD || id === BLOCK.BRANCH || id === BLOCK.LEAVES; }
 export function isDecayingTreeBlock(id) { return id === BLOCK.LEAVES || id === BLOCK.BRANCH; }
 // Cache all neighbour masks once. Physics, raycasts and meshing use the same

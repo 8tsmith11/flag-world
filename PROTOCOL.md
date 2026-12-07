@@ -2121,8 +2121,19 @@ tuning is `SIGNALS`, `ASSEMBLER`, `COW_BABY`, `RANCHER`, `OPERATOR`,
   on it, day sensor while `dayTime < 0.5`, clock for 0.25 s every 1–60 s)
   and lit gates (from their top and bottom faces); every gate starts a
   fresh 32 blocks. A block is powered by a powered wire touching it, a
-  source that's on touching it, or a lit gate right above or below it.
-  Ordinary blocks never pass power on. Wire beyond the range of every input
+  source that's on touching it, a powered block touching it, or a lit gate
+  right above or below it. Ordinary blocks never pass power on.
+- **Powered blocks**: a lever, button or pressure plate powers the block
+  it's attached to (the wall it hangs on, or the block under it) if that
+  block is a solid full-cube building block (`conductsPower`: no glass,
+  leaves, doors, ladders, rope, signal blocks, shaped blocks or blocks with
+  a tile entity). While the source is on, the block powers everything
+  touching it on any face (wire, gate sides, reactors) the same tick, with
+  the source's team, so a lever on one side of a wall drives wire on the
+  other. It never relays: wire and gate outputs never power a block, a
+  powered block never powers another, and wire touching it counts from the
+  source (distance 1), so it never starts a fresh range. Levers, buttons and
+  plates drop when their support goes. Wire beyond the range of every input
   in an old save simply goes dark. Wire is drawn linking to every non-air
   neighbour.
 - **Gates** read their four sides and answer one tick later: AND 2+ sides,

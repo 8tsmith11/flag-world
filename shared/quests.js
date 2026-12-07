@@ -117,7 +117,7 @@ export const QUESTS = [
     text: ['Dragons guard the central island and their roosts. Hurt one and it hunts you, burning through trees and wood, so fight from behind stone. Eight of their scales make armor fire can\'t touch.'] },
   { id: 'signals', chapter: 'adventure', x: 4, y: 1, deps: ['furnace'], icon: BLOCK.SIGNAL_WIRE, title: 'Signals',
     goal: { any: [made(BLOCK.SIGNAL_WIRE), event('signalUsed')] }, reward: items(BLOCK.LEVER, 2),
-    text: [`A copper ingot makes ${SIGNALS.craft.wirePerCopper} signal wire. Wire carries power from levers, buttons, pressure plates, day sensors and clocks to doors, drawbridges, TNT and lamps; gates combine signals, and a Monkey Signal beside a monkey's home switches it on and off.`] },
+    text: [`A copper ingot makes ${SIGNALS.craft.wirePerCopper} signal wire. Wire carries power up to ${SIGNALS.wireRange} blocks from levers, buttons, pressure plates, day sensors and clocks to doors, drawbridges, TNT and lamps; gates combine signals and start a fresh ${SIGNALS.wireRange}, and a Monkey Signal beside a monkey's home switches it on and off.`] },
   { id: 'blueprints', chapter: 'adventure', x: 4, y: 2, icon: ITEM.BLUEPRINT, title: 'Blueprints',
     goal: obtained(ITEM.BLUEPRINT), reward: items(ITEM.CHARCOAL, 4),
     text: ['A Blueprint Workbench saves the blocks in a box beside it as a Blueprint, or makes a ready-made one. Give it to a Builder monkey with a supply chest and it builds it for you.'] },

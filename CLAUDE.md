@@ -231,19 +231,21 @@ including the host, plays by opening `http://<host-ip>:3000`.
   Gates answer a tick later (that
   step is what keeps loops from locking up; `maxGateChangesPerTick` caps a
   runaway). Ordinary blocks never relay; gates output only from top and
-  bottom. Reactors (doors, drawbridges via `Drawbridge.command`, barrels via
+  bottom, and only lever/button/plate supports become powered blocks.
+  Reactors (doors, drawbridges via `Drawbridge.command`, barrels via
   `Explosives.ignite`, lamps, Monkey Signals) act on power edges and retry
   when blocked; anything new that reacts to power goes in
   `SignalSystem.evaluate`. Reinforced doors and drawbridges only count
   signal blocks of their own team (`signals.placed`). Settings (clock
   periods, delays, extender holds and holds in progress, latches, teams)
   are `signals.save()`d.
-  Planned, not built yet (don't implement until asked):
-  - Powered blocks, like Minecraft: a lever or button on the side or top
-    of a block powers that block, and wire touching the block (on any
-    face) turns on, so a lever on a wall drives wire on the wall's other
-    side. Today a source only powers what it directly touches, and
-    ordinary blocks never relay.
+  Powered blocks: a lever, button or plate powers the block it's attached
+  to (its def's `support`) when `conductsPower(id)` (shared/blocks.js:
+  solid full-cube building blocks only), with the source's team. That
+  block powers everything touching it as part of the source's reach
+  (touching wire is at distance 1); it never relays (wire and gate outputs
+  never power blocks, a powered block never powers another). A source's
+  support changing (`supportOf`) rebuilds the reaches.
 - Steam Assembler (`server/assembler.js`, `ASSEMBLER`): a slotless
   container and steam machine (fluid kind `assembler`, ticked by
   `FluidSystem.tick` like the drawbridge). Chests touching it are its

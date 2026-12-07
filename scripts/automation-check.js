@@ -223,6 +223,62 @@ const clearArea = (x0, z0, x1, z1) => { for (let x = x0; x <= x1; x++) for (let 
   clearArea(20, 10, 21, 10);
 }
 
+// ---- Powered blocks: a lever's wall powers what touches it, never relaying ----
+{
+  const R = SIGNALS.wireRange, wall = P(5, 37), lever = P(4, 37);
+  set(wall, BLOCK.STONE); set(lever, signalBlock('lever', false, 1));   // on the wall's west face
+  for (let x = 6; x < 6 + R; x++) set(P(x, 37), BLOCK.SIGNAL_WIRE);    // east of the wall: distances 1..32
+  set(P(6 + R, 37), BLOCK.LAMP);
+  set(P(5, 36), BLOCK.LAMP);                                              // touching the wall
+  set(P(5, 38), signalBlock('or', false)); set(P(5, 38, 2), BLOCK.LAMP);  // a gate whose side is the wall
+  set(P(5, 37, 2), BLOCK.STONE); set(P(5, 37, 3), BLOCK.SIGNAL_WIRE);     // a second block on top, wire on it
+  run(2);
+  assert.ok(!on(P(6, 37)) && !on(P(5, 36)), 'a wall was powered with its lever off');
+  use(lever); run(1);
+  assert.ok(on(P(6, 37)) && on(P(5, 36)), 'a lever did not power wire and a lamp through its wall');
+  assert.ok(on(P(6 + R, 37)), 'wire touching the wall did not count from the lever (distance 1)');
+  run(1); assert.ok(on(P(5, 38)) && on(P(5, 38, 2)), 'a gate beside the powered wall did not answer');
+  assert.ok(!on(P(5, 37, 3)), 'a powered block powered the block on top of it');
+  set(P(6 + R, 37), BLOCK.SIGNAL_WIRE); set(P(7 + R, 37), BLOCK.LAMP); run(1);
+  assert.ok(!on(P(6 + R, 37)) && !on(P(7 + R, 37)), 'a powered block started a fresh range');
+  use(lever); run(2);
+  assert.ok(!on(P(6, 37)) && !on(P(5, 36)) && !on(P(5, 38)), 'the wall stayed powered with the lever off');
+  use(lever); run(2);
+  // It carries the lever's team: a reinforced door beside it opens only for that team.
+  set(P(5, 36), doorBlock(0, false, false, true)); set(P(5, 36, 2), doorBlock(0, false, true, true));
+  game.signals.placed(lever.x, lever.y, lever.z, host.team);
+  world.doorTeams.set(`${wall.x},${wall.y},${wall.z - 1}`, enemy.team); run(2);
+  assert.ok(!doorState(get(P(5, 36))).open, 'another team\'s lever opened a reinforced door through a wall');
+  world.doorTeams.set(`${wall.x},${wall.y},${wall.z - 1}`, host.team);
+  use(lever); run(2); use(lever); run(2);
+  assert.ok(doorState(get(P(5, 36))).open, 'the team\'s own lever did not open its reinforced door through a wall');
+  set(P(5, 36, 2), BLOCK.AIR); set(P(5, 36), BLOCK.LAMP); run(2);
+  // Glass, chests and furnaces don't conduct.
+  for (const id of [BLOCK.GLASS, BLOCK.CHEST, BLOCK.FURNACE, BLOCK.LEAVES]) {
+    set(wall, id); run(2);
+    assert.equal(get(lever), signalBlock('lever', true, 1), `the lever fell off ${getBlockDef(id).name}`);
+    assert.ok(!on(P(6, 37)) && !on(P(5, 36)), `${getBlockDef(id).name} was powered by its lever`);
+  }
+  set(wall, BLOCK.STONE); run(2);
+  assert.ok(on(P(6, 37)), 'a stone wall back in place was not powered');
+  // Taking the support away drops the lever and the power.
+  set(wall, BLOCK.AIR); run(2);
+  assert.equal(get(lever), BLOCK.AIR, 'a lever stayed without its wall');
+  assert.ok(!on(P(6, 37)), 'wire stayed on after the lever fell');
+  clearArea(4, 36, 7 + R, 38);
+  // A pressure plate powers the block under it.
+  const floor = P(10, 40), plate = P(10, 40, 2);
+  set(floor, BLOCK.STONE); set(plate, signalBlock('plate', false)); set(P(11, 40), BLOCK.SIGNAL_WIRE); run(2);
+  assert.ok(!on(P(11, 40)));
+  Object.assign(host.state, { x: plate.x + 0.5, y: plate.y, z: plate.z + 0.5, vx: 0, vy: 0, vz: 0 }); run(2);
+  assert.ok(on(plate) && on(P(11, 40)), 'a pressure plate did not power the block under it');
+  park(host, 2, 46); run(2);
+  assert.ok(!on(P(11, 40)), 'the plate\'s block stayed powered');
+  set(floor, BLOCK.AIR); run(1);
+  assert.equal(get(plate), BLOCK.AIR, 'a plate stayed without the block under it');
+  clearArea(10, 40, 11, 40);
+}
+
 // ---- Sources: button pulse, pressure plate, day sensor, clock ----
 {
   const button = P(10, 20), lamp = P(11, 20);
@@ -547,7 +603,7 @@ let custom;
   assert.ok(fs.existsSync(SAVE_DIR));
 }
 
-console.log('OK: wire (32-block range, gates restart it, two inputs on one line, same tick, cuts, no relays), doors (both halves, doorway, reinforced teams), TNT, gates (AND, OR, XOR, NOT, '
+console.log('OK: wire (32-block range, gates restart it, two inputs on one line, same tick, cuts, no relays), doors (both halves, doorway, reinforced teams), TNT, powered blocks (through a wall, gates, team, no relay or fresh range, glass/chests/furnaces/leaves, plates, support removal), gates (AND, OR, XOR, NOT, '
   + 'one tick late, delay keeping pulse length, latch, extender hold, retrigger, setting and save, looped NOT), button, pressure plate, day sensor, clock, Steam Assembler (chests, output side, steam, no signals), '
   + 'Monkey Signal (sitting at home, guards still defend), Operator (lever, door, harvest to deposit, whitelist, lighter, buckets), calves, '
   + 'Rancher (breeds to size, culls the oldest, spares calves), blueprints (saving, cost, chests, turning, library), Builder (materials, waiting at home, '

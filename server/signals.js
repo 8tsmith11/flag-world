@@ -12,9 +12,19 @@
 // on inputs reaching it, so a source flipping only walks its own reach, and
 // a change arrives the same tick.
 //
+// Powered blocks: a lever, button or pressure plate powers the block it's
+// attached to (the wall it hangs on, or the block under it) if that block
+// conducts (conductsPower: solid full-cube building blocks). That block is
+// part of the source: while the source is on it powers everything touching
+// it, wire included (that wire is at distance 1 from the source). It never
+// relays: wire and gate outputs never power a block, a powered block never
+// powers another, and it never starts a fresh range. Powered blocks are
+// found with the reaches, again when a source's support changes.
+//
 // What powers a block: a powered wire touching it, a source that's on
-// touching it, or a lit gate directly above or below it. Ordinary blocks
-// never pass power on, and gates only output from their top and bottom.
+// touching it, a powered block touching it, or a lit gate directly above or
+// below it. Ordinary blocks never pass power on, and gates only output from
+// their top and bottom.
 //
 // Gates read their four sides and answer a tick later (a delay gate after
 // its delay, both edges, so pulses keep their length; a latch flips on each
@@ -38,7 +48,7 @@
 // sent and drawn like any block; the rest (clock periods, delays, latch and
 // button state, who placed what) is save()d.
 import { SIGNALS, TICK_RATE } from '../shared/config.js';
-import { BLOCK, isDoor, doorState, doorBlock } from '../shared/blocks.js';
+import { BLOCK, isDoor, doorState, doorBlock, getBlockDef, conductsPower } from '../shared/blocks.js';
 import { signalInfo, withSignal, SIGNAL_SOURCES, SIGNAL_GATES, SIGNAL_USABLE } from '../shared/signals.js';
 import { playerBoxOf } from '../shared/physics.js';
 import { S2C } from '../shared/protocol.js';
@@ -59,6 +69,10 @@ export class SignalSystem {
     this.reach = new Map();
     // Wire position -> how many on inputs reach it (on while above 0).
     this.wireCount = new Map();
+    // Support position -> the levers, buttons and plates attached to it;
+    // powered block position -> those of them it conducts for.
+    this.supportOf = new Map();
+    this.poweredBlocks = new Map();
     // Sources, gates and lit blocks by position.
     this.comps = new Map();
     // Who placed each signal block (team index), for team-owned reactors.
@@ -80,6 +94,8 @@ export class SignalSystem {
   changed(x, y, z, id, oldId) {
     if (this.writing) return;
     const k = key(x, y, z), now = signalInfo(id), old = signalInfo(oldId);
+    // A source's support changed: whether it's a powered block may have.
+    if (this.supportOf.has(k) && conductsPower(id) !== conductsPower(oldId)) { this.topologyDirty = true; this.neighboursDirty(x, y, z); }
     const same = now && old && now.kind === old.kind && now.attach === old.attach;
     if (old && !same) this.remove(k, old);
     if (now && !same) this.add(k, now);
@@ -99,6 +115,12 @@ export class SignalSystem {
     if (info.kind === 'extender') { comp.hold = SIGNALS.defaultExtender; comp.gen = 0; }
     if (info.kind === 'latch') comp.state = comp.out;
     if (info.kind === 'button' && comp.out) comp.until = this.game.tick + SIGNALS.buttonTicks;
+    const support = getBlockDef(this.world.getBlock(x, y, z)).support;
+    if (support && SIGNAL_SOURCES.includes(info.kind)) {
+      comp.support = key(x + support[0], y + support[1], z + support[2]);
+      if (!this.supportOf.has(comp.support)) this.supportOf.set(comp.support, new Set());
+      this.supportOf.get(comp.support).add(k);
+    }
     this.comps.set(k, comp);
     if (isInput(comp.kind)) this.topologyDirty = true;
     this.neighboursDirty(x, y, z);
@@ -108,8 +130,14 @@ export class SignalSystem {
     this.teams.delete(k);
     if (info.kind === 'wire') { this.wires.delete(k); this.topologyDirty = true; }
     else {
+      const comp = this.comps.get(k);
       this.comps.delete(k);
       if (isInput(info.kind)) this.topologyDirty = true;
+      if (comp?.support) {
+        const set = this.supportOf.get(comp.support);
+        set?.delete(k); if (!set?.size) this.supportOf.delete(comp.support);
+        this.neighboursDirty(...parse(comp.support));
+      }
     }
     this.neighboursDirty(x, y, z);
   }
@@ -138,10 +166,18 @@ export class SignalSystem {
     if (SIGNAL_GATES.includes(comp.kind)) return [[comp.x, comp.y + 1, comp.z], [comp.x, comp.y - 1, comp.z]];
     return SIDES.map(([dx, dy, dz]) => [comp.x + dx, comp.y + dy, comp.z + dz]);
   }
-  // Flood fill along wire from the input's own cells, out to wireRange
-  // (breadth first, so each wire gets its shortest distance).
+  // The block a lever, button or plate powers (its support, if it
+  // conducts), else null.
+  poweredBlockOf(comp) {
+    return comp.support && conductsPower(this.world.getBlock(...parse(comp.support))) ? comp.support : null;
+  }
+  // Flood fill along wire from the input's own cells (and its powered
+  // block's), out to wireRange (breadth first, so each wire gets its
+  // shortest distance).
   findReach(comp) {
-    const seeds = this.outputCells(comp).map((c) => key(...c)).filter((k) => this.wires.has(k));
+    const cells = this.outputCells(comp), block = this.poweredBlockOf(comp);
+    if (block) { const [x, y, z] = parse(block); for (const [dx, dy, dz] of SIDES) cells.push([x + dx, y + dy, z + dz]); }
+    const seeds = [...new Set(cells.map((c) => key(...c)))].filter((k) => this.wires.has(k));
     const dist = new Map(seeds.map((k) => [k, 1])), queue = [...seeds];
     for (let i = 0; i < queue.length; i++) {
       const k = queue[i], d = dist.get(k);
@@ -152,16 +188,17 @@ export class SignalSystem {
         if (this.wires.has(n) && !dist.has(n)) { dist.set(n, d + 1); queue.push(n); }
       }
     }
-    return { wires: queue };
+    return { wires: queue, block };
   }
   rebuild() {
     this.topologyDirty = false;
-    this.reach.clear();
+    this.reach.clear(); this.poweredBlocks.clear();
     const count = new Map();
     for (const comp of this.comps.values()) {
       if (!isInput(comp.kind)) continue;
       const r = this.findReach(comp);
       this.reach.set(comp.key, r);
+      if (r.block) { if (!this.poweredBlocks.has(r.block)) this.poweredBlocks.set(r.block, []); this.poweredBlocks.get(r.block).push(comp.key); }
       if (comp.out) for (const w of r.wires) count.set(w, (count.get(w) ?? 0) + 1);
     }
     this.wireCount = count;
@@ -180,6 +217,7 @@ export class SignalSystem {
   inputChanged(comp, on) {
     const r = this.reach.get(comp.key);
     if (!r || this.topologyDirty) return;   // the coming rebuild counts it
+    if (r.block) this.neighboursDirty(...parse(r.block));
     for (const w of r.wires) {
       const n = (this.wireCount.get(w) ?? 0) + (on ? 1 : -1);
       if (n > 0) this.wireCount.set(w, n); else this.wireCount.delete(w);
@@ -193,6 +231,10 @@ export class SignalSystem {
   // that team count (reinforced doors, drawbridges).
   powers(n, c, team = null) {
     const k = key(...n);
+    // A powered block: on while a source it conducts for is, with that
+    // source's team.
+    const sources = this.poweredBlocks.get(k);
+    if (sources) return sources.some((s) => this.comps.get(s)?.out && (team === null || team === undefined || this.teams.get(s) === team));
     if (team !== null && team !== undefined && this.teams.get(k) !== team) return false;
     if (this.wires.has(k)) return (this.wireCount.get(k) ?? 0) > 0;
     return this.emits(this.comps.get(k), c);

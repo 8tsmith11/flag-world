@@ -212,24 +212,35 @@ including the host, plays by opening `http://<host-ip>:3000`.
 - Signals: block kinds and their id encoding in `shared/signals.js` (the
   on/off state and lever/button attachment live in the block id, so state
   changes are ordinary block changes), simulation in `server/signals.js`
-  (`game.signals`), tuning `SIGNALS`, ids `AUTOMATION_IDS` (blocks 173-218).
-  Wire networks are flood-filled only when wire (or a signal block beside
-  it) comes or goes, never per tick, so range is unlimited and updates are
-  the same tick; no Signal Extender exists. Gates answer a tick later (that
+  (`game.signals`), tuning `SIGNALS`, ids `AUTOMATION_IDS` (blocks 173-220).
+  Each power input (a source, or a gate's top and bottom) reaches wire up
+  to `SIGNALS.wireRange` (32) blocks away along the wire, with no strength
+  levels; every gate starts a fresh range. Each input's reach is
+  flood-filled only when wire or a source or gate comes or goes, never per
+  tick; at runtime a wire is on while its count of on inputs reaching it
+  is above 0, so a flip walks only that input's reach and updates arrive
+  the same tick (`maxCellsPerTick` guards runaways). To go further, put a
+  gate on the line: the Signal Extender (an off-delay gate: on a tick after
+  any side is powered, off once its sides have been off for its hold time;
+  stale offs carry an old `gen` and are ignored) is the one meant for it.
+  Gates answer a tick later (that
   step is what keeps loops from locking up; `maxGateChangesPerTick` caps a
   runaway). Ordinary blocks never relay; gates output only from top and
-  bottom. Reactors (doors, drawbridges via `Drawbridge.command`, barrels via
+  bottom, and only lever/button/plate supports become powered blocks.
+  Reactors (doors, drawbridges via `Drawbridge.command`, barrels via
   `Explosives.ignite`, lamps, Monkey Signals) act on power edges and retry
   when blocked; anything new that reacts to power goes in
   `SignalSystem.evaluate`. Reinforced doors and drawbridges only count
   signal blocks of their own team (`signals.placed`). Settings (clock
-  periods, delays, latches, teams) are `signals.save()`d.
-  Planned, not built yet (don't implement until asked):
-  - Powered blocks, like Minecraft: a lever or button on the side or top
-    of a block powers that block, and wire touching the block (on any
-    face) turns on, so a lever on a wall drives wire on the wall's other
-    side. Today a source only powers what it directly touches, and
-    ordinary blocks never relay.
+  periods, delays, extender holds and holds in progress, latches, teams)
+  are `signals.save()`d.
+  Powered blocks: a lever, button or plate powers the block it's attached
+  to (its def's `support`) when `conductsPower(id)` (shared/blocks.js:
+  solid full-cube building blocks only), with the source's team. That
+  block powers everything touching it as part of the source's reach
+  (touching wire is at distance 1); it never relays (wire and gate outputs
+  never power blocks, a powered block never powers another). A source's
+  support changing (`supportOf`) rebuilds the reaches.
 - Steam Assembler (`server/assembler.js`, `ASSEMBLER`): a slotless
   container and steam machine (fluid kind `assembler`, ticked by
   `FluidSystem.tick` like the drawbridge). Chests touching it are its
