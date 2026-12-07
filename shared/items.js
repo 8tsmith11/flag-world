@@ -173,7 +173,7 @@ export const ITEM_TIPS = {
   [BLOCK.SPIKE_BARRICADE]: ['Hurts and throws back enemies and hostile creatures that touch it',
     'Enemies breaking it by hand get hurt; explosions and arrows wear it down', 'Never hurts your own team or monkeys'],
   [BLOCK.STEAM_ASSEMBLER]: ['Crafts one recipe of your choice on steam: right click to choose it',
-    'Takes the ingredients from chests touching it and puts what it makes in the chest on its output side',
+    'Takes ingredients from the chests, furnaces and assemblers touching it, and passes what it makes to the inventory on its output side',
     'Pipe steam into it from a boiler. It runs on its own, with or without a signal'],
   [BLOCK.BLUEPRINT_BENCH]: ['Right click to save the blocks in a box beside it as a Blueprint',
     'Its library crafts ready-made blueprints', 'Give a blueprint to a Builder monkey to build it'],

@@ -252,10 +252,15 @@ including the host, plays by opening `http://<host-ip>:3000`.
   (touching wire is at distance 1); it never relays (wire and gate outputs
   never power blocks, a powered block never powers another). A source's
   support changing (`supportOf`) rebuilds the reaches.
-- Steam Assembler (`server/assembler.js`, `ASSEMBLER`): a slotless
-  container and steam machine (fluid kind `assembler`, ticked by
-  `FluidSystem.tick` like the drawbridge). Chests touching it are its
-  inputs, the chest on its chosen side its output; it uses the ordinary
+- Steam Assembler (`server/assembler.js`, `ASSEMBLER`): a container and
+  steam machine (fluid kind `assembler`, ticked by `FluidSystem.tick` like
+  the drawbridge). Every inventory touching it except the one on its
+  output side is an input; it crafts into a one-stack buffer that pushes
+  into the output side each tick. Which slots automation takes from and
+  puts into is one module, `server/containerPorts.js` (`takeSlots`,
+  `insertSlots`), shared with monkeys: use it for anything new that moves
+  items between containers. `takeSlots(assembler)` is just the buffer, so
+  assemblers chain. It uses the ordinary
   recipes, so commerce-check's no-arbitrage rule covers it. It never reacts
   to signals. It replaced the Craftsman role (saved Craftsmen load as Idle in
   `parseConfig`).
@@ -463,7 +468,8 @@ server/
   monkeyGuard.js             Guard (patrol, pursuit, melee/bow) and lookout (reports) monkeys
   monkeyAutomation.js        Operator, Rancher and Builder roles, Monkey Signal switch (mixed into MonkeyWorkers)
   signals.js                 Signal wire networks, sources, gates and reactors
-  assembler.js               Steam Assembler container: recipe from adjacent chests on steam
+  assembler.js               Steam Assembler container: recipe from adjacent inventories on steam, output buffer
+  containerPorts.js          Which container slots automation takes from and puts into (monkeys, assembler)
   blueprints.js              Blueprint registry and library, Blueprint Workbench container
   blueprintLibrary.json      Built-in premade blueprints (data; creative Save to Library writes it)
   quests.js                  Team quest books: completion, rewards, seen marks, depot requests

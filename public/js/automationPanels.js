@@ -1,13 +1,13 @@
 // Machine screens for the automation blocks, built into a MachineView
 // (machinePanels.js): the Steam Assembler (choose a recipe and the output
-// side) and the Blueprint Workbench (the selection box, name, tip and
+// side; its output buffer slot) and the Blueprint Workbench (the selection box, name, tip and
 // "clear empty space", Save, the Library tab and, in creative, Save to
 // Library). Controls go out through the view's sendAction.
 import { BLOCK } from '/shared/blocks.js';
 import { getItemDef } from '/shared/items.js';
 import { RECIPES, BLUEPRINT_SAVE_COST } from '/shared/recipes.js';
 import { ASSEMBLER, BLUEPRINT } from '/shared/config.js';
-import { itemIcon } from './itemIcon.js';
+import { itemIcon, renderStack } from './itemIcon.js';
 
 const name = (item) => getItemDef(item).name;
 // FLUID_FACES order (server/assembler.js SIDE_NAMES).
@@ -51,7 +51,8 @@ function setStatus(mv, status) {
 
 export function buildAssembler(mv) {
   head(mv, BLOCK.STEAM_ASSEMBLER, 'Steam Assembler');
-  mv.root.append(el('p', 'machine-about', 'Crafts the recipe you choose, again and again, from the chests touching it into the chest on its output side. '
+  mv.root.append(el('p', 'machine-about', 'Crafts the recipe you choose, again and again, from the chests, furnaces and other assemblers touching it, '
+    + 'and passes what it makes to the inventory on its output side. '
     + `Each craft takes ${ASSEMBLER.craftSeconds} s and ${ASSEMBLER.steamPerCraft} steam. It runs on its own: signals don't affect it.`));
   const chosen = el('ul', 'machine-recipes');
   mv.root.append(el('h3', '', 'Recipe'), chosen);
@@ -73,13 +74,16 @@ export function buildAssembler(mv) {
   mv.root.append(search, list);
   const sides = el('div', 'drawbridge-row');
   const sideButtons = SIDES.map((label, i) => button(label, () => mv.sendAction('output', i), 'drawbridge-dir',
-    `Put what it makes into the chest ${i === 2 ? 'below' : i === 3 ? 'above' : `to its ${label.toLowerCase()}`}`));
-  sides.append(el('span', '', 'Output chest'), ...sideButtons);
-  mv.root.append(sides);
+    `Pass what it makes to the inventory ${i === 2 ? 'below' : i === 3 ? 'above' : `to its ${label.toLowerCase()}`} (never used for ingredients)`));
+  sides.append(el('span', '', 'Output side'), ...sideButtons);
+  const buffer = mv.slot(0, 'Output', null, 'What it made, waiting for room on its output side (you can take it)', true);
+  buffer.classList.add('assembler-buffer');
+  mv.root.append(sides, buffer);
   const progress = el('div', 'machine-progress'); progress.append(el('div', 'fill'));
   const gauges = el('div', 'machine-gauges'), extra = el('p', 'machine-extra'), message = el('p', 'quest-message', '');
   mv.root.append(progress, gauges, extra, message,
-    el('p', 'machine-needs', 'Ingredients only come from chests touching it (not the output chest). Pipe steam into it from a boiler.'));
+    el('p', 'machine-needs', 'Ingredients come from every inventory touching it except the one on its output side: '
+      + 'chest slots, a furnace\'s output, another assembler\'s output. Pipe steam into it from a boiler.'));
   mv.custom = (view) => {
     mv.view = view;
     setStatus(mv, view.status);
@@ -90,6 +94,7 @@ export function buildAssembler(mv) {
       return li;
     })()] : [el('li', 'machine-note', 'No recipe chosen')]));
     sideButtons.forEach((b, i) => b.classList.toggle('selected', view.output === i));
+    if (mv.cells[0]) renderStack(mv.cells[0], view.slots?.[0] ?? null);
     progress.firstChild.style.width = `${(view.progress ?? 0) * 100}%`;
     const g = el('div', 'machine-gauge'), bar = el('div', 'machine-gauge-bar'), fill = el('div', 'fill');
     fill.style.width = `${Math.min(100, (view.steamStored ?? 0) / (view.steamStorage || 1) * 100)}%`; fill.style.background = '#d8dde2';
@@ -100,7 +105,7 @@ export function buildAssembler(mv) {
     message.textContent = view.message ?? '';
     render();
   };
-  mv.custom({ recipe: null, output: null, progress: 0, steamStored: 0, steamStorage: ASSEMBLER.steamStorage,
+  mv.custom({ slots: [null], recipe: null, output: null, progress: 0, steamStored: 0, steamStorage: ASSEMBLER.steamStorage,
     steamPerCraft: ASSEMBLER.steamPerCraft, made: 0, status: '' });
 }
 

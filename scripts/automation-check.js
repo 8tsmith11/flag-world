@@ -332,6 +332,59 @@ const clearArea = (x0, z0, x1, z1) => { for (let x = x0; x <= x1; x++) for (let 
   assert.ok(asm.steam < ASSEMBLER.steamStorage - ASSEMBLER.steamPerCraft * 2, 'crafting used no steam');
   assert.ok(game.teamProgress.of(host.team).events.get('assemblerCrafted') >= 3, 'assembler crafts were not counted');
   set(P(31, 10), BLOCK.AIR);
+  assert.equal(asm.slots[0], null, 'the output buffer kept what fit in the output chest');
+}
+
+// ---- Steam Assembler ports: any neighbour in, buffer out, chaining ----
+{
+  const furnaceAt = (p) => { game.placeBuilt(p.x, p.y, p.z, BLOCK.FURNACE, host.team); return world.tileEntities.get(`${p.x},${p.y},${p.z}`); };
+  const assemblerAt = (p, recipe, output) => {
+    game.placeBuilt(p.x, p.y, p.z, BLOCK.STEAM_ASSEMBLER, host.team);
+    const asm = world.tileEntities.get(`${p.x},${p.y},${p.z}`);
+    asm.command(game, p, 'recipe', recipe); asm.command(game, p, 'output', output);
+    return asm;
+  };
+  const fuel = (...list) => { for (const a of list) a.steam = ASSEMBLER.steamStorage; };
+  const craftTicks = (n) => Math.ceil(TICK_RATE * ASSEMBLER.craftSeconds) * n + 5;
+  // A furnace feeds it: copper ingots from the furnace's output make wire.
+  const f = furnaceAt(P(30, 14)), a = P(31, 14);
+  f.slots[2] = { item: ITEM.COPPER_INGOT, count: 2 }; f.slots[0] = { item: BLOCK.SAND, count: 5 };
+  const wireAsm = assemblerAt(a, 'signal_wire', 1), wireOut = chestAt(P(32, 14));
+  fuel(wireAsm); run(craftTicks(2));
+  assert.equal(count(wireOut.slots, BLOCK.SIGNAL_WIRE), 10, `a furnace's output did not feed the assembler: ${wireAsm.state}`);
+  assert.equal(f.slots[2], null, 'the furnace output was not used');
+  assert.equal(count(f.slots, BLOCK.SAND), 5, 'the assembler took from a furnace\'s input');
+  // Two assemblers chained: wood -> planks (buffer) -> torches.
+  const inChest = chestAt(P(29, 17)), a1 = P(30, 17), a2 = P(31, 17), outChest = chestAt(P(32, 17));
+  inChest.slots[0] = { item: BLOCK.WOOD, count: 2 };
+  const first = assemblerAt(a1, 'planks', 1), second = assemblerAt(a2, 'torch', 1);
+  run(craftTicks(12), () => { fuel(first, second); return false; });
+  assert.equal(count(outChest.slots, BLOCK.TORCH), 32, `chained assemblers made ${count(outChest.slots, BLOCK.TORCH)} torches (${first.state} / ${second.state})`);
+  assert.equal(first.slots[0], null, 'the second assembler left planks in the first one\'s buffer');
+  // The output side is never an input, even with the ingredients in it.
+  const sideAsm = assemblerAt(P(30, 20), 'planks', 5), sideOut = chestAt(P(30, 21));
+  sideOut.slots[0] = { item: BLOCK.WOOD, count: 4 };
+  fuel(sideAsm); run(craftTicks(2));
+  assert.equal(count(sideOut.slots, BLOCK.WOOD), 4, 'the assembler took ingredients from its output side');
+  assert.match(sideAsm.state, /ingredients/i, `status: ${sideAsm.state}`);
+  // Its buffer pushes into a furnace on its output side through the furnace's
+  // own ports: ore into the input, fuel (planks) into the fuel slot.
+  const hot = furnaceAt(P(34, 20)), pushAsm = P(33, 20);
+  const pusher = assemblerAt(pushAsm, 'planks', 1), woodIn = chestAt(P(33, 21));
+  pusher.slots[0] = { item: BLOCK.IRON_ORE, count: 3 };
+  run(1);
+  assert.equal(hot.slots[0]?.item, BLOCK.IRON_ORE, 'the buffer did not go into the furnace\'s input');
+  woodIn.slots[0] = { item: BLOCK.WOOD, count: 1 }; fuel(pusher); run(craftTicks(1));
+  assert.equal(hot.slots[1]?.item, BLOCK.PLANKS, `crafted planks did not go into the furnace\'s fuel slot (${pusher.state})`);
+  // Breaking an assembler drops its buffer; nothing can be put in by hand.
+  const stuck = assemblerAt(P(30, 23), 'planks', 3);
+  stuck.slots[0] = { item: BLOCK.PLANKS, count: 7 };
+  assert.equal(stuck.insert({ item: BLOCK.WOOD, count: 1 }), false, 'items could be put in an assembler');
+  const dropped = stuck.takeAll();
+  assert.equal(dropped[0]?.count, 7, 'breaking an assembler did not drop its buffer');
+  for (const p of [P(30, 14), a, P(32, 14), P(29, 17), a1, a2, P(32, 17), P(30, 20), P(30, 21), P(34, 20), pushAsm, P(33, 21), P(30, 23)]) {
+    world.tileEntities.delete(`${p.x},${p.y},${p.z}`); set(p, BLOCK.AIR);
+  }
 }
 
 // ---- Monkey Signal: switched off, monkeys sit at home; guards still defend ----
@@ -837,7 +890,7 @@ let custom;
 }
 
 console.log('OK: wire (32-block range, gates restart it, two inputs on one line, same tick, cuts, no relays), doors (both halves, doorway, reinforced teams), TNT, powered blocks (through a wall, gates, team, no relay or fresh range, glass/chests/furnaces/leaves, plates, support removal), gates (AND, OR, XOR, NOT, '
-  + 'one tick late, delay keeping pulse length, latch, extender hold, retrigger, setting and save, looped NOT), button, pressure plate, day sensor, clock, Steam Assembler (chests, output side, steam, no signals), '
+  + 'one tick late, delay keeping pulse length, latch, extender hold, retrigger, setting and save, looped NOT), button, pressure plate, day sensor, clock, Steam Assembler (chests, output side, steam, no signals; a furnace feeding it, two chained, output side never an input, buffer into a furnace\'s ports, buffer dropped), '
   + 'Monkey Signal (sitting at home, guards still defend, rounds: courier load and one-pulse round, operator lap, farmer ripe crops, lumberjack tree, quarry batch, collector, fisherman line, rancher pair, builder trip), Operator (lever, door, harvest to deposit, whitelist, lighter, buckets), calves, '
   + 'Rancher (breeds to size, culls the oldest, spares calves), blueprints (saving, cost, chests, turning, library), Builder (materials, waiting at home, '
   + 'repairs, one per placement, clearing), saves');

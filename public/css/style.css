@@ -1264,6 +1264,7 @@ body.loading-world #status { font-size: 1.65em; }
 .machine-fuel { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .machine-slot { display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .machine-slot-label { font-size: 0.78em; color: #aeb8c0; white-space: nowrap; }
+.machine-slot.assembler-buffer { flex-direction: row-reverse; justify-content: flex-end; gap: 8px; margin: 6px 0; }
 .inv .slot.output { border-color: rgba(255, 216, 132, 0.55); }
 .inv .slot .icon.ghost { opacity: 0.22; filter: grayscale(0.6); pointer-events: none; }
 .machine-flame { width: 14px; height: calc(var(--slot) * 0.7); background: #0006; border-radius: 3px; position: relative; overflow: hidden; }

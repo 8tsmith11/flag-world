@@ -158,7 +158,7 @@ export const QUESTS = [
     text: [`A drawbridge (${DRAWBRIDGE.craftBronze} bronze, ${DRAWBRIDGE.craftIron} iron, a pipe) lays a bridge of planks from a platform's edge on steam, and only your team can work it.`] },
   { id: 'assembler', chapter: 'business', x: 1, y: 1, deps: ['steam'], icon: BLOCK.STEAM_ASSEMBLER, title: 'Steam Assembler',
     goal: made(BLOCK.STEAM_ASSEMBLER), reward: items(BLOCK.CHEST, 2),
-    text: [`A Steam Assembler crafts the recipe you choose from the chests touching it into the chest on its output side, for ${ASSEMBLER.steamPerCraft} steam a craft.`] },
+    text: [`A Steam Assembler crafts the recipe you choose from the chests touching it and hands it to whatever is on its output side, for ${ASSEMBLER.steamPerCraft} steam a craft.`] },
   { id: 'lavaFishing', chapter: 'business', x: 0, y: 1, icon: ITEM.BRONZE_FISHING_ROD, title: 'Lava Fishing',
     goal: event('fishCaught:lava'), reward: items(ITEM.IRONBOUND_CRATE, 1),
     text: [`A bronze rod (a wooden rod and ${FISHING.craft.bronzeRodBronze} bronze) can fish in lava, and pulls richer catches everywhere.`] },

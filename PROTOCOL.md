@@ -764,7 +764,7 @@ Steam Assembler (`server/assembler.js`):
 | Action | Value | Behavior |
 |--------|-------|----------|
 | `recipe` | recipe id or null | The non-creative crafting recipe it makes (station or not) |
-| `output` | int 0..5 or null | The side its output chest is on, in `FLUID_FACES` order (west, east, below, above, north, south) |
+| `output` | int 0..5 or null | Its output side, in `FLUID_FACES` order (west, east, below, above, north, south): the inventory there gets what it makes and is never used for ingredients |
 
 Blueprint Workbench (`server/blueprints.js`; settings are shared by everyone
 with it open):
@@ -1567,7 +1567,7 @@ smelt, the half-done item starts over.
 | `fluid`,`amount`,`capacity` | string \| null, number, number | Tank group contents and capacity |
 | `water`,`steam`,`waterCapacity`,`steamCapacity` | number | Boiler's internal buffers and limits |
 | `steamReceived` | number | Crusher's steam received in the last tick, units/s |
-| `recipe`,`output`,`made` | string \| null, int \| null, int | Steam Assembler: chosen recipe, output side (`FLUID_FACES` index), crafts done here |
+| `recipe`,`output`,`made` | string \| null, int \| null, int | Steam Assembler: chosen recipe, output side (`FLUID_FACES` index), crafts done here (`slots` is its one-stack output buffer) |
 | `steamStored`,`steamStorage`,`steamPerCraft` | number | Steam Assembler: its own steam store, its size and a craft's cost (`progress` is the current craft, 0..1) |
 | `offset`,`size`,`name`,`tip`,`clear`,`maxSize` | | Blueprint Workbench: the selection box (offset from the bench and size), name, tip, clear flag and the size cap |
 | `saveCost`,`library` | `{item,count}[]`, object[] | Blueprint Workbench: what saving costs; the library's entries `{key, name, tip, size, cost, materials}` |
@@ -2194,10 +2194,18 @@ tuning is `SIGNALS`, `ASSEMBLER`, `COW_BABY`, `RANCHER`, `OPERATOR`,
   only count signal blocks placed by their own team. The Steam Assembler
   ignores signals.
 - **Steam Assembler** (block 217, container `assembler`, fluid kind
-  `assembler`): crafts its chosen recipe from chests touching it (any side
-  but the output side) into the chest on its output side; 2 s and 30 steam a
-  craft (its own store holds 120, filled from pipes at 40/s). Each craft
-  records `assemblerCrafted` for the team.
+  `assembler`): crafts its chosen recipe from every inventory touching it
+  but the one on its output side, taking only from the slots automation may
+  take from (`takeSlots` in `server/containerPorts.js`, the same rules
+  monkeys use: chest slots, a furnace's output, another assembler's buffer;
+  never boilers, tanks, drawbridges, anvils or blueprint benches). It has no
+  input slots: its one slot (`slots[0]`) is an output buffer, which every
+  tick pushes what fits into the inventory on its output side through the
+  slots a monkey would use (`insertSlots`: ore into a furnace's input, fuel
+  into its fuel). A craft starts only when the buffer has room. Players can
+  take from the buffer; it drops when the block breaks and is saved. 2 s
+  and 30 steam a craft (its own store holds 120, filled from pipes at
+  40/s). Each craft records `assemblerCrafted` for the team.
 - **Blueprints**: item 345 (stack size 1) whose one `mods` entry is
   `{id:"blueprint", value, name, tip, size}`; `value` is a layout id on the
   server (`server/blueprints.js`): `premade:<key>` for the built-in library,

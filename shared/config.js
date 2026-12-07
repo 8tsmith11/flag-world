@@ -1039,7 +1039,8 @@ export const SIGNALS = {
 };
 
 // Steam Assembler (server/assembler.js): crafts its chosen recipe from the
-// chests touching it into the chest on its output side. Each craft takes
+// inventories touching it into a one-stack buffer that feeds the inventory
+// on its output side. Each craft takes
 // craftSeconds and steamPerCraft steam (paid when it starts); it keeps up
 // to steamStorage steam of its own, filling at fillPerSecond.
 export const ASSEMBLER = {

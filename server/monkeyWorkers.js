@@ -19,7 +19,6 @@ import { playerFitsAt, stepPlayer } from '../shared/physics.js';
 import { BLOCK, isSolid, isLiquid, getBlockDef, canBreak, breakTicks, blockDrops, cropAt, isMatureCrop, isCrop,
   CROPS, isDoor, isLadder } from '../shared/blocks.js';
 import { ITEM, getItemDef, registeredItemIds } from '../shared/items.js';
-import { FUEL, SMELTING } from '../shared/recipes.js';
 import { breakingStats } from '../shared/tools.js';
 import { MONKEY_WORK as C, TICK_RATE, TICK_DT } from '../shared/config.js';
 import { NPC_KIND } from '../shared/npcs.js';
@@ -27,7 +26,7 @@ import { MONKEY_ROLES, MONKEY_NAMES, MONKEY_FIELDS, defaultMonkeyConfig, monkeyF
   quarryCells, quarryLots, quarryLotKeysAt, farmBox, QUARRY_OPTIONS, GATHERING_ROLES, SLOT_OPTIONS, MONKEY_GAMES } from '../shared/monkeys.js';
 import { MONKEY_DUTY as D, ITEM_POP_SPEED, ITEM_PICKUP_DELAY } from '../shared/config.js';
 import { guardTick, guardPatrol, lookoutWatch, holdsWeapon } from './monkeyGuard.js';
-import { mergeInto, OUTPUT, INPUT, FUEL_SLOT, ALLOY_INPUTS, ALLOY_FUEL, ALLOY_OUTPUT, DEPOT_OUTPUTS } from './containers.js';
+import { mergeInto } from './containers.js';
 import { S2C } from '../shared/protocol.js';
 import { MonkeyTaming } from './monkeyTaming.js';
 import { Inventory, clickSlot } from './inventory.js';
@@ -35,6 +34,7 @@ import { modValue } from '../shared/modifiers.js';
 import { rodStats, isBait } from '../shared/fishing.js';
 import { FACING_DIRS } from '../shared/blocks.js';
 import { automationRoles, extraToolItems } from './monkeyAutomation.js';
+import { takeSlots, insertSlots, insertInto } from './containerPorts.js';
 import { RANCHER, BLUEPRINT } from '../shared/config.js';
 
 const key=p=>`${p.x},${p.y},${p.z}`;
@@ -497,26 +497,10 @@ export class MonkeyWorkers {
   }
   // The slots of container c that `item` may go into with slot mode `mode`
   // ('auto', 'input' or 'fuel'), in the order they're filled.
-  targetSlots(c,item,mode='auto') {
-    if(c.kind==='furnace') {
-      const fuel=item in FUEL?[FUEL_SLOT]:[],input=item in SMELTING?[INPUT]:[];
-      return mode==='fuel'?fuel:mode==='input'?input:[...fuel,...input];
-    }
-    if(c.kind==='alloyFurnace') {
-      const fuel=item in FUEL?[ALLOY_FUEL]:[],input=ALLOY_INPUTS.filter(i=>c.accepts(i,item));
-      return mode==='fuel'?fuel:mode==='input'?input:[...fuel,...input];
-    }
-    return null;
-  }
-  // Puts what fits of `load` into the container at p; returns the count moved.
-  insertInto(c,load,mode='auto') {
-    const before=load.count;
-    const slots=this.targetSlots(c,load.item,mode);
-    if(slots){for(const i of slots)if(load.count)mergeInto(c.slots,i,load);}
-    else c.insert(load);
-    if(load.count!==before)c.dirty=true;
-    return before-load.count;
-  }
+  // Slot rules shared with the Steam Assembler (server/containerPorts.js).
+  targetSlots(c,item,mode='auto') {return insertSlots(c,item,mode);}
+  // Puts what fits of `load` into the container; returns the count moved.
+  insertInto(c,load,mode='auto') {return insertInto(c,load,mode);}
   slotMode(m,p) {return m.config.destSlots?.[key(p)]??'auto';}
   // Couriers and collectors route by destination item lists: an item goes
   // to the destinations that list it, else to those with no list (catch-all).
@@ -544,10 +528,7 @@ export class MonkeyWorkers {
     });
   }
   // Source slots a courier may take from.
-  sourceSlots(c) {
-    return c.kind==='furnace'?[OUTPUT]:c.kind==='alloyFurnace'?[ALLOY_OUTPUT]:c.kind==='crusher'?[1]
-      :c.kind==='depot'?DEPOT_OUTPUTS:c.kind==='boiler'||c.kind==='tank'?[]:c.slots.map((_,i)=>i);
-  }
+  sourceSlots(c) {return takeSlots(c);}
 
   // ---- Movement ----
 
