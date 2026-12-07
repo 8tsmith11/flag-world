@@ -2112,14 +2112,19 @@ tuning is `SIGNALS`, `ASSEMBLER`, `COW_BABY`, `RANCHER`, `OPERATOR`,
   Monkey Signal 215/216. Every variant drops its plain item. Levers and
   buttons go on the floor or the side of a block (like torches) and break
   without it; plates need a block below.
-- **Power** (`server/signals.js`): wire joined face to face is one network,
-  with unlimited range, updating the same tick. A network is on while a
-  source that's on (lever, button for 1 s, plate while a player, monkey or
-  creature stands on it, day sensor while `dayTime < 0.5`, clock for 0.25 s
-  every 1–60 s) touches any of its wires, or a lit gate's top or bottom does.
-  A block is powered by a powered wire touching it, a source that's on
-  touching it, or a lit gate right above or below it. Ordinary blocks never
-  pass power on. Wire is drawn linking to every non-air neighbour.
+- **Power** (`server/signals.js`): every power input lights wire up to
+  `SIGNALS.wireRange` (32) blocks away, counted along wire face to face
+  (wire touching the input is at distance 1), the same tick. There are no
+  strength levels: wire in range is fully on, wire beyond it is off, and a
+  wire is on while any input reaching it is. Inputs are sources that are on
+  (lever, button for 1 s, plate while a player, monkey or creature stands
+  on it, day sensor while `dayTime < 0.5`, clock for 0.25 s every 1–60 s)
+  and lit gates (from their top and bottom faces); every gate starts a
+  fresh 32 blocks. A block is powered by a powered wire touching it, a
+  source that's on touching it, or a lit gate right above or below it.
+  Ordinary blocks never pass power on. Wire beyond the range of every input
+  in an old save simply goes dark. Wire is drawn linking to every non-air
+  neighbour.
 - **Gates** read their four sides and answer one tick later: AND 2+ sides,
   OR 1+, XOR an odd number, NOT none; delay follows its sides after
   1–100 ticks (default 10); latch flips on each rising edge. Gate loops are
@@ -2132,8 +2137,8 @@ tuning is `SIGNALS`, `ASSEMBLER`, `COW_BABY`, `RANCHER`, `OPERATOR`,
 - **Reactors** act when their power changes (and when first seen powered):
   doors open while powered and close after (never on someone; it tries again
   every second), drawbridges extend and retract (`Drawbridge.command`,
-  retried while moving or short of steam), explosive barrels are lit with a
-  1 s fuse, lamps and Monkey Signals light. Reinforced doors and drawbridges
+  retried while moving or short of steam), explosive barrels are lit with
+  the lighter's 3 s fuse, lamps and Monkey Signals light. Reinforced doors and drawbridges
   only count signal blocks placed by their own team. The Steam Assembler
   ignores signals.
 - **Steam Assembler** (block 217, container `assembler`, fluid kind

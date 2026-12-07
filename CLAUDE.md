@@ -218,9 +218,13 @@ including the host, plays by opening `http://<host-ip>:3000`.
   on/off state and lever/button attachment live in the block id, so state
   changes are ordinary block changes), simulation in `server/signals.js`
   (`game.signals`), tuning `SIGNALS`, ids `AUTOMATION_IDS` (blocks 173-218).
-  Wire networks are flood-filled only when wire (or a signal block beside
-  it) comes or goes, never per tick, so range is unlimited and updates are
-  the same tick; no Signal Extender exists. Gates answer a tick later (that
+  Each power input (a source, or a gate's top and bottom) reaches wire up
+  to `SIGNALS.wireRange` (32) blocks away along the wire, with no strength
+  levels; every gate starts a fresh range. Each input's reach is
+  flood-filled only when wire or a source or gate comes or goes, never per
+  tick; at runtime a wire is on while its count of on inputs reaching it
+  is above 0, so a flip walks only that input's reach and updates arrive
+  the same tick (`maxCellsPerTick` guards runaways). Gates answer a tick later (that
   step is what keeps loops from locking up; `maxGateChangesPerTick` caps a
   runaway). Ordinary blocks never relay; gates output only from top and
   bottom. Reactors (doors, drawbridges via `Drawbridge.command`, barrels via

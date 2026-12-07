@@ -3,7 +3,8 @@
 // in the id (like doors). The simulation is server/signals.js.
 //
 // Kinds:
-//   wire          relays power along connected wire (all six sides)
+//   wire          relays power along connected wire (all six sides), up to
+//                 SIGNALS.wireRange blocks from each input
 //   lever, button, plate, daySensor, clock
 //                 sources: power every side while on
 //   and, or, xor, not, delay, latch
@@ -16,7 +17,7 @@
 // a wall facing (FACING_DIRS: toward the block holding it up).
 //
 // Only shared/config.js is imported, so blocks.js can import this.
-import { AUTOMATION_IDS as A } from './config.js';
+import { AUTOMATION_IDS as A, SIGNALS } from './config.js';
 
 const B = A.blocks;
 export const SIGNAL_SOURCES = ['lever', 'button', 'plate', 'daySensor', 'clock'];
@@ -69,8 +70,9 @@ export const SIGNAL_NAMES = {
   delay: 'delay gate', latch: 'latch gate', monkeySignal: 'monkey signal',
 };
 export const SIGNAL_TIPS = {
-  wire: ['Carries a signal any distance, instantly', 'Powers every block it touches while it carries one',
-    'Joins up with wire on all six sides'],
+  wire: [`Carries a signal up to ${SIGNALS.wireRange} blocks from a lever, button, plate, sensor, clock or gate, instantly`,
+    'Powers every block it touches while it carries one', 'Joins up with wire on all six sides',
+    `A gate on the line starts a fresh ${SIGNALS.wireRange} blocks`],
   lever: ['Right click to switch it on or off', 'Powers the wire and blocks it touches while on'],
   button: ['Right click for a short pulse of power'],
   plate: ['On while a player, monkey or creature stands on it'],

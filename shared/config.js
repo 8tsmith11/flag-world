@@ -997,19 +997,23 @@ export const AUTOMATION_IDS = {
   items: { blueprint: 345 },
 };
 
-// Signals (server/signals.js, shared/signals.js). Wire networks have
-// unlimited range and update the same tick (one flood fill when wires are
-// added or removed, never per tick); gates answer one tick later (delay
-// gates after their delay), which is what keeps loops from locking up.
+// Signals (server/signals.js, shared/signals.js). Each power input (a
+// source, or a gate's top and bottom) lights wire up to wireRange blocks
+// away along the wire, the same tick (reaches are flood filled when wire or
+// signal blocks come or go, never per tick); gates answer one tick later
+// (delay gates after their delay), which is what keeps loops from locking
+// up, and every gate starts a fresh range.
 //   buttonTicks: how long a button stays on; clockPulseTicks: how long a
 //   clock's pulse lasts; clockPeriods / delayTicks: the settings right
 //   clicking cycles through (seconds / ticks); a powered explosive barrel
 //   burns the lighter's fuse (EXPLOSIVES.barrel.fuseSeconds); retrySeconds:
 //   how often a door, drawbridge or other reactor that couldn't follow its
-//   power (blocked, moving, out of steam) tries again; maxGateChangesPerTick: a runaway circuit stalls
-//   (its gates wait a tick) past this many gate changes in one tick.
+//   power (blocked, moving, out of steam) tries again; maxGateChangesPerTick:
+//   a runaway circuit stalls (its gates wait a tick) past this many gate
+//   changes in one tick; maxCellsPerTick: at most this many blocks re-read
+//   their power in one tick (the rest wait).
 export const SIGNALS = {
-  buttonTicks: 20, clockPulseTicks: 5, clockPeriods: [1, 2, 3, 5, 10, 15, 30, 60], defaultClock: 2,
+  wireRange: 32, buttonTicks: 20, clockPulseTicks: 5, clockPeriods: [1, 2, 3, 5, 10, 15, 30, 60], defaultClock: 2,
   delayTicks: [1, 2, 4, 10, 20, 40, 100], defaultDelay: 10, retrySeconds: 1,
   maxGateChangesPerTick: 4096, maxCellsPerTick: 20000,
   wireColor: 0x6b2a1e, wirePowered: 0xff5a2e, wireEmission: 4, gateEmission: 5, lampEmission: 13,

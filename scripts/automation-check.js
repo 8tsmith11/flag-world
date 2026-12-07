@@ -53,18 +53,36 @@ const monkey = (dx, dz, config) => {
 };
 const clearArea = (x0, z0, x1, z1) => { for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) for (let y = 1; y <= 12; y++) set(P(x, z, y), BLOCK.AIR); };
 
-// ---- Wire: any length, the same tick, only through wire ----
+// ---- Wire: 32 blocks from each input, the same tick, only through wire ----
 {
-  const lever = P(1, 1), lamp = P(42, 1);
+  const R = SIGNALS.wireRange, lever = P(1, 1), lamp = P(R + 2, 1);
   set(lever, signalBlock('lever', false));
-  for (let x = 2; x < 42; x++) set(P(x, 1), BLOCK.SIGNAL_WIRE);
+  for (let x = 2; x < R + 2; x++) set(P(x, 1), BLOCK.SIGNAL_WIRE);   // distances 1..32
   set(lamp, BLOCK.LAMP);
   run(2);
   assert.ok(!on(lamp), 'the lamp lit with the lever off');
   use(lever); run(1);
-  assert.ok(on(lamp), 'power did not cross 40 wires in one tick');
+  assert.ok(on(lamp), `power did not cross ${R} wires in one tick`);
   assert.ok(on(P(20, 1)), 'powered wire did not change its look');
   assert.ok(getBlockDef(get(lamp)).emission > 0, 'a lit lamp gives no light');
+  // One wire more is out of range: that wire and what it feeds stay off.
+  set(lamp, BLOCK.SIGNAL_WIRE); set(P(R + 3, 1), BLOCK.LAMP); run(1);
+  assert.ok(on(P(R + 1, 1)) && !on(P(R + 2, 1)), `wire ${R + 1} blocks from the lever was powered`);
+  assert.ok(!on(P(R + 3, 1)), 'a lamp past the range lit');
+  set(P(R + 2, 1), BLOCK.AIR); set(P(R + 3, 1), BLOCK.AIR);
+  // A gate on the last powered wire starts a fresh range from its top.
+  const gate = P(R + 2, 1);
+  set(gate, signalBlock('or', false));
+  for (let z = 1; z <= R; z++) set(P(R + 2, z, 2), BLOCK.SIGNAL_WIRE);   // above the gate, then away along z
+  set(P(R + 2, R + 1, 2), BLOCK.LAMP);
+  run(3);
+  assert.ok(on(gate) && on(P(R + 2, R + 1, 2)), 'a gate did not start a fresh range');
+  set(P(R + 2, R + 1, 2), BLOCK.SIGNAL_WIRE); set(P(R + 2, R + 2, 2), BLOCK.LAMP); run(1);
+  assert.ok(!on(P(R + 2, R + 2, 2)), 'a gate\'s range went past its own limit');
+  use(lever); run(3);
+  assert.ok(!on(gate) && !on(P(R + 2, 5, 2)), 'the gate\'s line stayed on with the lever off');
+  for (let z = 1; z <= R + 2; z++) set(P(R + 2, z, 2), BLOCK.AIR);
+  set(gate, BLOCK.AIR); set(lamp, BLOCK.LAMP); use(lever); run(2);
   // A gap breaks the line; filling it joins it again.
   set(P(20, 1), BLOCK.AIR); run(1);
   assert.ok(!on(lamp) && on(P(10, 1)) && !on(P(30, 1)), 'a cut wire still carried power');
@@ -75,7 +93,17 @@ const clearArea = (x0, z0, x1, z1) => { for (let x = x0; x <= x1; x++) for (let 
   assert.ok(!on(lamp), 'a stone block relayed power');
   set(P(20, 1), BLOCK.SIGNAL_WIRE); use(lever); run(1);
   assert.ok(!on(lamp) && !on(P(5, 1)), 'the line stayed on with the lever off');
-  clearArea(1, 1, 42, 1);
+  // Two levers on one line: each lights its own 32, and the line is on
+  // where either reaches.
+  const far = P(46, 3);
+  for (let x = 2; x <= 45; x++) set(P(x, 3), BLOCK.SIGNAL_WIRE);
+  set(P(1, 3), signalBlock('lever', false)); set(far, signalBlock('lever', false)); run(1);
+  use(far); run(1);
+  assert.ok(on(P(14, 3)) && !on(P(13, 3)), 'a second lever reached the wrong wires');
+  use(P(1, 3)); run(1); assert.ok(on(P(13, 3)) && on(P(2, 3)), 'two levers did not cover the line');
+  use(far); run(1); assert.ok(on(P(33, 3)) && !on(P(34, 3)), 'switching one lever off took the other\'s wires with it');
+  use(P(1, 3)); run(1);
+  clearArea(1, 1, 46, 3);
 }
 
 // ---- Reactors: doors (both halves, never closing on someone), barrels ----
@@ -485,7 +513,7 @@ let custom;
   assert.ok(fs.existsSync(SAVE_DIR));
 }
 
-console.log('OK: wire (length, same tick, cuts, no relays), doors (both halves, doorway, reinforced teams), TNT, gates (AND, OR, XOR, NOT, '
+console.log('OK: wire (32-block range, gates restart it, two inputs on one line, same tick, cuts, no relays), doors (both halves, doorway, reinforced teams), TNT, gates (AND, OR, XOR, NOT, '
   + 'one tick late, delay, latch, looped NOT), button, pressure plate, day sensor, clock, Steam Assembler (chests, output side, steam, no signals), '
   + 'Monkey Signal (sitting at home, guards still defend), Operator (lever, door, harvest to deposit, whitelist, lighter, buckets), calves, '
   + 'Rancher (breeds to size, culls the oldest, spares calves), blueprints (saving, cost, chests, turning, library), Builder (materials, waiting at home, '
