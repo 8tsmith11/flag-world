@@ -25,8 +25,12 @@
 // built-in library file), job { x, y, z, rot, mirror, repeat? } (moves the
 // job and takes back its confirmation), repeat { count, gap } (copies side
 // by side, see cleanRepeat in shared/blueprints.js; the whole job at most
-// BLUEPRINT.maxFootprint across), confirm <bool>, cancel (no job).
+// BLUEPRINT.maxFootprint across), confirm <bool>, cancel (no job), edit
+// { source, name, tip, clear, size, blocks } (the editor's save: a new
+// blueprint from the one in the slot, `source` its id, or from nothing;
+// pays BLUEPRINT_SAVE_COST; see editProblem in shared/blueprintEdit.js).
 import { readFileSync, writeFileSync } from 'node:fs';
+import { editProblem } from '../shared/blueprintEdit.js';
 import { BLUEPRINT } from '../shared/config.js';
 import { KEEP_REACH } from '../shared/structures.js';
 import { clickSlot } from './inventory.js';
@@ -230,6 +234,24 @@ export class BlueprintBench {
       }
       if (!this.pay(player, BLUEPRINT_SAVE_COST)) return `Saving takes ${this.costText(BLUEPRINT_SAVE_COST)}`;
       this.give(game, player, game.blueprints.stack(game.blueprints.addCustom(bp)));
+      return `Saved "${bp.name}"`;
+    } else if (action === 'edit') {
+      if (!player) return 'No one to give it to';
+      const slotted = this.blueprint();
+      const source = value?.source ?? null;
+      if (source !== null && source !== slotted?.id) return 'Put the Blueprint you edited back in the workbench';
+      const bp = cleanBlueprint(value);
+      if (!bp) return 'Invalid blueprint';
+      const cells = decodeCells(bp.blocks);
+      const held = player.creative && player.infiniteItems ? null
+        : new Set(player.inventory.slots.filter((s) => s?.count > 0).map((s) => s.item));
+      const why = editProblem(cells, source ? decodeCells(slotted.bp.blocks) : null, held);
+      if (why?.problem === 'empty') return 'The blueprint is empty';
+      if (why?.problem === 'bad') return 'A blueprint can\'t hold that block';
+      if (why?.problem === 'missing') return `New blocks must be ones you hold: ${getItemDef(why.item).name}`;
+      if (!this.pay(player, BLUEPRINT_SAVE_COST)) return `Saving takes ${this.costText(BLUEPRINT_SAVE_COST)}`;
+      this.give(game, player, game.blueprints.stack(game.blueprints.addCustom(bp)));
+      this.dirty = true;
       return `Saved "${bp.name}"`;
     } else if (action === 'craft') {
       const bp = game.blueprints.library.get(value);

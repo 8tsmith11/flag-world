@@ -795,6 +795,7 @@ with it open):
 | `repeat` | `{count: [nx, ny, nz], gap: [gx, gy, gz]}` or null | Copies of the blueprint side by side along its own width, height and depth (so they turn and mirror with it), `gap` blocks apart; counts 1–16 (`maxRepeat`), gaps 0–16 (`maxGap`); the whole job at most 128 across (`maxFootprint`) and 64 tall (`maxJobHeight`). Unconfirms. All ones is a single copy (`repeat: null`) |
 | `confirm` | bool | Builders targeting this workbench build the job while confirmed (rechecks the job's range and ground) |
 | `cancel` | — | Removes the job (nothing built is undone) |
+| `edit` | `{source, name, tip, clear, size, blocks}` | The editor's save: a new Blueprint (new id) with these cells (`blocks` base64 as in `shared/blueprints.js`), given to the player for `BLUEPRINT_SAVE_COST`. `source` is the id of the Blueprint in the slot it was edited from, or null for a blank one. Every id must be a blueprint's own (`blueprintBlock(id) === id`); block types (by the item that builds them) not in the source must be ones the player holds, except in creative with infinite items (`editProblem` in `shared/blueprintEdit.js`). Refused if empty or the slot no longer holds the source |
 
 `save` and `library` are refused ("Can't copy another team's island") when the
 box touches another team's island or keep. The workbench belongs to the team

@@ -9,13 +9,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Game } from '../server/game.js';
 import { TEAMS } from '../shared/protocol.js';
-import { BLOCK, doorBlock, doorState, getBlockDef } from '../shared/blocks.js';
+import { BLOCK, doorBlock, doorState, getBlockDef, facedBlock } from '../shared/blocks.js';
 import { ITEM } from '../shared/items.js';
 import { TICK_RATE, SIGNALS, COW_BABY, ASSEMBLER, EXPLOSIVES, MONKEY_WORK, RANCHER, BLUEPRINT } from '../shared/config.js';
 import { ENEMY_GROUND } from '../server/blueprints.js';
 import { signalBlock, signalInfo } from '../shared/signals.js';
 import { defaultMonkeyConfig } from '../shared/monkeys.js';
-import { placementCells, blueprintMatches, decodeCells, encodeCells, turnBlock, turnCell, jobPlan, repeatSize } from '../shared/blueprints.js';
+import { placementCells, blueprintMatches, decodeCells, encodeCells, turnBlock, turnCell, jobPlan, repeatSize, cellIndex } from '../shared/blueprints.js';
+import { turned, resized, shifted, blueprintWarnings } from '../shared/blueprintEdit.js';
 import { BLUEPRINT_SAVE_COST } from '../shared/recipes.js';
 import { WorkMonkey } from '../server/monkeyWorkers.js';
 import { Chest, createContainer } from '../server/containers.js';
@@ -848,6 +849,67 @@ let custom;
   clearArea(10, 0, 30, 10);
 }
 
+// ---- Blueprint editor: saving checks new block types are held; whole-blueprint operations ----
+{
+  const size = [3, 2, 2], cells = new Uint8Array(12);
+  cells[0] = BLOCK.STONE; cells[1] = BLOCK.PLANKS; cells[2] = facedBlock(BLOCK.FURNACE, 1);
+  const src = game.blueprints.addCustom({ name: 'Src', tip: '', clear: false, size, blocks: encodeCells(cells) });
+  const benchAt = P(30, 30), wb = benchWith(benchAt, src);
+  const edit = (c, extra = {}) => wb.command(game, benchAt, 'edit', { source: src, name: 'Edited', tip: 'x', clear: false, size, blocks: encodeCells(c), ...extra }, host);
+  const blueprintsHeld = () => host.inventory.slots.filter((s) => s?.item === ITEM.BLUEPRINT).length;
+  const wasCreative = host.creative, wasInfinite = host.infiniteItems;
+  host.creative = false; host.infiniteItems = false;
+  host.inventory.slots.fill(null);
+  for (const { item, count } of BLUEPRINT_SAVE_COST) host.inventory.add(item, count * 3);
+  // Rearranged (and turned) existing types: accepted, paid, a new id.
+  const moved = new Uint8Array(12);
+  moved[5] = BLOCK.PLANKS; moved[11] = BLOCK.STONE; moved[7] = facedBlock(BLOCK.FURNACE, 3); moved[8] = BLOCK.STONE;
+  const before = game.blueprints.custom.size;
+  assert.equal(edit(moved), 'Saved "Edited"', 'rearranging existing block types was refused');
+  assert.equal(game.blueprints.custom.size, before + 1, 'an edit made no new blueprint');
+  assert.equal(blueprintsHeld(), 1, 'the edited Blueprint was not given');
+  assert.equal(game.blueprints.idOf(wb.slots[0]), src, 'the edit changed the Blueprint in the workbench');
+  const made = game.blueprints.get(game.blueprints.idOf(host.inventory.slots.find((s) => s?.item === ITEM.BLUEPRINT)));
+  assert.deepEqual([...decodeCells(made.blocks)], [...moved], 'the saved blueprint has the wrong cells');
+  // A new type the player doesn't hold: refused, nothing paid.
+  const glass = moved.slice(); glass[0] = BLOCK.GLASS;
+  const paid = host.inventory.slots.reduce((n, s) => n + (s?.count ?? 0), 0);
+  assert.match(edit(glass), /hold: glass/i, 'saved a block type the player does not hold');
+  assert.equal(host.inventory.slots.reduce((n, s) => n + (s?.count ?? 0), 0), paid, 'a refused edit took the cost');
+  host.inventory.add(BLOCK.GLASS, 1);
+  assert.equal(edit(glass), 'Saved "Edited"', 'a held new type was refused');
+  // Not a blueprint's block (water), empty, or another blueprint's source.
+  const lit = moved.slice(); lit[0] = BLOCK.WATER;
+  assert.match(edit(lit), /can't hold/i, 'saved a block a blueprint never holds');
+  assert.match(edit(new Uint8Array(12)), /empty/i);
+  assert.match(edit(moved, { source: 'premade:watchtower' }), /back in the workbench/i, 'an edit borrowed another blueprint\'s blocks');
+  // A blank blueprint (no source): every type must be held.
+  assert.match(edit(moved, { source: null }), /hold/i, 'a blank blueprint skipped the held check');
+  // Creative with infinite items: anything, free.
+  host.creative = true; host.infiniteItems = true;
+  const gold = moved.slice(); gold[0] = BLOCK.OBSIDIAN;
+  assert.equal(edit(gold, { source: null }), 'Saved "Edited"', 'creative infinite items could not save a new type');
+  host.creative = wasCreative; host.infiniteItems = wasInfinite;
+  // Whole-blueprint operations.
+  const t4 = [0, 1, 2, 3].reduce((s) => turned(s.size, s.cells, 1, false), { size, cells: moved });
+  assert.deepEqual([...t4.cells], [...moved], 'four quarter turns are not the identity');
+  const mm = turned(...Object.values(turned(size, moved, 0, true)), 0, true);
+  assert.deepEqual([...mm.cells], [...moved], 'mirroring twice is not the identity');
+  assert.deepEqual(turned(size, moved, 1, false).size, [2, 2, 3]);
+  const grown = resized(size, moved, [4, 3, 2]), back = resized(grown.size, grown.cells, size);
+  assert.deepEqual([...back.cells], [...moved], 'resizing up and back lost blocks');
+  const sh = shifted(size, moved, 1, 0, 0);
+  assert.equal(sh.cells[cellIndex(size, 2, 1, 1)], moved[cellIndex(size, 1, 1, 1)], 'shift moved the wrong way');
+  // Warnings: an unsupported torch, a lone door half, a floating block.
+  const wc = new Uint8Array(3 * 3 * 1);
+  wc[cellIndex([3, 3, 1], 0, 0, 0)] = BLOCK.STONE; wc[cellIndex([3, 3, 1], 1, 0, 0)] = doorBlock(0, false, false);
+  wc[cellIndex([3, 3, 1], 2, 2, 0)] = BLOCK.TORCH;
+  assert.deepEqual(blueprintWarnings([3, 3, 1], wc), { unsupported: 1, doorHalves: 1, floating: 1 });
+  host.inventory.slots.fill(null);
+  world.tileEntities.delete(`${benchAt.x},${benchAt.y},${benchAt.z}`);
+  world.setBlock(benchAt.x, benchAt.y, benchAt.z, BLOCK.AIR);
+}
+
 // ---- Repeats: copies along the blueprint's own axes, gaps, turned; a far copy built right ----
 {
   // jobPlan with repeats equals the same job drawn as one big blueprint.
@@ -1041,7 +1103,7 @@ let custom;
 }
 
 console.log('OK: wire (32-block range, gates restart it, two inputs on one line, same tick, cuts, no relays), doors (both halves, doorway, reinforced teams), TNT, powered blocks (through a wall, gates, team, no relay or fresh range, glass/chests/furnaces/leaves, plates, support removal), gates (AND, OR, XOR, NOT, '
-  + 'one tick late, delay keeping pulse length, latch, extender hold, retrigger, setting and save, looped NOT), button, pressure plate, day sensor, clock, builders sharing a job in lots (own supplies, one lot of materials a trip, hammerless builders leaving the clearing, lot repair), repeats (gap 0 and gaps, turned and mirrored, a far copy built, footprint cap), Blueprint Workbench (team lock, job range, never an enemy island or keep, remote placement, saved job), Steam Assembler (chests, output side, steam, no signals; a furnace feeding it, two chained, output side never an input, buffer into a furnace\'s ports, buffer dropped), '
+  + 'one tick late, delay keeping pulse length, latch, extender hold, retrigger, setting and save, looped NOT), button, pressure plate, day sensor, clock, builders sharing a job in lots (own supplies, one lot of materials a trip, hammerless builders leaving the clearing, lot repair), blueprint editor saves (rearranged types kept, new types must be held, creative infinite, source check, operations, warnings), repeats (gap 0 and gaps, turned and mirrored, a far copy built, footprint cap), Blueprint Workbench (team lock, job range, never an enemy island or keep, remote placement, saved job), Steam Assembler (chests, output side, steam, no signals; a furnace feeding it, two chained, output side never an input, buffer into a furnace\'s ports, buffer dropped), '
   + 'Monkey Signal (sitting at home, guards still defend, rounds: courier load and one-pulse round, operator lap, farmer ripe crops, lumberjack tree, quarry batch, collector, fisherman line, rancher pair, builder trip), Operator (lever, door, harvest to deposit, whitelist, lighter, buckets), calves, '
   + 'Rancher (breeds to size, culls the oldest, spares calves), blueprints (saving, cost, chests, turning, library), Builder (materials, waiting at home, '
   + 'repairs, one per placement, clearing), saves');

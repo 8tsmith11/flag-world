@@ -2,7 +2,8 @@
 // (machinePanels.js): the Steam Assembler (choose a recipe and the output
 // side; its output buffer slot) and the Blueprint Workbench (Capture: the
 // selection box, name, tip and "clear empty space", Save and, in creative,
-// Save to Library; Library; Build: the Blueprint slot and the build job).
+// Save to Library; Library; Build: the Blueprint slot and the build job;
+// Editor: opens the full-screen editor, blueprintEditor.js).
 // Controls go out through the view's sendAction; the Build tab's Place asks
 // main.js to pick the corner in the world (mv.pickJob).
 import { BLOCK } from '/shared/blocks.js';
@@ -125,7 +126,8 @@ export function buildBlueprintBench(mv) {
   head(mv, BLOCK.BLUEPRINT_BENCH, 'Blueprint Workbench');
   const tabs = el('div', 'drawbridge-row');
   const saveTab = el('div', 'blueprint-tab'), libraryTab = el('div', 'blueprint-tab'), buildTab = el('div', 'blueprint-tab');
-  const panels = { capture: ['Capture', saveTab], library: ['Library', libraryTab], build: ['Build', buildTab] };
+  const editorTab = el('div', 'blueprint-tab');
+  const panels = { capture: ['Capture', saveTab], library: ['Library', libraryTab], build: ['Build', buildTab], editor: ['Editor', editorTab] };
   const tabButtons = {};
   const showTab = (name) => {
     mv.benchTab = mv.lastBenchTab = name;
@@ -133,7 +135,7 @@ export function buildBlueprintBench(mv) {
   };
   for (const [key, [label]] of Object.entries(panels)) tabButtons[key] = button(label, () => showTab(key), 'drawbridge-dir');
   tabs.append(...Object.values(tabButtons));
-  mv.root.append(tabs, saveTab, libraryTab, buildTab);
+  mv.root.append(tabs, saveTab, libraryTab, buildTab, editorTab);
   showTab(mv.lastBenchTab ?? 'capture');
 
   // ---- Capture ----
@@ -231,6 +233,16 @@ export function buildBlueprintBench(mv) {
   const jobText = el('p', 'machine-note', ''), buildMessage = el('p', 'quest-message', '');
   buildTab.append(slotRow, placeRow, nudgeRow, el('div', 'blueprint-label', 'Repeat'), ...repeatRows, confirmRow, jobText, buildMessage);
 
+  // ---- Editor ----
+  editorTab.append(el('p', 'machine-about', 'Opens a full-screen editor on a copy of the Blueprint in the Build tab\'s slot, or on a blank one. '
+    + 'Rearrange its blocks freely; new kinds of block must be ones you hold. Saving makes a new Blueprint item and costs '
+    + `${costText(BLUEPRINT_SAVE_COST)}.`));
+  const editRow = el('div', 'drawbridge-row');
+  const editButton = button('Edit this Blueprint', () => mv.view?.blueprint && mv.openEditor?.(mv.view.blueprint), 'drawbridge-dir');
+  editRow.append(editButton, button('New blank Blueprint', () => mv.openEditor?.(null), 'drawbridge-dir'));
+  const editInfo = el('p', 'machine-note', '');
+  editorTab.append(editRow, editInfo);
+
   // ---- Library ----
   libraryTab.append(el('p', 'machine-about', 'Ready-made blueprints. Hover one to see what it is for.'));
   const library = el('ul', 'machine-recipes blueprint-library');
@@ -250,6 +262,9 @@ export function buildBlueprintBench(mv) {
     libraryButton.hidden = !mv.isCreative?.();
     message.textContent = mv.benchTab === 'capture' ? view.message ?? '' : '';
     buildMessage.textContent = mv.benchTab === 'build' ? view.message ?? '' : '';
+    if (view.message) mv.editorMessage?.(view.message);
+    editButton.disabled = !view.blueprint;
+    editInfo.textContent = view.blueprint ? `In the slot: ${view.blueprint.name} (${view.blueprint.size.join('×')})` : 'No Blueprint in the slot.';
     // Build tab.
     if (mv.cells[0]) {
       renderStack(mv.cells[0], view.slots?.[0] ?? null);

@@ -287,7 +287,12 @@ including the host, plays by opening `http://<host-ip>:3000`.
   (`enemyGround`). A job may repeat the blueprint along its own axes
   (`job.repeat`, caps in `BLUEPRINT`); code reads a job through `jobPlan`
   (the wanted block at a world cell), never a list of its cells, and ghost
-  blocks draw only lots near the viewer. Builders place through `Game.placeBuilt`, which does
+  blocks draw only lots near the viewer. The workbench's full-screen
+  editor (`public/js/blueprintEditor.js`, 3D view in
+  `render/blueprintPreview.js`: the chunk mesher on a small World) saves
+  through the bench's `edit` control: a new id, the save cost, and new
+  block types must be held (`editProblem`, operations and warnings in
+  `shared/blueprintEdit.js`). Builders place through `Game.placeBuilt`, which does
   everything placing by hand does (containers, fluids, turrets, spikes,
   teams, both door halves): use it for anything else that places blocks for
   a team.
@@ -511,6 +516,7 @@ shared/                      Runs on server and client
   spikeGeometry.js           Spike barricade caltrop boxes (four body diagonals)
   signals.js                 Signal block kinds, on/off and attachment encoded in block ids
   blueprints.js              Blueprint layouts: encoding, turning, placement cells, materials
+  blueprintEdit.js           Blueprint editing: palette, save check, resize/shift/turn, warnings
   worldCodec.js              Binary encoding of a generated world (the download clients load instead of generating)
 public/
   index.html                 Page shell and import map
@@ -532,6 +538,7 @@ public/
     challengeEmblems.js      Drawn emblems for quest book challenges
     machinePanels.js         Shared machine/depot screen layout (slots, gauges, recipes, status)
     automationPanels.js      Steam Assembler and Blueprint Workbench screens
+    blueprintEditor.js       Full-screen blueprint editor: layer grid, tools, palette, whole-blueprint operations
     lobby.js                 Lobby and match-in-progress screens, remembered name
     spectator.js             Free-fly camera for eliminated players
     localPlayer.js           Client-side prediction and reconciliation
@@ -553,6 +560,7 @@ public/
       defenseParts.js        Box models for barrels, spikes, drawbridges and bridge deck
       signalParts.js         Box models for signal blocks (connected wire), the assembler and blueprint bench
       ghostBlocks.js         A Builder's blueprint as translucent blue/red/green cubes
+      blueprintPreview.js    The blueprint editor's 3D view (chunk mesher on a small World)
       explosionEffects.js    Explosion fireballs, smoke and debris, fuse sparks, grenade beeps
       drawbridgeEffects.js   Drawbridge sections sliding out and in, and an obstructed bridge's jog
 scripts/

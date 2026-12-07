@@ -75,6 +75,7 @@ import { ArenaEffects } from './render/arenaEffects.js';
 import { BattleMusic } from './battleMusic.js';
 import { inDragonArena, inFireSanctum } from '/shared/fireTempleArena.js';
 import { MOB_SOUNDS } from '/shared/audio.js';
+import { BlueprintEditor } from './blueprintEditor.js';
 
 // Cap on ticks simulated in one frame so a long stall doesn't burst-send inputs.
 const MAX_TICKS_PER_FRAME = 5;
@@ -239,6 +240,15 @@ const benchPicker = {
   },
 };
 inventoryScreen.machine.pickJob = () => benchPicker.start(inventoryScreen.at, inventoryScreen.machine.benchView);
+// The workbench's full-screen editor; it closes with the workbench screen.
+const blueprintEditor = new BlueprintEditor(() => chunks.atlas);
+inventoryScreen.machine.openEditor = (source) => blueprintEditor.show({
+  source,
+  held: () => inventoryScreen.inventory.slots.filter(Boolean).map((s) => s.item),
+  infinite: () => inventoryScreen.creative && inventoryScreen.creativeState.infiniteItems,
+  save: (data) => conn.send({ type: C2S.MACHINE_ACTION, action: 'edit', value: data }),
+});
+inventoryScreen.machine.editorMessage = (text) => blueprintEditor.message(text);
 const benchGhosts = new JobGhosts();
 monkeyScreen.onWorldGame = () => { closeInventory(false); showScreen(null); if (!input.locked) input.requestLock(); };
 monkeyScreen.onCue = text => toast.show(text);
@@ -490,6 +500,7 @@ function checkContainer() {
 // relock: capture the mouse again right away (only possible from a gesture
 // like the E key); otherwise the game shows "click to resume".
 function closeInventory(relock, tellServer = true) {
+  blueprintEditor.close();
   if (!inventoryScreen.open) return;
   inventoryScreen.hide(tellServer);
   showScreen(null);
