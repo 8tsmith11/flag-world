@@ -8,10 +8,11 @@ import { GhostBlocks } from './render/ghostBlocks.js';
 import {
   TICK_DT, TICK_RATE, PLAYER_EYE_HEIGHT, REACH_DISTANCE, RESPAWN_DELAY,
   BOW_COOLDOWN, DAY_LENGTH, HOTBAR_SIZE,
-  VIEW_DISTANCE, VIEW_DISTANCE_MIN, VIEW_DISTANCE_MAX, LIGHTING, LOBBY_MEDIA, DRAGON_LORD,
+  VIEW_DISTANCE, VIEW_DISTANCE_MIN, VIEW_DISTANCE_MAX, LIGHTING, LOBBY_MEDIA, DRAGON_LORD, CHUNK_SIZE,
 } from '/shared/config.js';
+import { chunkKey } from '/shared/world.js';
 import { C2S, S2C, DEATH_CAUSE, FLAG_EVENT, TEAMS, ENTITY_TYPE } from '/shared/protocol.js';
-import { generateClientWorld } from './worldGeneration.js';
+import { WorldReceiver, ChunkStream } from './worldStreamClient.js';
 import './hoverTips.js';
 import {
   BLOCK, blocksAttack, canBreak, breakTicks, getBlockDef, isTargetable, isLava, isLiquid, isDoor, doorState, isMatureCrop, isFurnace, isChest, isAnvil, isFlowingWater, fluidKind,
@@ -70,6 +71,8 @@ import { AudioSettings } from './audioSettings.js';
 import { AudioMixer } from './audioMixer.js';
 import { Dialogue } from './dialogue.js';
 import { StormEffects } from './render/stormEffects.js';
+import { GraphicsSettings } from './graphicsSettings.js';
+import { CoreEffects } from './render/coreEffects.js';
 import { DragonLordRenderer } from './render/dragonLordRenderer.js';
 import { ArenaEffects } from './render/arenaEffects.js';
 import { BattleMusic } from './battleMusic.js';
@@ -95,20 +98,17 @@ const deathScreen = document.getElementById('death');
 const deathCause = document.getElementById('death-cause');
 const deathPrompt = document.getElementById('death-prompt');
 
-// Client setting, remembered per browser.
-const VIEW_DISTANCE_KEY = 'flagWorld.viewDistance';
-function loadViewDistance() {
-  try {
-    const saved = Number(localStorage.getItem(VIEW_DISTANCE_KEY));
-    if (saved >= VIEW_DISTANCE_MIN && saved <= VIEW_DISTANCE_MAX) return saved;
-  } catch {
-    // Storage unavailable; use the default.
-  }
-  return VIEW_DISTANCE;
-}
-let viewDistance = loadViewDistance();
-
+// View distance, far-terrain (LOD) distance and resolution: client settings,
+// remembered per browser, picked automatically on first launch.
+let viewDistance = VIEW_DISTANCE, lodDistance = 0;
 const { renderer, scene, camera, ambient, sun } = createScene(viewDistance);
+const graphics = new GraphicsSettings(renderer, (g) => {
+  viewDistance = g.viewDistance; lodDistance = g.lodDistance;
+  setViewDistance(scene, camera, viewDistance, sky?.fogScale ?? 1, lodDistance);
+  if (chunks) { chunks.setViewDistance(viewDistance); chunks.setLodDistance(lodDistance); }
+});
+viewDistance = graphics.viewDistance; lodDistance = graphics.lodDistance;
+setViewDistance(scene, camera, viewDistance, 1, lodDistance);
 const sky = new Sky(scene, { ambient, sun });
 // The match clock, for the time of day: the time of day and tick from
 // WELCOME, and the latest server tick and when it arrived (performance.now()),
@@ -153,6 +153,12 @@ const freeCamera = new FreeCamera();
 // The access key from the shared link (online play) goes with the connection.
 const accessKey = new URLSearchParams(location.search).get('key');
 const conn = new Connection(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/${accessKey ? `?key=${encodeURIComponent(accessKey)}` : ''}`);
+// The server streams the world (worldStreamClient.js): its metadata, light
+// rays and far terrain arrive before the welcome; chunk columns on request.
+const worldReceiver = new WorldReceiver(conn);
+let stream = null;
+// Loading ends once every column this close to the player is in and meshed.
+const LOADING_RADIUS = 96;
 const lobby = new LobbyScreen(conn);
 let loading = null, loadingController = null;
 const loadingBar = document.getElementById('world-loading-progress');
@@ -259,6 +265,7 @@ let furnaceEffects = null;
 let fluidRenderer = null;
 let quarryEffects = null;
 let stormEffects = null;
+let coreEffects = null;
 let player = null;
 let seed = 0;
 let connected = true;
@@ -384,24 +391,10 @@ window.addEventListener('keydown', e => {
   else if (e.code === 'Escape' && monkeyScreen.worldGame) monkeyScreen.close(false);
 });
 
-// View distance slider on the click-to-play overlay.
-const viewDistanceInput = document.getElementById('view-distance');
-const viewDistanceValue = document.getElementById('view-distance-value');
-viewDistanceInput.min = VIEW_DISTANCE_MIN;
-viewDistanceInput.max = VIEW_DISTANCE_MAX;
-viewDistanceInput.value = viewDistance;
-viewDistanceValue.textContent = viewDistance;
-viewDistanceInput.addEventListener('input', () => {
-  viewDistance = Number(viewDistanceInput.value);
-  viewDistanceValue.textContent = viewDistance;
-  try {
-    localStorage.setItem(VIEW_DISTANCE_KEY, String(viewDistance));
-  } catch {
-    // Not remembered; still applies now.
-  }
-  setViewDistance(scene, camera, viewDistance, sky.fogScale);
-  if (chunks) chunks.setViewDistance(viewDistance);
-});
+// Graphics settings on the click-to-play overlay.
+graphics.bindUI({ select: document.getElementById('graphics-preset'),
+  viewInput: document.getElementById('view-distance'), viewValue: document.getElementById('view-distance-value'),
+  lodInput: document.getElementById('lod-distance'), lodValue: document.getElementById('lod-distance-value') });
 // Save now: on the pause screen during a match.
 const saveNow = document.getElementById('save-now');
 saveNow.addEventListener('click', (e) => { e.stopPropagation(); conn.send({ type: C2S.SAVE_GAME }); });
@@ -604,18 +597,16 @@ conn.on(S2C.GENERATION, (msg) => {
   beginLoading(msg.percent*LOBBY_MEDIA.serverProgressWeight);
 });
 
-// Keep the page responsive while a worker builds the local voxels. Network
-// snapshots wait until the world and player exist, then replay in order.
+// The world's metadata was sent just before this; chunks stream in after.
+// Network snapshots wait until the world and player exist, then replay in order.
 conn.on(S2C.WELCOME, async (msg) => {
   conn.pause();
   beginLoading(100*LOBBY_MEDIA.serverProgressWeight);
   loadingController = new AbortController();
   try {
-    const generated = await generateClientWorld(msg, ({ percent }) => {
-      updateLoading(100*LOBBY_MEDIA.serverProgressWeight+percent*LOBBY_MEDIA.localProgressWeight);
-    }, loadingController.signal);
+    const received = await worldReceiver.world();
     if (!connected) return;
-    startGame(msg, generated);
+    startGame(msg, received);
     conn.resume();
   } catch (error) {
     if (!connected) return;
@@ -637,10 +628,15 @@ function startGame(msg, generated) {
   dayClock = { baseTime: msg.dayTime, baseTick: msg.tick, tick: msg.tick, at: performance.now(), frozen: !!msg.dayFrozen };
   inventoryScreen.setCreativeState({ frozenTime: !!msg.dayFrozen });
   world = generated;
-  for (const b of msg.blocks) world.setBlock(b.x, b.y, b.z, b.id);
   for (const { key, team } of msg.doorTeams ?? []) world.doorTeams.set(key, team);
   turretRenderer.sync(msg.turrets);
+  if (chunks && !chunks.disposed) chunks.dispose();
   chunks = new ChunkRenderer(scene, world, viewDistance, renderer);
+  chunks.setLodDistance(lodDistance);
+  stream = new ChunkStream(world, conn);
+  stream.onColumn = (cx, cz, installed) => chunks.columnArrived(cx, cz, installed);
+  stream.onDrop = (cx, cz) => chunks.columnDropped(cx, cz);
+  worldReceiver.onLod = (columns) => chunks.lod.setColumns(columns);
   clouds = new Clouds(scene, world);
   furnaceEffects = new FurnaceEffects(scene, world);
   fluidRenderer?.dispose();fluidRenderer=new FluidRenderer(scene);
@@ -649,10 +645,10 @@ function startGame(msg, generated) {
   quarryEffects = new QuarryEffects(scene, world);
   stormEffects?.dispose();
   stormEffects = world.stormCloud ? new StormEffects(scene, world.stormCloud, audioMixer) : null;
+  coreEffects?.dispose();
+  coreEffects = new CoreEffects(scene, world, audioMixer);
   explosionEffects.clear();
-  for (const { x, y, z, id } of msg.blocks) {
-    if (id === BLOCK.QUARRY_STONE) quarryEffects.changed(x, y, z, id);
-  }
+  for (const { x, y, z, id } of msg.quarryStones ?? []) quarryEffects.changed(x, y, z, id);
   for (const { x, y, z } of msg.litFurnaces ?? []) furnaceEffects.setLit(x, y, z, true);
   for (const portal of msg.portals ?? []) portals.add(portal);
   portals.setWorld(world);
@@ -824,6 +820,19 @@ conn.on(S2C.FLUID_STATE, (msg) => fluidRenderer?.sync(msg.nodes));
 
 function applyBlockChange(msg) {
   if (!world) return;
+  // Streamed: only columns held here take changes (others come fresh when
+  // fetched); a change in a column the index lacks means it exists now.
+  if (stream) {
+    const cx = Math.floor(msg.x / CHUNK_SIZE), cz = Math.floor(msg.z / CHUNK_SIZE);
+    stream.noteColumn(cx, cz);
+    if (!world.columnLoaded(cx, cz)) {
+      if (msg.team !== undefined && isDoor(msg.id)) {
+        const key = `${msg.x},${doorState(msg.id).upper ? msg.y - 1 : msg.y},${msg.z}`;
+        if (msg.team === null) world.doorTeams.delete(key); else world.doorTeams.set(key, msg.team);
+      }
+      return;
+    }
+  }
   if (msg.team !== undefined) {
     const door = isDoor(msg.id) ? doorState(msg.id) : doorState(world.getBlock(msg.x, msg.y, msg.z));
     const key = `${msg.x},${door.upper ? msg.y - 1 : msg.y},${msg.z}`;
@@ -1066,7 +1075,8 @@ function updateDepotPreview(playing) {
 }
 
 function frame(now) {
-  const dt = Math.min(0.1, Math.max(0, (now - lastTime) / 1000));
+  const rawDt = Math.max(0, (now - lastTime) / 1000);
+  const dt = Math.min(0.1, rawDt);
   lastTime = now;
   accumulator += dt;
   if(!fullscreen.paused&&!loading)input.update(dt);
@@ -1247,12 +1257,15 @@ function frame(now) {
   questScreen.update(dt);
   depotRenderer.update(dt);
 
+  stream?.update(camera.position.x, camera.position.z, chunks.viewDistance);
   chunks.update(camera.position.x, camera.position.z, camera);
+  graphics.frame(rawDt, playing && document.visibilityState === 'visible', chunks.idle);
   if(loading) {
-    const total=chunks.queue.length,done=chunks.queue.filter(({chunk})=>chunks.meshes.has(chunk.cx+4096*(chunk.cz+4096*chunk.cy))).length;
-    updateLoading(100*(LOBBY_MEDIA.serverProgressWeight+LOBBY_MEDIA.localProgressWeight+LOBBY_MEDIA.meshProgressWeight*(total?done/total:0)));
+    const total=chunks.queue.length,done=chunks.queue.filter(({chunk})=>chunks.meshes.has(chunkKey(chunk.cx,chunk.cy,chunk.cz))).length;
+    const [got,need]=stream?stream.progressAround(camera.position.x,camera.position.z,LOADING_RADIUS):[1,1];
+    updateLoading(100*(LOBBY_MEDIA.serverProgressWeight+LOBBY_MEDIA.localProgressWeight*(need?got/need:1)+LOBBY_MEDIA.meshProgressWeight*(total?done/total:0)));
     if(chunks.error){stopLoading();status.textContent=`Could not render the world: ${chunks.error.message}`;}
-    else if(total&&done===total){stopLoading();music.fadeOut();audioMixer.start(world);status.textContent='Click to play';showScreen(mode===MODE.DEAD?'death':mode===MODE.ENDED?'end':'overlay');}
+    else if(got===need&&total&&done===total){stopLoading();music.fadeOut();audioMixer.start(world);status.textContent='Click to play';showScreen(mode===MODE.DEAD?'death':mode===MODE.ENDED?'end':'overlay');}
   }
   clouds?.update(dt);
   // Day and night, from the match clock.
@@ -1272,7 +1285,7 @@ function frame(now) {
     battleMusic.setActive(inArena && bossRenderer.state?.status === 'active');
     chunks.daylight.value=LIGHTING.nightSky+(LIGHTING.daySky-LIGHTING.nightSky)*sky.daylight;
     chunks.daylight.tint.value.copy(sky.light.color);
-    setViewDistance(scene, camera, spyglassView ? spyglassDistance() : viewDistance, sky.fogScale);
+    setViewDistance(scene, camera, spyglassView ? spyglassDistance() : viewDistance, sky.fogScale, lodDistance);
     clouds?.setTint(sky.tint);
   }
   furnaceEffects?.update(dt, camera.position, chunks.viewDistance);
@@ -1281,6 +1294,7 @@ function frame(now) {
   explosionEffects.update(dt);
   drawbridgeEffects.update(dt);
   stormEffects?.update(dt, camera.position, mode === MODE.PLAY || mode === MODE.SPECTATE);
+  coreEffects?.update(dt, camera, mode === MODE.PLAY || mode === MODE.SPECTATE);
   portals.update(dt, camera);
   arenaEffects.update(dt, camera, !!world && inDragonArena(world, camera.position.x, camera.position.z));
   if (world?.dragonArena) bossRenderer.update(dt, camera, world,

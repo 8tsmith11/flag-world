@@ -71,9 +71,9 @@ export const SIGNAL_NAMES = {
 export const SIGNAL_TIPS = {
   wire: ['Carries a signal any distance, instantly', 'Powers every block it touches while it carries one',
     'Joins up with wire on all six sides'],
-  lever: ['Right click to switch it on or off', 'Powers the wire and blocks it touches while on'],
-  button: ['Right click for a short pulse of power'],
-  plate: ['On while a player, monkey or creature stands on it'],
+  lever: ['Right click to switch it on or off', 'Powers what it touches while on, and through the block it hangs on'],
+  button: ['Right click for a short pulse of power', 'Also powers through the block it hangs on'],
+  plate: ['On while a player, monkey or creature stands on it', 'Also powers through the block under it'],
   daySensor: ['On from sunrise to sunset'],
   clock: ['Pulses every few seconds', 'Right click to change how often'],
   lamp: ['Lit while powered'],

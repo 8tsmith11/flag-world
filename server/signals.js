@@ -10,8 +10,18 @@
 // non-wire block touching it.
 //
 // What powers a block: a powered wire touching it, a source that's on
-// touching it, or a lit gate directly above or below it. Ordinary blocks
-// never pass power on, and gates only output from their top and bottom.
+// touching it, a lit gate directly above or below it, or a powered block
+// touching it. Gates only output from their top and bottom.
+//
+// Powered blocks (like Minecraft's strong power): an ordinary full block
+// (`conducts`: solid, opaque, unshaped, not a container or signal block) is
+// powered while a lever or button attached to it is on, a pressure plate on
+// top of it is pressed, or a lit gate's top or bottom faces it (the cells a
+// source or gate powers this way are its `hosts`). A powered block powers
+// everything touching it, wire included, so a lever on one side of a wall
+// drives wire on the other side. Only sources and gates power blocks: wire
+// never does, and one block never powers another, so a network can't keep
+// itself on through a block and power still flows one way within a tick.
 //
 // Gates read their four sides and answer a tick later (a delay gate after
 // its delay; a latch flips on each rising edge). That one-tick step is what
@@ -32,8 +42,8 @@
 // sent and drawn like any block; the rest (clock periods, delays, latch and
 // button state, who placed what) is save()d.
 import { SIGNALS, TICK_RATE } from '../shared/config.js';
-import { BLOCK, isDoor, doorState, doorBlock } from '../shared/blocks.js';
-import { signalInfo, withSignal, SIGNAL_SOURCES, SIGNAL_GATES } from '../shared/signals.js';
+import { BLOCK, isDoor, doorState, doorBlock, getBlockDef } from '../shared/blocks.js';
+import { signalInfo, signalBlock, withSignal, SIGNAL_SOURCES, SIGNAL_GATES } from '../shared/signals.js';
 import { playerBoxOf } from '../shared/physics.js';
 import { S2C } from '../shared/protocol.js';
 
@@ -43,6 +53,13 @@ const key = (x, y, z) => `${x},${y},${z}`;
 const parse = (k) => k.split(',').map(Number);
 const RETRY_TICKS = Math.round(SIGNALS.retrySeconds * TICK_RATE);
 
+// Whether a block can be powered by a source or gate on it (and then power
+// what touches it): ordinary full opaque blocks only.
+export function conducts(id) {
+  const def = getBlockDef(id);
+  return !!def && def.solid && !def.transparent && !def.shape && !def.tileEntity && !def.signal;
+}
+
 export class SignalSystem {
   constructor(game) {
     this.game = game;
@@ -51,6 +68,8 @@ export class SignalSystem {
     this.nets = [];
     // Sources, gates and lit blocks by position.
     this.comps = new Map();
+    // Cell -> how many sources and gates can power the block there (hosts).
+    this.hosted = new Map();
     // Who placed each signal block (team index), for team-owned reactors.
     this.teams = new Map();
     // Reactor position -> the power it last followed.
@@ -75,6 +94,8 @@ export class SignalSystem {
     if (old && !same) this.remove(k, old);
     if (now && !same) this.add(k, now);
     this.dirtyCells.add(k);
+    // A block that a source or gate powers came or went.
+    if (!now && !old && this.hosted.has(k)) this.neighboursDirty(x, y, z);
   }
   add(k, info) {
     const [x, y, z] = parse(k);
@@ -84,16 +105,33 @@ export class SignalSystem {
     if (info.kind === 'delay') comp.delay = SIGNALS.defaultDelay;
     if (info.kind === 'latch') comp.state = comp.out;
     if (info.kind === 'button' && comp.out) comp.until = this.game.tick + SIGNALS.buttonTicks;
+    comp.hosts = this.hostsOf(comp, info);
     this.comps.set(k, comp);
+    for (const h of comp.hosts) this.hosted.set(h, (this.hosted.get(h) ?? 0) + 1);
     if (this.touchesWire(x, y, z)) this.topologyDirty = true;
     this.neighboursDirty(x, y, z);
+    this.hostsDirty(comp);
   }
+  // The cells whose block this source or gate powers (see the header).
+  hostsOf(comp, info) {
+    if (SIGNAL_GATES.includes(comp.kind)) return [key(comp.x, comp.y + 1, comp.z), key(comp.x, comp.y - 1, comp.z)];
+    if (comp.kind !== 'lever' && comp.kind !== 'button' && comp.kind !== 'plate') return [];
+    const support = getBlockDef(signalBlock(info.kind, false, info.attach)).support;
+    return support ? [key(comp.x + support[0], comp.y + support[1], comp.z + support[2])] : [];
+  }
+  hostsDirty(comp) { for (const h of comp.hosts ?? []) this.neighboursDirty(...parse(h)); }
   remove(k, info) {
     const [x, y, z] = parse(k);
     this.teams.delete(k);
     if (info.kind === 'wire') { this.wires.delete(k); this.topologyDirty = true; }
     else {
+      const comp = this.comps.get(k);
       this.comps.delete(k);
+      for (const h of comp?.hosts ?? []) {
+        const n = (this.hosted.get(h) ?? 1) - 1;
+        if (n > 0) this.hosted.set(h, n); else this.hosted.delete(h);
+      }
+      if (comp) this.hostsDirty(comp);
       if (this.touchesWire(x, y, z)) this.topologyDirty = true;
     }
     this.neighboursDirty(x, y, z);
@@ -143,7 +181,11 @@ export class SignalSystem {
       this.dirtyNets.add(net);
     }
   }
-  netPowered(net) { return net.inputs.some(({ comp, to }) => this.emits(this.comps.get(comp), to)); }
+  netPowered(net) {
+    if (net.inputs.some(({ comp, to }) => this.emits(this.comps.get(comp), to))) return true;
+    for (const r of net.receivers) if (this.hosted.has(r) && this.blockPowered(...parse(r))) return true;
+    return false;
+  }
   updateNet(net) {
     const powered = this.netPowered(net);
     let changed = powered !== net.powered;
@@ -160,10 +202,24 @@ export class SignalSystem {
   // Whether the neighbour at n powers cell c. `team`: only signal blocks of
   // that team count (reinforced doors, drawbridges).
   powers(n, c, team = null) {
-    const k = key(...n);
-    if (team !== null && team !== undefined && this.teams.get(k) !== team) return false;
-    if (this.wires.has(k)) return !!this.netOf.get(k)?.powered;
-    return this.emits(this.comps.get(k), c);
+    const k = key(...n), teamed = team !== null && team !== undefined;
+    if (this.wires.has(k)) return (!teamed || this.teams.get(k) === team) && !!this.netOf.get(k)?.powered;
+    const comp = this.comps.get(k);
+    if (comp) return (!teamed || this.teams.get(k) === team) && this.emits(comp, c);
+    return this.hosted.has(k) && this.blockPowered(...n, team);
+  }
+  // Whether the block at x, y, z is powered by a source or gate on it (with
+  // `team`: one of that team's).
+  blockPowered(x, y, z, team = null) {
+    const k = key(x, y, z);
+    if (!this.hosted.has(k) || !conducts(this.world.getBlock(x, y, z))) return false;
+    for (const [dx, dy, dz] of SIDES) {
+      const nk = key(x + dx, y + dy, z + dz), comp = this.comps.get(nk);
+      if (!comp?.out || !comp.hosts.includes(k) || !this.emits(comp, [x, y, z])) continue;
+      if (team !== null && team !== undefined && this.teams.get(nk) !== team) continue;
+      return true;
+    }
+    return false;
   }
   poweredAt(x, y, z, team = null) {
     return SIDES.some(([dx, dy, dz]) => this.powers([x + dx, y + dy, z + dz], [x, y, z], team));
@@ -235,6 +291,7 @@ export class SignalSystem {
     const id = this.world.getBlock(comp.x, comp.y, comp.z);
     if (signalInfo(id)) this.write(comp.x, comp.y, comp.z, withSignal(id, value));
     this.neighboursDirty(comp.x, comp.y, comp.z);
+    this.hostsDirty(comp);
   }
   write(x, y, z, id) {
     this.writing = true;

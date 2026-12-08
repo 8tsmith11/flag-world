@@ -25,6 +25,10 @@ import { generateElementalIsland, placeAncientIceMonkey } from './elementalIslan
 import { generateFireTemple, generateDragonArena } from './fireTempleArena.js';
 import { generateAncientArenas } from './ancients.js';
 import { ISLAND_SHAPE as S, BIOME_SETTINGS, ORE_SETTINGS } from './config.js';
+import { pickCore, coreSite, coreRecord } from './cores/index.js';
+import { coreReserveRadius } from './cores/geometry.js';
+import { isNaturalGround } from './cores/util.js';
+import { structureAllowed } from './structures/place.js';
 
 const EDGE_SHELL = 3;
 const KEEP_CLEARANCE = KEEP_REACH + 6;
@@ -42,25 +46,33 @@ const CENTER_TAPER = { power: S.taperPower, curve: S.taperCurve, edge: S.centerR
 const centerTaper = (t) => CENTER_TAPER.edge + (1 - CENTER_TAPER.edge) * (1 - t ** CENTER_TAPER.power) ** CENTER_TAPER.curve;
 const tinyDepth = (radius) => 1.5 + radius * TINY_ROOT_DEPTH;
 
-function islandBounds(kind, radius, surfaceY) {
+// heightRadius: the radius the vertical profile is tuned from (the central
+// island's is smaller than its real radius; see worldSizes.js).
+function islandBounds(kind, radius, surfaceY, heightRadius = radius) {
   if (kind === 'tiny') {
     return { topY: Math.ceil(surfaceY + 3),
       bottomY: Math.floor(surfaceY - 2 - tinyDepth(radius) * 1.35) };
   }
-  return { topY: Math.ceil(surfaceY + (kind === 'center' ? radius *
+  return { topY: Math.ceil(surfaceY + (kind === 'center' ? heightRadius *
       (CENTRAL_TERRAIN.highlandHeight + CENTRAL_TERRAIN.rangeHeight * (1 + CENTRAL_TERRAIN.rangeVariation)
         + CENTRAL_TERRAIN.rollingHeight + CENTRAL_TERRAIN.detailHeight + CENTRAL_TERRAIN.ridgeRoughness)
       + CENTRAL_TERRAIN.boundsMargin : 24)),
-    bottomY: Math.floor(surfaceY - 24 - (12 + radius * 0.28 + (kind === 'center' ? CENTRAL_EXTRA_DEPTH : 0)) * 1.1) };
+    bottomY: Math.floor(surfaceY - 24 - (12 + heightRadius * 0.28 + (kind === 'center' ? CENTRAL_EXTRA_DEPTH : 0)) * 1.1) };
 }
 
 function planIslands(seed, teamCount, config) {
   const rand = mulberry32(seed ^ 0x2c1b3c6d);
   const island = (kind, x, z, radius, surfaceY, extra = {}) =>
     ({ kind, x: Math.round(x), z: Math.round(z), radius, surfaceY,
-      ...islandBounds(kind, radius, surfaceY), ...extra });
-  const center = island('center', 0, 0, config.centralRadius, config.centralSurfaceY);
+      ...islandBounds(kind, radius, surfaceY, extra.heightRadius), ...extra });
+  const center = island('center', 0, 0, config.centralRadius, config.centralSurfaceY,
+    { heightRadius: config.heightRadius ?? config.centralRadius });
   center.regions = centralRegions(seed);
+  // The central core, and how far round it tiny islands keep away (the Great
+  // Tree's canopy reaches past its reserve).
+  center.core = pickCore(seed, config.core);
+  center.coreSite = coreSite(center.core, center, seed);
+  const coreClear = center.core.clearRadius?.(center.coreSite) ?? center.coreSite.reserve + 8;
   const islands = [center];
   const keeps = [];
   const teamDistance = config.centralRadius + config.gap + config.teamRadius;
@@ -151,6 +163,10 @@ function planIslands(seed, teamCount, config) {
             tiny.surfaceY + lowestMainBottom - 30 - tiny.bottomY,
             { tinyGroup: category, stackedOn, stackAbove, stackOffset });
         }
+        if (Math.hypot(tiny.x, tiny.z) < coreClear + tiny.radius) {
+          tinyPlacementStats.rejectedOverlap++;
+          continue;
+        }
         if (keeps.some((keep) => Math.hypot(tiny.x - keep.cx, tiny.z - keep.cz)
           < tiny.radius + KEEP_REACH + config.tinyKeepClearance)) {
           tinyPlacementStats.rejectedKeep++;
@@ -188,6 +204,7 @@ function planIslands(seed, teamCount, config) {
         const surfaceY = Math.round(highestTop + sky.height[0] + skyRand() * (sky.height[1] - sky.height[0]));
         const tiny = island('tiny', Math.cos(angle) * distance, Math.sin(angle) * distance, radius, surfaceY,
           { tinyGroup: 4, stackedOn: null, stackAbove: null, stackOffset: 0 });
+        if (Math.hypot(tiny.x, tiny.z) < coreClear + tiny.radius) continue;
         if (islands.some(other => Math.hypot(tiny.x - other.x, tiny.z - other.z) < tiny.radius + other.radius + config.islandSpacing
           && !(tiny.bottomY >= other.topY + config.verticalClearance || other.bottomY >= tiny.topY + config.verticalClearance))) continue;
         islands.push(tiny);
@@ -252,11 +269,23 @@ function terrainColumn(island, x, z, noise, detail) {
     const region = regionalColumn(island, x, z, wx, wz, height, weights, noise, detail);
     height = region.height; weights = region.weights; lowland=region.lowland;
   }
-  const yTop = Math.round(height);
+  let yTop = Math.round(height);
   const smoothLobe = Math.max(S.lobeFloor, (noise(dx/(island.radius*S.lobeScale)+phase, dz/(island.radius*S.lobeScale)) + 1)/2);
-  const depth = S.rimDepth + (island.radius*S.depthScale + (island.kind==='center'?CENTRAL_EXTRA_DEPTH:0))
+  const depth = S.rimDepth + ((island.heightRadius ?? island.radius)*S.depthScale + (island.kind==='center'?CENTRAL_EXTRA_DEPTH:0))
     * (island.kind==='center'?centerTaper(t):(1-t)**1.4) * (1+S.lobeAmplitude*smoothLobe*(1-t));
-  return { yTop, yBottom: Math.round(island.surfaceY-depth), weights, lowland, edgeDistance: edge-distance };
+  let yBottom = Math.round(island.surfaceY-depth), block = null;
+  const site = island.coreSite;
+  if (site) {
+    // Inside the core's reserve the core reshapes the column (shared/cores).
+    const d = Math.hypot(x + 0.5 - site.x, z + 0.5 - site.z);
+    if (d <= site.reserve) {
+      const shaped = island.core.column(site, x, z, { yTop, yBottom, d });
+      if (!shaped) return null;
+      ({ yTop, yBottom } = shaped);
+      block = shaped.block ?? null;
+    }
+  }
+  return { yTop, yBottom, weights, lowland, edgeDistance: edge-distance, block };
 
 }
 
@@ -334,10 +363,9 @@ function terrainFor(world, island, noise, detail, noise3) {
     if(lowland)lowland[index(x,z)]=column.lowland;
     bottom[index(x, z)] = yBottom;
     world.recordNaturalTerrain(x, z, yBottom, yTop);
-    for (let y = yBottom; y <= yTop; y++) {
-      world.setBlock(x, y, z, y === yTop ? BLOCK.GRASS
-        : y > yTop - dirt ? BLOCK.DIRT : BLOCK.STONE);
-    }
+    const natural = (y) => (y === yTop ? BLOCK.GRASS : y > yTop - dirt ? BLOCK.DIRT : BLOCK.STONE);
+    world.writeColumn(x, z, yBottom, yTop, column.block
+      ? (y) => column.block(y, yTop, yBottom) ?? natural(y) : natural);
   }
   if (island.kind !== 'tiny') {
     for (let z = z0; z < z0 + width; z++) for (let x = x0; x < x0 + width; x++) {
@@ -351,13 +379,17 @@ function terrainFor(world, island, noise, detail, noise3) {
       }
     }
   }
-  return { ...island, x0, z0, width, top, bottom, lowland, getTop, getBottom,
+  const setTop = (x, z, y) => { if (getTop(x, z) !== -32768) top[index(x, z)] = y; };
+  return { ...island, x0, z0, width, top, bottom, lowland, getTop, getBottom, setTop,
     bounds: { x0, z0, x1: x0 + width - 1, z1: z0 + width - 1 } };
 }
 
 // Winding root tunnels with tapering branches and occasional round chambers.
 function carveCaves(world, terrain, rand, noise3, nearKeep, caveArea) {
   const { radius, x: cx, z: cz, getTop, getBottom, bounds } = terrain;
+  // Tunnels stop short of the central core's reserve.
+  const site = terrain.coreSite;
+  const nearCore = (x, z, margin = 0) => !!site && Math.hypot(x - site.x, z - site.z) < site.reserve + margin;
   const inside = (x, y, z, shell = EDGE_SHELL) => {
     if (x < bounds.x0 + shell || z < bounds.z0 + shell
       || x > bounds.x1 - shell || z > bounds.z1 - shell) return false;
@@ -370,7 +402,7 @@ function carveCaves(world, terrain, rand, noise3, nearKeep, caveArea) {
   const ball = (px, py, pz, r, entrance = false) => {
     for (let z = Math.floor(pz - r); z <= Math.ceil(pz + r); z++)
       for (let x = Math.floor(px - r); x <= Math.ceil(px + r); x++) {
-        if (x < bounds.x0 || z < bounds.z0 || x > bounds.x1 || z > bounds.z1 || nearKeep(x, z)) continue;
+        if (x < bounds.x0 || z < bounds.z0 || x > bounds.x1 || z > bounds.z1 || nearKeep(x, z) || nearCore(x, z)) continue;
         for (let y = Math.floor(py - r); y <= Math.ceil(py + r); y++) {
           if ((x - px) ** 2 + (y - py) ** 2 + (z - pz) ** 2 > r * r) continue;
           if (!entrance && !inside(x, y, z)) continue;
@@ -403,6 +435,7 @@ function carveCaves(world, terrain, rand, noise3, nearKeep, caveArea) {
       z += Math.sin(yaw) * 0.9;
       y += Math.sin(pitch) * 0.9;
       if (!inside(Math.floor(x), Math.floor(y), Math.floor(z), 1) && step > (generation === 0 ? 15 : 3)) break;
+      if (nearCore(x, z, rr + 2)) break;
     }
   };
   const count = Math.max(3, Math.round(Math.PI * radius * radius / caveArea));
@@ -420,7 +453,7 @@ function carveCaves(world, terrain, rand, noise3, nearKeep, caveArea) {
       const x = Math.floor(cx + Math.cos(angle) * distance);
       const z = Math.floor(cz + Math.sin(angle) * distance);
       const surface = getTop(x, z);
-      if (surface === -32768 || nearKeep(x, z)) continue;
+      if (surface === -32768 || nearKeep(x, z) || nearCore(x, z, 12)) continue;
       const y = cliff ? Math.round((surface + getBottom(x, z)) / 2) : surface - 1;
       const yaw = angle + Math.PI + (cliff ? 0 : (rand() - 0.5) * 1.6);
       branch({ x, y, z }, yaw, cliff ? -0.12 : -0.55,
@@ -435,6 +468,12 @@ function addPonds(world, terrain, rand, noise, nearKeep, pondArea) {
   const { radius, x: ix, z: iz, getTop } = terrain;
   const tiny = terrain.kind === 'tiny';
   const count = tiny ? 0 : Math.max(4, Math.round(radius * radius / pondArea * 0.7));
+  // The central island's ponds come after its rivers: they keep off the
+  // core's reserve, rivers and their margins, and structures.
+  const blocked = terrain.kind !== 'center' ? () => false : (x, z) =>
+    !structureAllowed(world, { x0: x, x1: x, z0: z, z1: z }, 6)
+    || [[0, 0], [6, 0], [-6, 0], [0, 6], [0, -6]].some(([ox, oz]) => world.riverColumns?.has(`${x + ox},${z + oz}`)
+      || world.terrainExclusions?.has(`${x + ox},${z + oz}`));
   for (let i = 0; i < count; i++) for (let attempt = 0; attempt < 40; attempt++) {
     const angle = rand() * Math.PI * 2, distance = Math.sqrt(rand()) * radius * (tiny ? 0.3 : 0.72);
     const cx = Math.floor(ix + Math.cos(angle) * distance);
@@ -447,7 +486,7 @@ function addPonds(world, terrain, rand, noise, nearKeep, pondArea) {
     let level = Infinity, highest = -Infinity, valid = true;
     for (let dz = -reach; dz <= reach && valid; dz++) for (let dx = -reach; dx <= reach && valid; dx++) {
       const x = cx + dx, z = cz + dz, top = getTop(x, z);
-      if (top === -32768 || world.getBlock(x, top, z) !== BLOCK.GRASS || nearKeep(x, z)) { valid = false; break; }
+      if (top === -32768 || world.getBlock(x, top, z) !== BLOCK.GRASS || nearKeep(x, z) || blocked(x, z)) { valid = false; break; }
       level = Math.min(level, top);
       if (Math.hypot(dx, dz) < r * (1 + 0.15 * noise(x / 4, z / 4))) {
         cells.push({ x, z, top });
@@ -490,18 +529,47 @@ const VOID_HOLE_MAX = 12;
 const SKY_LAYER = { fraction: 0.4, height: [30, 55], salt: 0x5a7c1e3b };
 const HOLE_FILL = new Set([BLOCK.GRASS, BLOCK.DIRT, BLOCK.STONE, BLOCK.SAND, BLOCK.IRON_ORE, BLOCK.COPPER_ORE,
   BLOCK.TIN_ORE, BLOCK.SNOW, BLOCK.ASH, BLOCK.BASALT, BLOCK.PACKED_ICE, BLOCK.ICE, BLOCK.COBBLE, BLOCK.MAGMA]);
+// Lowest solid block's y in a column (at most `top`), skipping empty chunks.
+function lowestSolid(world, x, z, top) {
+  const cx = Math.floor(x / CHUNK_SIZE), cz = Math.floor(z / CHUNK_SIZE);
+  const offset = x % CHUNK_SIZE + CHUNK_SIZE * (z % CHUNK_SIZE);
+  for (let cy = Math.floor(world.minY / CHUNK_SIZE); cy * CHUNK_SIZE <= top; cy++) {
+    const chunk = world.getChunk(cx, cy, cz);
+    if (!chunk) continue;
+    for (let y = Math.max(world.minY, cy * CHUNK_SIZE); y < Math.min(top, (cy + 1) * CHUNK_SIZE); y++)
+      if (isSolid(chunk.blocks[offset + CHUNK_SIZE * CHUNK_SIZE * (y - cy * CHUNK_SIZE)])) return y;
+  }
+  return top;
+}
 function fillVoidHoles(world, islands) {
   const cache = new Map();
+  // Each chunk column's chunks, highest first: column tops never look up
+  // empty sky chunk by chunk.
+  const stacks = new Map();
+  for (const chunk of world.chunks.values()) {
+    const key = chunk.cx + 4096 * chunk.cz;
+    if (!stacks.has(key)) stacks.set(key, []);
+    stacks.get(key).push(chunk);
+  }
+  for (const list of stacks.values()) list.sort((a, b) => b.cy - a.cy);
+  const surfaceY = (x, z) => {
+    const list = stacks.get(Math.floor(x / CHUNK_SIZE) + 4096 * Math.floor(z / CHUNK_SIZE));
+    if (!list) return -Infinity;
+    const offset = x % CHUNK_SIZE + CHUNK_SIZE * (z % CHUNK_SIZE);
+    for (const chunk of list) {
+      const base = chunk.cy * CHUNK_SIZE;
+      for (let ly = Math.min(CHUNK_SIZE - 1, world.sizeY - 1 - base); ly >= 0 && base + ly >= world.minY; ly--)
+        if (isSolid(chunk.blocks[offset + CHUNK_SIZE * CHUNK_SIZE * ly])) return base + ly;
+    }
+    return -Infinity;
+  };
   const solidRange = (x, z) => {
     const k = x + world.sizeX * z;
     if (cache.has(k)) return cache.get(k);
     let range = null;
-    const top = world.getSurfaceY(x, z, isSolid);
-    if (top >= world.minY && isSolid(world.getBlock(x, top, z))) {
-      let bottom = top;
-      for (let y = world.minY; y < top; y++) if (isSolid(world.getBlock(x, y, z))) { bottom = y; break; }
-      range = { top, bottom };
-    }
+    const top = surfaceY(x, z);
+    // The bottom is only needed for walls that fill a hole: found on demand.
+    if (top >= world.minY && isSolid(world.getBlock(x, top, z))) range = { top, get bottom() { return lowestSolid(world, x, z, top); } };
     cache.set(k, range);
     return range;
   };
@@ -534,10 +602,19 @@ function fillVoidHoles(world, islands) {
         for (const [hx, hz] of group) {
           // The solid neighbour nearest this column (any wall of the group).
           const wall = walls.reduce((a, b) => Math.hypot(b.x - hx, b.z - hz) < Math.hypot(a.x - hx, a.z - hz) ? b : a);
-          for (let y = wall.range.bottom; y <= wall.range.top; y++) {
+          const bottom = wall.range.bottom;
+          for (let y = bottom; y <= wall.range.top; y++) {
             const id = world.getBlock(wall.x, y, wall.z);
             if (id === BLOCK.AIR) continue;
             world.setBlock(hx, y, hz, HOLE_FILL.has(id) ? id : BLOCK.STONE);
+            // A fill can create a chunk: keep the column stacks current.
+            const chunk = world.getChunk(Math.floor(hx / CHUNK_SIZE), Math.floor(y / CHUNK_SIZE), Math.floor(hz / CHUNK_SIZE));
+            const stackKey = chunk && chunk.cx + 4096 * chunk.cz;
+            if (chunk && !stacks.get(stackKey)?.includes(chunk)) {
+              if (!stacks.has(stackKey)) stacks.set(stackKey, []);
+              stacks.get(stackKey).push(chunk);
+              stacks.get(stackKey).sort((a, b) => b.cy - a.cy);
+            }
           }
           cache.delete(hx + world.sizeX * hz);
         }
@@ -589,6 +666,8 @@ export function generateIslandWorld(seed, teamCount, config, { createNoise2D, cr
   const origin = width / 2;
   for (const island of islands) { island.x += origin; island.z += origin; }
   for (const keep of keeps) { keep.cx += origin; keep.cz += origin; }
+  const centre = islands[0], site = centre.coreSite, core = centre.core;
+  site.x = centre.x; site.z = centre.z;
   const noise = createNoise2D(mulberry32(seed ^ 0x68e31da4));
   const detail = createNoise2D(mulberry32(seed ^ 0xb742c35e));
   for (const tiny of islands.filter((entry) => entry.kind === 'tiny')) {
@@ -607,13 +686,13 @@ export function generateIslandWorld(seed, teamCount, config, { createNoise2D, cr
   const highestTeamSurface = Math.max(config.centralSurfaceY,
     ...islands.filter((island) => island.kind === 'team').map((island) => island.surfaceY));
   const world = new World(seed, width, width, {
-    sizeY: Math.ceil(Math.max(highest + 20, highestTeamSurface + 121)),
+    sizeY: Math.ceil(Math.max(highest + 20, highestTeamSurface + 121, site.surfaceY + core.heightAbove(site) + 12)),
     minY: Math.floor(lowest - Math.max(VOID_BELOW_LOWEST_ISLAND,
       EEL_BAND.belowIsland + EEL_BAND.aboveVoid + EEL_BAND.minHeight)),
   });
   world.tinyPlacementStats = plan.tinyPlacementStats;
   const centerIsland=islands.find(i=>i.kind==='center');
-  world.reservedZones=[{x:centerIsland.x,z:centerIsland.z,radius:centerIsland.radius*GOBLIN_GEN.reservedFraction}];
+  world.reservedZones=[{x:centerIsland.x,z:centerIsland.z,radius:coreReserveRadius(centerIsland.radius)}];
   world.islands = islands.map(({ x, z, radius, surfaceY, topY, bottomY,
     kind, teamIndex, tinyGroup, stackedOn, stackAbove, content, biomeOverride }) =>
     ({ x, z, radius, surfaceY, topY, bottomY, kind, teamIndex, tinyGroup, stackedOn, stackAbove,
@@ -629,6 +708,12 @@ export function generateIslandWorld(seed, teamCount, config, { createNoise2D, cr
   const central=terrains.find(terrain=>terrain.kind==='center');
   world.centralRegions=central.regions;
   if(central)world.centralTerrain={x0:central.x0,z0:central.z0,width:central.width,top:central.top,lowland:central.lowland};
+  // Structure boxes near the core (filled in later): a core's late pass never
+  // writes into them.
+  const coreCtx = { terrain: central, noise, detail, noise3, setTop: central.setTop,
+    natural: (x, y, z) => isNaturalGround(world.getBlock(x, y, z)) && !coreCtx.boxes?.some((b) =>
+      x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1 && y >= (b.y0 ?? -Infinity) && y <= (b.y1 ?? Infinity)) };
+  core.build(world, site, coreCtx);
   for (const terrain of terrains) {
     let actualTop = -Infinity, actualBottom = Infinity;
     for (let i = 0; i < terrain.top.length; i++) {
@@ -672,24 +757,40 @@ export function generateIslandWorld(seed, teamCount, config, { createNoise2D, cr
   selectWoodedBiomes(world,terrains,noise);
   progress('ores');
   // One pass over the terrain's chunks keeps ore cost linear in world blocks.
+  // Terrains whose bounds overlap a chunk column, tiny islands first (exact
+  // generated columns separate stacked tiny islands from their parent).
+  const ownersByColumn = new Map();
+  const ownersFor = (cx, cz) => {
+    const key = cx + 4096 * cz;
+    let list = ownersByColumn.get(key);
+    if (!list) {
+      const x0 = cx * CHUNK_SIZE, z0 = cz * CHUNK_SIZE, x1 = x0 + CHUNK_SIZE - 1, z1 = z0 + CHUNK_SIZE - 1;
+      const overlaps = (t) => t.bounds.x0 <= x1 && t.bounds.x1 >= x0 && t.bounds.z0 <= z1 && t.bounds.z1 >= z0;
+      list = [...terrains.filter((t) => t.kind === 'tiny' && overlaps(t)), ...terrains.filter((t) => t.kind !== 'tiny' && overlaps(t))];
+      ownersByColumn.set(key, list);
+    }
+    return list;
+  };
+  const S2 = CHUNK_SIZE * CHUNK_SIZE;
   for (const chunk of world.chunks.values()) {
+    const blocks = chunk.blocks;
+    if (!blocks.includes(BLOCK.STONE)) continue;
+    const owners = ownersFor(chunk.cx, chunk.cz);
     for (let ly = 0; ly < CHUNK_SIZE; ly++) for (let lz = 0; lz < CHUNK_SIZE; lz++) for (let lx = 0; lx < CHUNK_SIZE; lx++) {
-      if (chunk.get(lx, ly, lz) !== BLOCK.STONE) continue;
+      const i = lx + CHUNK_SIZE * lz + S2 * ly;
+      if (blocks[i] !== BLOCK.STONE) continue;
       const x = chunk.cx * CHUNK_SIZE + lx, y = chunk.cy * CHUNK_SIZE + ly, z = chunk.cz * CHUNK_SIZE + lz;
-      // Most neighbours share this chunk. Only boundary cells need a world
-      // lookup; exposure and noise-call order stay identical to the old pass.
-      const exposed = (lx + 1 < CHUNK_SIZE ? chunk.get(lx + 1, ly, lz) : world.getBlock(x + 1, y, z)) === BLOCK.AIR
-        || (lx > 0 ? chunk.get(lx - 1, ly, lz) : world.getBlock(x - 1, y, z)) === BLOCK.AIR
-        || (lz + 1 < CHUNK_SIZE ? chunk.get(lx, ly, lz + 1) : world.getBlock(x, y, z + 1)) === BLOCK.AIR
-        || (lz > 0 ? chunk.get(lx, ly, lz - 1) : world.getBlock(x, y, z - 1)) === BLOCK.AIR
-        || (ly > 0 ? chunk.get(lx, ly - 1, lz) : world.getBlock(x, y - 1, z)) === BLOCK.AIR
-        || (ly + 1 < CHUNK_SIZE ? chunk.get(lx, ly + 1, lz) : world.getBlock(x, y + 1, z)) === BLOCK.AIR;
+      // Most neighbours share this chunk. Only boundary cells need a world lookup.
+      const exposed = (lx + 1 < CHUNK_SIZE ? blocks[i + 1] : world.getBlock(x + 1, y, z)) === BLOCK.AIR
+        || (lx > 0 ? blocks[i - 1] : world.getBlock(x - 1, y, z)) === BLOCK.AIR
+        || (lz + 1 < CHUNK_SIZE ? blocks[i + CHUNK_SIZE] : world.getBlock(x, y, z + 1)) === BLOCK.AIR
+        || (lz > 0 ? blocks[i - CHUNK_SIZE] : world.getBlock(x, y, z - 1)) === BLOCK.AIR
+        || (ly > 0 ? blocks[i - S2] : world.getBlock(x, y - 1, z)) === BLOCK.AIR
+        || (ly + 1 < CHUNK_SIZE ? blocks[i + S2] : world.getBlock(x, y + 1, z)) === BLOCK.AIR;
       const threshold = exposed && world.biomeAt(x, z) === 'mountains'
         ? BIOME_SETTINGS.mountainOreThreshold : exposed ? 0.69 : 0.83;
       if (noise3(x / 5 + 2000, y / 5, z / 5 + 2000) > threshold) {
-        // Exact generated columns separate stacked tiny islands from their parent.
-        const owner = terrains.find(t => t.kind === 'tiny' && y >= t.getBottom(x, z) && y <= t.getTop(x, z))
-          ?? terrains.find(t => t.kind !== 'tiny' && y >= t.getBottom(x, z) && y <= t.getTop(x, z));
+        const owner = owners.find(t => y >= t.getBottom(x, z) && y <= t.getTop(x, z));
         if (!owner) continue;
         const weights = ORE_SETTINGS[owner.kind === 'center' ? 'center' : owner.kind === 'tiny' ? 'tiny' : 'team'];
         let h=Math.imul(x,73856093)^Math.imul(y,19349663)^Math.imul(z,83492791)^world.seed;
@@ -719,6 +820,7 @@ export function generateIslandWorld(seed, teamCount, config, { createNoise2D, cr
     addPonds(world, terrain, rand, noise, nearKeep, config.pondArea);
   }
   generateRivers(world, central, seed, config.rivers, noise);
+  addPonds(world, central, mulberry32(seed ^ 0x4d2a91f3), noise, nearKeep, config.centralPondArea ?? config.pondArea);
   // Required civilization gets its site before optional scattered structures.
   progress('village');
   generateGoblinVillage(world, central, progress);
@@ -754,6 +856,15 @@ export function generateIslandWorld(seed, teamCount, config, { createNoise2D, cr
   world.naturalLog = world.goblinPlan.natural;
   recomputeOutskirts(world);
   delete world.naturalLog;
+  progress('core');
+  {
+    const reach = (core.clearRadius?.(site) ?? site.reserve) + 30;
+    coreCtx.boxes = [...world.structures.filter((s) => s.box && s.kind !== 'tree').map((s) => s.box),
+      ...world.keeps.map((k) => ({ x0: k.cx - KEEP_REACH, x1: k.cx + KEEP_REACH, z0: k.cz - KEEP_REACH, z1: k.cz + KEEP_REACH }))]
+      .filter((b) => Math.max(b.x0 - site.x, 0, site.x - b.x1) ** 2 + Math.max(b.z0 - site.z, 0, site.z - b.z1) ** 2 < reach * reach);
+    core.decorate(world, site, coreCtx);
+  }
+  world.core = coreRecord(site);
   generateDragonArena(world);
   generateAncientArenas(world);
   // The goblins build their village during the match: keep the full plan as

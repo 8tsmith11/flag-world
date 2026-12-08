@@ -12,7 +12,7 @@ const messages = new Map();
 for (const [id, team] of [[1,0],[2,0],[3,1]]) {
   const received=[];
   messages.set(id,received);
-  const socket={readyState:1,send:data=>received.push(JSON.parse(data))};
+  const socket={readyState:1,send:data=>{if(typeof data==="string")received.push(JSON.parse(data));}};
   game.members.set(id,{id,name:`Recipe ${id}`,team,color:TEAMS[team].color,ready:true,
     session:{socket,creative:false,localHost:true}});
 }

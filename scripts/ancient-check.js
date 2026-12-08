@@ -22,7 +22,7 @@ import { BLOCK, isSolid } from '../shared/blocks.js';
 const game = new Game(); game.save = () => null; // no save files from checks
 game.worldSize = 'small'; game.hostId = 1; game.nextId = 3;
 const sent = new Map();
-const socketFor = (id) => ({ readyState: 1, send: (data) => { const msg = JSON.parse(data); (sent.get(id) ?? sent.set(id, []).get(id)).push(msg); } });
+const socketFor = (id) => ({ readyState: 1, send: (data) => { if (typeof data !== 'string') return; const msg = JSON.parse(data); (sent.get(id) ?? sent.set(id, []).get(id)).push(msg); } });
 const sessions = new Map();
 for (let i = 1; i <= 2; i++) {
   const session = { socket: socketFor(i), creative: false, localHost: true };

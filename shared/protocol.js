@@ -26,7 +26,12 @@ export const C2S = {
   MACHINE_ACTION: 'machineAction', // {action,value?}: controls of the machine screen you have open (drawbridge)
   FISHING_BAIT: 'fishingBait', // {item}: the bait your fishing rods use
   ANCIENT_ACTION: 'ancientAction', // {id,action,...}: accept a duel; a claimed Ancient's mode, points, block toggle, raid, close
+  CHUNK_REQUEST: 'chunkRequest', // {columns:[cx,cz,...]}: send these chunk columns (binary COLUMNS frame)
 };
+
+// Binary server -> client frames (world streaming): the first byte is the
+// kind, formats in shared/worldStream.js.
+export { FRAME } from './worldStream.js';
 
 // Server -> client
 export const S2C = {

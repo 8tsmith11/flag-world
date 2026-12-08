@@ -107,11 +107,13 @@ export function surfaceVolumes(plan, columns) {
   const pieces = [...plan.surface.pieces, ...plan.surface.gatehouses, ...(plan.surface.guardRooms ?? [])];
   const contained = pieces.filter(p => columns.has(cellKey(p.position?.x ?? p.x, p.position?.z ?? p.z)));
   const highest = Math.max(-Infinity, ...contained.map(p => p.box.y1));
+  // First road per column (the order find() would see).
+  const roads = new Map();
+  for (const r of plan.surface.roads) { const k = cellKey(r.x, r.z); if (!roads.has(k)) roads.set(k, r); }
   return [...columns].flatMap(k => {
     const c = plan.buildability.cells.get(k); if (!c) return [];
-    const roofs = pieces.filter(p => c.x >= p.box.x0 && c.x <= p.box.x1 && c.z >= p.box.z0 && c.z <= p.box.z1);
-    const ground = plan.surface.roads.find(r => r.x === c.x && r.z === c.z)?.y
-      ?? roofs[0]?.padHeight ?? c.ground;
+    const ground = roads.get(k)?.y
+      ?? pieces.find(p => c.x >= p.box.x0 && c.x <= p.box.x1 && c.z >= p.box.z0 && c.z <= p.box.z1)?.padHeight ?? c.ground;
     return [{ x0: c.x, x1: c.x, z0: c.z, z1: c.z, y0: ground - C.surfaceDepth,
       y1: Math.max(ground, highest) + C.structureHeadroom }];
   });
@@ -148,8 +150,15 @@ function regions(graph, gates, kind, plan) {
     const id = `${kind === 'surface' ? 'S' : 'U'}${index + 1}`;
     const keys = new Set(nodes.map(n => n.key));
     const cols = new Set(nodes.map(n => cellKey(n.x, n.z)));
+    // Nodes grouped by column, in node order.
+    const byColumn = new Map();
+    if (kind !== 'surface') for (const n of nodes) {
+      const k = cellKey(n.x, n.z);
+      if (!byColumn.has(k)) byColumn.set(k, []);
+      byColumn.get(k).push(n);
+    }
     const volumes = kind === 'surface' ? surfaceVolumes(plan, cols) : [...cols].map(k => {
-      const inColumn = nodes.filter(n => cellKey(n.x, n.z) === k), p = inColumn[0];
+      const inColumn = byColumn.get(k), p = inColumn[0];
       const rooms = plan.fortress.pieces.filter(room => p.x >= room.box.x0 && p.x <= room.box.x1 && p.z >= room.box.z0 && p.z <= room.box.z1
         && inColumn.some(n => n.y >= room.box.y0 && n.y <= room.box.y1));
       return { x0: p.x, x1: p.x, z0: p.z, z1: p.z, y0: Math.min(...inColumn.map(n => n.y)) - 1,

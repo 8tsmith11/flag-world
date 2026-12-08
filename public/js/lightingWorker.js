@@ -18,10 +18,16 @@ self.onmessage=({data})=>{
         if(lighting.buffers.has(k))continue;
         buffers.push(lighting.load(cx+dx,cy+dy,cz+dz));
       }
-      send('load',buffers,{chunks:data.chunks});
+      send('load',buffers,{chunks:data.chunks,seq:data.seq});
+    } else if(data.type==='column') {
+      lighting.setColumn(data.cx,data.cz,data.chunks.map(({cy,blocks})=>Object.assign(new Chunk(data.cx,cy,data.cz),{blocks})));
+    } else if(data.type==='dropColumn') {
+      lighting.dropColumn(data.cx,data.cz);
+    } else if(data.type==='unload') {
+      for(const key of data.keys)lighting.buffers.delete(key);
     } else if(data.type==='edit') {
       const buffers=lighting.editMany(data.edits);
-      send('edit',buffers,{dirty:[...lighting.lastDirty]});
+      send('edit',buffers,{dirty:[...lighting.lastDirty],seq:data.seq});
     }
   } catch(error) { self.postMessage({type:'error',message:error.message}); }
 };

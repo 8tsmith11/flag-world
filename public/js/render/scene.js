@@ -38,13 +38,15 @@ export function createScene(viewDistance) {
   return { renderer, scene, camera, ambient, sun };
 }
 
-// Fog fully hides things at the view distance, where chunks stop being meshed
-// (or a little sooner: `scale` < 1 pulls it in, as at night).
-export function setViewDistance(scene, camera, distance, scale = 1) {
+// Fog fully hides things at the view distance, where chunks stop being meshed,
+// or at the far-terrain (LOD) distance when that reaches further (or a little
+// sooner: `scale` < 1 pulls it in, as at night).
+export function setViewDistance(scene, camera, distance, scale = 1, lodDistance = 0) {
+  const far = Math.max(distance, lodDistance);
   scene.fog.near = distance * FOG_START * scale;
-  scene.fog.far = distance * scale;
-  if (camera.far !== distance + 64) {
-    camera.far = distance + 64;
+  scene.fog.far = far * scale;
+  if (camera.far !== far + 64) {
+    camera.far = far + 64;
     camera.updateProjectionMatrix();
   }
 }

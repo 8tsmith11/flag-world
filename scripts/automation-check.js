@@ -78,6 +78,45 @@ const clearArea = (x0, z0, x1, z1) => { for (let x = x0; x <= x1; x++) for (let 
   clearArea(1, 1, 42, 1);
 }
 
+// ---- Powered blocks: a lever on a block powers what touches the block ----
+{
+  // A lever on the west face of a stone block; wire on its east side to a lamp.
+  const wall = P(5, 7), lever = P(4, 7), lamp = P(9, 7);
+  set(wall, BLOCK.STONE); set(lever, signalBlock('lever', false, 1));
+  for (let x = 6; x < 9; x++) set(P(x, 7), BLOCK.SIGNAL_WIRE);
+  set(lamp, BLOCK.LAMP);
+  run(2);
+  assert.ok(!on(lamp), 'the lamp lit with the lever off');
+  use(lever); run(1);
+  assert.ok(on(lamp) && on(P(6, 7)), 'a lever on a block did not power wire touching the block');
+  use(lever); run(1);
+  assert.ok(!on(lamp) && !on(P(6, 7)), 'the wire stayed on with the lever off');
+  // Glass doesn't carry power.
+  set(P(5, 9), BLOCK.GLASS); set(P(4, 9), signalBlock('lever', false, 1)); set(P(6, 9), BLOCK.SIGNAL_WIRE); set(P(7, 9), BLOCK.LAMP);
+  run(1); use(P(4, 9)); run(2);
+  assert.ok(!on(P(7, 9)), 'a lever on glass powered wire behind it');
+  // One block never powers the next.
+  set(P(5, 11), BLOCK.STONE); set(P(6, 11), BLOCK.STONE); set(P(4, 11), signalBlock('lever', false, 1));
+  set(P(7, 11), BLOCK.SIGNAL_WIRE); set(P(8, 11), BLOCK.LAMP);
+  run(1); use(P(4, 11)); run(2);
+  assert.ok(!on(P(8, 11)), 'power passed from one block to the next');
+  // A door beside a powered block opens.
+  set(P(5, 13), BLOCK.STONE); set(P(4, 13), signalBlock('lever', false, 1));
+  set(P(5, 14), doorBlock(0, false, false)); set(P(5, 14, 2), doorBlock(0, false, true));
+  run(2); use(P(4, 13)); run(2);
+  assert.ok(doorState(get(P(5, 14))).open, 'a door beside a powered block did not open');
+  // A lit gate's top powers the block above it, and that block the wire on it.
+  const gate = P(12, 7), above = P(12, 7, 2), gateLamp = P(14, 7, 2);
+  set(gate, signalBlock('or', false)); set(P(11, 7), signalBlock('lever', false));
+  set(above, BLOCK.STONE); set(P(13, 7, 2), BLOCK.SIGNAL_WIRE); set(gateLamp, BLOCK.LAMP);
+  run(2); use(P(11, 7)); run(3);
+  assert.ok(on(gate) && on(gateLamp), 'a gate did not power wire through the block above it');
+  // Taking the block away cuts it.
+  set(above, BLOCK.AIR); run(1);
+  assert.ok(!on(gateLamp) && !on(P(13, 7, 2)), 'the wire stayed on with the powered block gone');
+  clearArea(4, 7, 14, 14);
+}
+
 // ---- Reactors: doors (both halves, never closing on someone), barrels ----
 {
   const lever = P(1, 4), door = P(3, 4);
@@ -480,7 +519,7 @@ let custom;
   assert.ok(fs.existsSync(SAVE_DIR));
 }
 
-console.log('OK: wire (length, same tick, cuts, no relays), doors (both halves, doorway, reinforced teams), TNT, gates (AND, OR, XOR, NOT, '
+console.log('OK: wire (length, same tick, cuts, no relays), powered blocks (lever on a wall, no glass, no chaining, doors, gate output), doors (both halves, doorway, reinforced teams), TNT, gates (AND, OR, XOR, NOT, '
   + 'one tick late, delay, latch, looped NOT), button, pressure plate, day sensor, clock, Steam Assembler (chests, output side, steam, no signals), '
   + 'Monkey Signal (sitting at home, guards still defend), Operator (lever, door, harvest to deposit, whitelist, lighter, buckets), calves, '
   + 'Rancher (breeds to size, culls the oldest, spares calves), blueprints (saving, cost, chests, turning, library), Builder (materials, '

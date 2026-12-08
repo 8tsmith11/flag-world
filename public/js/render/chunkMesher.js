@@ -1,5 +1,5 @@
 import { plantUV } from './plantAtlas.js';
-import { atlasUV } from '/shared/blockTextures.js';
+import { atlasUV, TILE_OF } from '/shared/blockTextures.js';
 // Builds vertex buffers for one chunk, emitting only faces that border a
 // transparent block of a different type. Opaque and transparent (water) blocks
 // go into separate buffers so they can use different materials.
@@ -10,10 +10,12 @@ import { BLOCK, getBlockDef, LADDER_DEPTH, ladderFacing, doorState, blockBase, i
 import { PUMP_PARTS, BOILER_PARTS, CRUSHER_PARTS, pipeParts, tankFrameParts } from '/shared/fluidModels.js';
 import { FLUID_FACES } from '/shared/fluidFaces.js';
 import { ANVIL_PARTS } from './anvilParts.js';
+import { WORKBENCH_PARTS, FURNACE_PARTS, CHEST_PARTS } from './blockParts.js';
 import { DEFENSE_SHAPES } from './defenseParts.js';
 import { automationParts } from './signalParts.js';
 
 // Workers load Three from its vendor URL; pages use the import map.
+
 // Both construct the same mesher, including colors, shapes and illumination.
 export function createChunkMesher(THREE) {
   // Corner offsets are wound counter-clockwise when viewed from outside.
@@ -61,6 +63,9 @@ export function createChunkMesher(THREE) {
   }
 
   const WHITE = new THREE.Color(1, 1, 1);
+  // Water surface darkening by depth below: none above `start` blocks, down
+  // to (1 - darkest) at `full` blocks or more.
+  const WATER_DEPTH = { start: 4, full: 48, darkest: 0.78 };
 
   // Small deterministic per-block brightness jitter so flat colors read as texture.
   function jitter(x, y, z) {
@@ -266,7 +271,9 @@ export function createChunkMesher(THREE) {
   }
 
   // A box from (x0, y0, z0) to (x1, y1, z1) in block-local units, all six faces.
-  function pushBox(buf, [x0, y0, z0, x1, y1, z1], x, y, z, color, light, tile = null, hiddenFaces = 0) {
+  // flipFaces: faces (bits, FACES order) whose tile runs the other way across,
+  // so text on them reads left to right from outside.
+  function pushBox(buf, [x0, y0, z0, x1, y1, z1], x, y, z, color, light, tile = null, hiddenFaces = 0, flipFaces = 0) {
     const opaque=lightingBlock(x,y,z).lightOpaque;
     for (let fi=0;fi<FACES.length;fi++) {
       if(hiddenFaces&(1<<fi))continue;
@@ -278,7 +285,8 @@ export function createChunkMesher(THREE) {
         buf.normals.push(face.dir[0], face.dir[1], face.dir[2]);
         buf.colors.push(color.r * face.shade * light, color.g * face.shade * light, color.b * face.shade * light);
         buf.lights.push(...values);
-        const u=face.dir[0]?cz:cx,v=face.dir[1]?cz:cy;buf.uvs.push(...(tile?atlasUV(tile,u,v):[u,v]));
+        let u=face.dir[0]?cz:cx;const v=face.dir[1]?cz:cy;if(flipFaces&(1<<fi))u=1-u;
+        buf.uvs.push(...(tile?atlasUV(tile,u,v):[u,v]));
       }
       buf.indices.push(base, base + 1, base + 2, base + 2, base + 1, base + 3);
     }
@@ -294,6 +302,9 @@ export function createChunkMesher(THREE) {
     const [ax, az] = turn([x0, z0]), [bx, bz] = turn([x1, z1]);
     return [Math.min(ax, bx), y0, Math.min(az, bz), Math.max(ax, bx), y1, Math.max(az, bz)];
   }
+
+  // Faces where u = x or z runs right to left seen from outside (+X, -Z).
+  const LABEL_FLIP = (1 << 1) | (1 << 4);
 
   // Shaped blocks are lists of boxes in block-local units, laid out facing
   // north (front toward -Z) and turned to the block's facing. Each box has an
@@ -330,33 +341,6 @@ export function createChunkMesher(THREE) {
     return { box, color };
   }
 
-  // Workbench: a light plank top with a 3x3 grid scored in it, on a darker,
-  // slightly inset body.
-  const WORKBENCH = [
-    { box: [0, 0.8, 0, 1, 1, 1], color: 0xc49a63 },
-    { box: [0.06, 0, 0.06, 0.94, 0.8, 0.94], color: 0x7d5230 },
-    ...[1 / 3, 2 / 3].flatMap((t) => [
-      { box: [t - 0.015, 1, 0.05, t + 0.015, 1.01, 0.95], color: 0x5a3a1e },
-      { box: [0.05, 1, t - 0.015, 0.95, 1.01, t + 0.015], color: 0x5a3a1e },
-    ]),
-  ];
-
-  // Furnace: a stone block with a dark mouth under a lighter lintel on the
-  // front, and a vent on top.
-  const FURNACE = [
-    { box: [0, 0, 0, 1, 1, 1] },
-    { box: [0.25, 0.12, -0.01, 0.75, 0.5, 0.02], color: 0x1c1b1b },
-    { box: [0.2, 0.5, -0.015, 0.8, 0.58, 0.02], color: 0x9c9ca2 },
-    { box: [0.35, 1, 0.35, 0.65, 1.01, 0.65], color: 0x2a2a2a },
-  ];
-  // Chest: a wooden box a little smaller than its cell, a dark band where the
-  // lid meets the base, and a gold latch on the front.
-  const CHEST = [
-    { box: [0.0625, 0, 0.0625, 0.9375, 0.875, 0.9375] },
-    { box: [0.05, 0.56, 0.05, 0.95, 0.62, 0.95], color: 0x5e3d18 },
-    { box: [0.44, 0.44, 0.03, 0.56, 0.66, 0.07], color: 0xd4af37 },
-  ];
-
   const SAPLING = [
     { box: [0.46, 0, 0.46, 0.54, 0.4, 0.54], color: 0x71512c },
     { box: [0.22, 0.24, 0.43, 0.78, 0.48, 0.57], color: 0x55a94c },
@@ -375,9 +359,9 @@ export function createChunkMesher(THREE) {
 
   const MUSHROOM = [{ box: [0.4, 0, 0.4, 0.6, 0.4, 0.6], color: 0xc8bb92 },
     { box: [0.15, 0.35, 0.15, 0.85, 0.55, 0.85], color: 0x9f705c }];
-  const SHAPES = { mushroom: MUSHROOM, workbench: WORKBENCH, furnace: FURNACE,
+  const SHAPES = { mushroom: MUSHROOM, workbench: WORKBENCH_PARTS, furnace: FURNACE_PARTS,
     fluidPump:PUMP_PARTS, boiler:BOILER_PARTS, crusher:CRUSHER_PARTS,
-    chest: CHEST, sapling: SAPLING, rope: ROPE, anvil: ANVIL, ...DEFENSE_SHAPES };
+    chest: CHEST_PARTS, sapling: SAPLING, rope: ROPE, anvil: ANVIL, ...DEFENSE_SHAPES };
 
   // [{ box, color }] for a shaped block, turned to its facing.
   function shapeBoxes(id, def, x, y, z) {
@@ -468,7 +452,7 @@ export function createChunkMesher(THREE) {
     const opaque = createBuffers();
     const transparent = createBuffers(), glass = createBuffers(), lava = createBuffers();
     // Every atlas tile shares one buffer and one draw call per chunk.
-    const textured = createBuffers(), glow = createBuffers(), plants=createBuffers(true);
+    const textured = createBuffers(), glow = createBuffers(), plants=createBuffers(true), frosted = createBuffers();
     const ore = textured, bricks = textured, goblinBricks = textured,
       mossyBricks = textured, crackedBricks = textured, planks = textured,
       woodSides = textured, woodEnds = textured;
@@ -498,6 +482,12 @@ export function createChunkMesher(THREE) {
           }
           if (def.shape) {
             for (const part of shapeBoxes(id, def, x, y, z)) {
+              // A label (a gate's name): its tile on the outward face only.
+              if (part.tile) {
+                const fi = FACES.findIndex((f) => f.dir.every((d, i) => d === part.side[i]));
+                pushBox(textured, part.box, x, y, z, WHITE, j, part.tile, 63 & ~(1 << fi), LABEL_FLIP);
+                continue;
+              }
               pushBox(def.shape === 'torch' ? planks : opaque, part.box, x, y, z,
                 part.color === undefined ? (def.shape === 'torch' ? WHITE : color) : hexColor(part.color),
                 j, def.shape === 'torch' ? 'torch' : null, part.hiddenFaces ?? 0);
@@ -521,8 +511,16 @@ export function createChunkMesher(THREE) {
               waterCornerHeight(world, x, y, z, 0, 1, molten),
               waterCornerHeight(world, x, y, z, 1, 1, molten),
             ];
+            // Deep water looks darker from above: the surface darkens with the
+            // depth of water under it (shallow ponds and rivers are unchanged).
+            let depthShade = 1;
+            if (!molten && visibleFaces.some(face => face.dir[1] === 1)) {
+              let depth = 0;
+              while (depth < WATER_DEPTH.full && isWater(world.getBlock(x, y - depth - 1, z))) depth++;
+              depthShade = 1 - WATER_DEPTH.darkest * Math.max(0, (depth - WATER_DEPTH.start) / (WATER_DEPTH.full - WATER_DEPTH.start));
+            }
             for (const face of visibleFaces) pushWaterFace(molten?lava:buf, face, x, y, z,
-              molten?WHITE:color, molten?1:face.shade*j, heights, molten);
+              molten?WHITE:color, molten?1:face.shade*j*(face.dir[1] === 1 ? depthShade : 1), heights, molten);
             continue;
           }
 
@@ -584,6 +582,20 @@ export function createChunkMesher(THREE) {
             continue;
           }
 
+          // Natural ground and the lamp: atlas tiles (grass uses its grass
+          // texture on every face, sides and bottom included).
+          const groundTile = def.signal === 'lamp' ? (def.powered ? 'lampLit' : 'lamp') : TILE_OF[id];
+          if (groundTile) {
+            // Ice is see-through: its own textured, transparent buffer.
+            const target = id === BLOCK.ICE ? frosted : textured;
+            for (const face of FACES) {
+              const n = meshBlock(x + face.dir[0], y + face.dir[1], z + face.dir[2]);
+              if (n === id || !getBlockDef(n).transparent) continue;
+              pushFace(target, face, x, y, z, WHITE, face.shade * j, groundTile);
+            }
+            continue;
+          }
+
           for (const face of FACES) {
             const n = meshBlock(x + face.dir[0], y + face.dir[1], z + face.dir[2]);
             if (n === id || !getBlockDef(n).transparent) continue;
@@ -594,7 +606,7 @@ export function createChunkMesher(THREE) {
     }
 
     return { opaque: toGeometry(opaque), transparent: toGeometry(transparent), glass: toGeometry(glass), lava: toGeometry(lava),
-      textured: toGeometry(textured), glow: toGeometry(glow), plants: toGeometry(plants) };
+      textured: toGeometry(textured), glow: toGeometry(glow), plants: toGeometry(plants), frosted: toGeometry(frosted) };
   }
 
   return meshChunk;

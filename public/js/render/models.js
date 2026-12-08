@@ -1,6 +1,7 @@
 import { ANVIL_PARTS } from './anvilParts.js';
 import { DEFENSE_SHAPES } from './defenseParts.js';
 import { automationParts } from './signalParts.js';
+import { BLOCK_PARTS } from './blockParts.js';
 import { mergeStaticMeshes } from './mergeStaticMeshes.js';
 // 3D models shared by the world, the first-person view and the inventory
 // preview: the player (body, head with a face, one arm with a fist that holds
@@ -12,6 +13,8 @@ import { getItemDef } from '/shared/items.js';
 import { BLOCK, getBlockDef, blockBase } from '/shared/blocks.js';
 import { PUMP_PARTS, BOILER_PARTS, CRUSHER_PARTS, pipeParts, tankFrameParts } from '/shared/fluidModels.js';
 import { ITEM } from '/shared/itemIds.js';
+import { blockFaceTiles } from '/shared/blockTextures.js';
+import { tileTexture } from './blockTiles.js';
 
 const plantItemTextures=new Map();
 const BODY_RADIUS = 0.26;
@@ -806,17 +809,87 @@ function createFlatItem(kind, color, size) {
 
 // Model for an item id: tools by shape, ladders and doors as flat pieces,
 // blocks as a small cube of the block's color.
+// Frees an object's geometry and materials, except shared ones (block tiles)
+// and arrays of them.
+// An arrow turret's head (it sits on top of the turret block): a neck, and a
+// crossbow housing on 'yawPivot' whose 'head' pitches. Faces -Z at yaw 0.
+export function createTurretModel({ iron = lambert(0x9da1a7), dark = lambert(0x42464b), wood = lambert(0x76583a) } = {}) {
+  const root = new THREE.Group();
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.17, 0.4, 8), iron);
+  neck.position.y = 0.2;
+  root.add(neck);
+  const yawPivot = new THREE.Group();
+  yawPivot.position.y = 0.48;
+  const head = new THREE.Group();
+  const housing = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.25, 0.55), dark);
+  housing.position.z = -0.1;
+  head.add(housing);
+  const barrel = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.65), wood);
+  barrel.position.z = -0.43;
+  head.add(barrel);
+  for (const side of [-1, 1]) {
+    const limb = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.65), iron);
+    limb.position.set(side * 0.27, 0, -0.36);
+    limb.rotation.y = side * 0.28;
+    head.add(limb);
+  }
+  yawPivot.add(head);
+  root.add(yawPivot);
+  root.userData.yawPivot = yawPivot;
+  root.userData.head = head;
+  return root;
+}
+
+// Box parts of a shaped block's item model ([{ box, color, tile?, side? }],
+// unit cell, front toward -Z), or null. Wire and pipe join on all six sides.
+function blockItemParts(id) {
+  const base = blockBase(id).base ?? id, shape = getBlockDef(id).shape;
+  if (base === BLOCK.BRONZE_PIPE) return pipeParts(() => true);
+  if (base === BLOCK.FLUID_TANK) return tankFrameParts();
+  if (base === BLOCK.FLUID_PUMP) return PUMP_PARTS;
+  if (base === BLOCK.BOILER) return BOILER_PARTS;
+  if (base === BLOCK.CRUSHER) return CRUSHER_PARTS;
+  return DEFENSE_SHAPES[shape] ?? BLOCK_PARTS[shape] ?? automationParts(id, () => BLOCK.STONE);
+}
+// BoxGeometry material slot of the face toward side (+x, -x, +y, -y, +z, -z).
+const sideSlot = ([dx, dy, dz]) => dx > 0 ? 0 : dx < 0 ? 1 : dy > 0 ? 2 : dy < 0 ? 3 : dz > 0 ? 4 : 5;
+
+export function disposeModel(object) {
+  object.traverse((o) => {
+    o.geometry?.dispose();
+    for (const m of [].concat(o.material ?? [])) if (!m.userData?.shared) m.dispose();
+  });
+}
+
+// Lambert materials of block texture tiles, shared by every item model.
+const tileMaterials = new Map();
+function blockTileMaterial(name, seeThrough = false) {
+  const key = name + (seeThrough ? ':clear' : '');
+  let material = tileMaterials.get(key);
+  if (!material) {
+    material = new THREE.MeshLambertMaterial({ map: tileTexture(name) });
+    material.userData.shared = true;
+    if (seeThrough) Object.assign(material, { transparent: true, opacity: 0.8, depthWrite: false });
+    tileMaterials.set(key, material);
+  }
+  return material;
+}
+
 export function createItemModel(item, blockSize = 0.25) {
   const def = getItemDef(item);
   const block=def.block===null?null:blockBase(def.block).base;
-  const fluidParts=block===BLOCK.BRONZE_PIPE?pipeParts():block===BLOCK.FLUID_TANK?tankFrameParts()
-    :block===BLOCK.FLUID_PUMP?PUMP_PARTS:block===BLOCK.BOILER?BOILER_PARTS
-      :block===BLOCK.CRUSHER?CRUSHER_PARTS:block!==null?DEFENSE_SHAPES[getBlockDef(block).shape]??automationParts(def.block):null;
-  if(fluidParts) {
+  const parts=block===null?null:blockItemParts(def.block);
+  if(parts) {
+    // Turned half way round, so the front faces the viewer (+Z).
     const group=new THREE.Group();
-    for(const {box,color} of fluidParts) {
-      const [x0,y0,z0,x1,y1,z1]=box;
-      const mesh=new THREE.Mesh(new THREE.BoxGeometry((x1-x0)*blockSize,(y1-y0)*blockSize,(z1-z0)*blockSize),lambert(color));
+    for(const {box,color,tile,side} of parts) {
+      const [x0,y0,z0,x1,y1,z1]=[1-box[3],box[1],1-box[5],1-box[0],box[4],1-box[2]];
+      let material=lambert(color??def.color);
+      if(tile) {
+        material=Array(6).fill(material);
+        material[sideSlot([-side[0],side[1],-side[2]])]=blockTileMaterial(tile);
+      }
+      const mesh=new THREE.Mesh(new THREE.BoxGeometry((x1-x0)*blockSize,(y1-y0)*blockSize,(z1-z0)*blockSize),material);
       mesh.position.set((x0+x1-1)*blockSize/2,(y0+y1)*blockSize/2,(z0+z1-1)*blockSize/2);
       group.add(mesh);
     }
@@ -955,12 +1028,27 @@ export function createItemModel(item, blockSize = 0.25) {
     const pile=new THREE.Mesh(new THREE.ConeGeometry(blockSize*0.42,blockSize*0.35,8),lambert(def.color));
     pile.position.y=blockSize*0.18;group.add(pile);return group;
   }
-  const material = lambert(def.color);
-  if (item === BLOCK.GLASS) { material.transparent = true; material.opacity = GLASS_SETTINGS.opacity; material.depthWrite = false; }
+  let material = lambert(def.color);
+  // Held and pictured glass is a little less clear than placed glass, so the
+  // pane still shows against an empty background.
+  if (item === BLOCK.GLASS) Object.assign(material, { transparent: true, opacity: 0.38, depthWrite: false });
+  // Textured blocks wear the same tiles as in the world (+x, -x, +y, -y, +z, -z).
+  const tiles = def.block !== null ? blockFaceTiles(def.block) : null;
+  if (tiles) {
+    const face = (name) => blockTileMaterial(name, def.block === BLOCK.ICE);
+    material = [face(tiles.side), face(tiles.side), face(tiles.top), face(tiles.bottom), face(tiles.side), face(tiles.side)];
+  }
   const cube = new THREE.Mesh(new THREE.BoxGeometry(blockSize, blockSize, blockSize), material);
   cube.position.y = blockSize / 2;
   const group = new THREE.Group();
   group.add(cube);
+  if (item === BLOCK.ARROW_TURRET) {
+    // The block with its head on top, aimed out to the picture's left.
+    const head = createTurretModel();
+    head.scale.setScalar(blockSize); head.position.y = blockSize;
+    head.userData.yawPivot.rotation.y = 2.6;
+    group.add(head);
+  }
   if (item === BLOCK.GLASS) {
     const w=blockSize*GLASS_SETTINGS.edgeWidth,edge=lambert(0xf4fbff);
     for(const a of [-1,1])for(const b of [-1,1]) {
@@ -971,6 +1059,16 @@ export function createItemModel(item, blockSize = 0.25) {
       ]) {
         const bar=new THREE.Mesh(new THREE.BoxGeometry(sx,sy,sz),edge);
         bar.position.set(px,py,pz);group.add(bar);
+      }
+    }
+    // Two diagonal glints on each side.
+    const glint=new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:0.7,depthWrite:false});
+    for(let i=0;i<4;i++) {
+      const face=new THREE.Group();face.rotation.y=i*Math.PI/2;face.position.y=blockSize/2;group.add(face);
+      for(const [length,offset] of [[0.5,-0.12],[0.24,0.2]]) {
+        const streak=new THREE.Mesh(new THREE.PlaneGeometry(blockSize*length,blockSize*0.07),glint);
+        streak.rotation.z=Math.PI/4;streak.position.set(offset*blockSize,offset*blockSize,blockSize*0.502);
+        face.add(streak);
       }
     }
   }
@@ -998,7 +1096,7 @@ export function setHandItem(hand, item) {
   hand.userData.item = item;
   for (const child of [...hand.children]) {
     hand.remove(child);
-    child.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
+    disposeModel(child);
   }
   if (item === null) return;
   const model = createItemModel(item, 0.2);
@@ -1033,7 +1131,20 @@ export function setHandItem(hand, item) {
     model.position.set(-(bounds.min.x + bounds.max.x) / 2, -(bounds.min.y + bounds.max.y) / 2,
       -FIST_SIZE / 2 - 0.01 - bounds.max.z);
   }
-  else model.position.set(0, -0.1, -0.05); // a block: the cube hides the fist
+  else if (hand.userData.firstPerson) {
+    // A block in the raised first-person arm, whose hand +Y points back at
+    // the camera (the arm comes from there) and -Z up the screen: tipped a
+    // quarter turn so its top is up and its front (+Z in item models) faces
+    // you, resting on top of the fist so the arm doesn't cover the front.
+    model.rotation.x = -Math.PI / 2;
+    model.position.set(0, 0.02, -FIST_SIZE / 2);
+  }
+  else {
+    // A block in a hanging hand (+Y up already): turned so its front faces
+    // the way the player does (-Z); the cube hides the fist.
+    model.rotation.y = Math.PI;
+    model.position.set(0, -0.1, -0.05);
+  }
   hand.add(model);
 }
 

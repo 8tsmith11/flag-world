@@ -16,7 +16,7 @@ import { Chest, Furnace, AlloyFurnace, INPUT, FUEL_SLOT, ALLOY_OUTPUT } from '..
 
 const game = new Game(); game.worldSize = 'small'; game.hostId = 1; game.nextId = 3;
 const sent = new Map();
-const socketFor = (id) => ({ readyState: 1, send: (data) => { const msg = JSON.parse(data); (sent.get(id) ?? sent.set(id, []).get(id)).push(msg); } });
+const socketFor = (id) => ({ readyState: 1, send: (data) => { if (typeof data !== 'string') return; const msg = JSON.parse(data); (sent.get(id) ?? sent.set(id, []).get(id)).push(msg); } });
 for (let i = 1; i <= 2; i++) game.members.set(i, { id: i, name: `Test ${i}`, team: i - 1, color: TEAMS[i - 1].color, ready: true,
   session: { socket: socketFor(i), creative: false, localHost: true } });
 const log = console.log; console.log = () => {};

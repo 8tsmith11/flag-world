@@ -18,7 +18,8 @@ import { RETIRED_ITEMS } from '../shared/items.js';
 import { saveSeen } from './quests.js';
 
 export const SAVE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'saves');
-const SAVE_VERSION = 1;
+// 2: the bigger central island and its core (older worlds can't be rebuilt).
+const SAVE_VERSION = 2;
 const SKIP_FIELDS = new Set(['rules', 'fluidNode', 'dirty', 'viewers']);
 
 // A container's own data fields (no functions or links), for JSON.
@@ -34,7 +35,7 @@ export function serializeGame(game) {
   const players = [...game.players.values()];
   return {
     version: SAVE_VERSION, savedAt: new Date().toISOString(), matchId: game.matchId,
-    seed: game.seed, worldSize: game.worldSize, occupiedTeams: game.occupiedTeams, playerCount: game.playerCount,
+    seed: game.seed, worldSize: game.worldSize, core: game.worldCore, occupiedTeams: game.occupiedTeams, playerCount: game.playerCount,
     tick: game.tick, nextId: game.nextId,
     blocks: [...game.blockChanges.values()].map(b => [b.x, b.y, b.z, b.id]),
     doorTeams: [...w.doorTeams],
@@ -114,7 +115,8 @@ export function listSaves() {
       fs.readSync(fd, buf, 0, 600, 0); fs.closeSync(fd);
       const head = buf.toString('utf8');
       const seed = head.match(/"seed":(\d+)/)?.[1], size = head.match(/"worldSize":"(\w+)"/)?.[1];
-      label = `${new Date(time).toLocaleString()} · ${size ?? '?'} · seed ${seed ?? '?'}`;
+      const core = head.match(/"core":"(\w+)"/)?.[1];
+      label = `${new Date(time).toLocaleString()} · ${size ?? '?'}${core ? ` · ${core}` : ''} · seed ${seed ?? '?'}`;
     } catch { /* keep the file name */ }
     return { file, label };
   });

@@ -46,6 +46,7 @@ import { Crawler, CRAWLER_BOX } from './crawler.js';
 import { VoidEel, EEL_BOX, underBlockSpot } from './eel.js';
 import { canStand } from './pathfind.js';
 import { generateWorld, parseSeed, WORLD_SIZES, DEFAULT_WORLD_SIZE } from '../shared/worldgen.js';
+import { DEFAULT_CORE, isCoreChoice, coreById } from '../shared/cores/index.js';
 import { keepAt, flagHome, mulberry32, KEEP_REACH } from '../shared/structures.js';
 import {
   stepPlayer, stepItem, playerOverlapsBlock, createPlayerState, playerBoxOf, eyeHeight, isOnLadder, isInWater,
@@ -95,6 +96,7 @@ import { MONKEY_GAMES } from '../shared/monkeys.js';
 import { SignalSystem } from './signals.js';
 import { signalInfo } from '../shared/signals.js';
 import { BlueprintSystem } from './blueprints.js';
+import { WorldStreamer } from './worldStream.js';
 
 // Runs fn, logging instead of throwing, so one error can't crash the server.
 function guard(label, fn) {
@@ -184,6 +186,10 @@ export class Game {
     this.hostId = null;
     // World size key from WORLD_SIZES, picked by the host.
     this.worldSize = DEFAULT_WORLD_SIZE;
+    // The central core the host picked ('random': the seed picks); worldCore
+    // is the one the match's world actually has.
+    this.coreChoice = DEFAULT_CORE;
+    this.worldCore = null;
 
     // Match phase.
     this.seed = null;
@@ -280,6 +286,9 @@ export class Game {
         break;
       case C2S.INPUT:
         if (session.player) this.queueInput(session.player, msg);
+        break;
+      case C2S.CHUNK_REQUEST:
+        if (session.player && this.stream) this.stream.request(session.socket, msg);
         break;
       case C2S.RESPAWN:
         if (session.player) this.respawn(session.player);
@@ -481,6 +490,7 @@ export class Game {
     }
     if (typeof msg.ready === 'boolean') member.ready = msg.ready;
     if (member.id === this.hostId && Object.hasOwn(WORLD_SIZES, msg.worldSize)) this.worldSize = msg.worldSize;
+    if (member.id === this.hostId && isCoreChoice(msg.core)) this.coreChoice = msg.core;
     // Always sent, so a rejected name snaps back on the client.
     this.broadcastLobby();
   }
@@ -488,7 +498,7 @@ export class Game {
   broadcastLobby() {
     const players = [...this.members.values()].map(({ id, name, color, team, ready }) => ({ id, name, color, team, ready }));
     for (const m of this.members.values()) {
-      sendTo(m.session.socket, { type: S2C.LOBBY, you: m.id, hostId: this.hostId, worldSize: this.worldSize, players,
+      sendTo(m.session.socket, { type: S2C.LOBBY, you: m.id, hostId: this.hostId, worldSize: this.worldSize, core: this.coreChoice, players,
         ...(m.id === this.hostId ? { saves: listSaves() } : {}) });
     }
   }
@@ -508,6 +518,7 @@ export class Game {
     }
     this.seed = save ? save.seed : parseSeed(typeof msg.seed === 'string' ? msg.seed.slice(0, MAX_SEED_LENGTH) : '');
     if (save) this.worldSize = save.worldSize;
+    const core = save ? save.core : this.coreChoice;
     this.playerCount = save ? save.playerCount : this.members.size;
     const occupiedTeams = save ? save.occupiedTeams : [...new Set([...this.members.values()].map((m) => m.team))].sort();
     this.matchId = save?.matchId ?? `${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}-seed${this.seed}`;
@@ -518,7 +529,11 @@ export class Game {
     try {
       this.world = generateWorld(this.seed, occupiedTeams.length, this.worldSize, generationProgress(percent => {
         for (const m of this.members.values()) sendTo(m.session.socket, { type: S2C.GENERATION, percent });
-      }));
+      }), core);
+      this.worldCore = this.world.core.kind;
+      // Clients get the world from here (server/worldStream.js), packed now
+      // while it is exactly what generation made.
+      this.stream = new WorldStreamer(this.world);
     } catch (error) {
       console.error(`World generation failed for seed ${this.seed}:`, error);
       for (const m of this.members.values()) sendTo(m.session.socket,
@@ -560,6 +575,7 @@ export class Game {
     this.world.onBlockChanged = (x, y, z, id, oldId) => {
       invalidateDragonSurface(this.world, x, z);
       this.blockChanges.set(`${x},${y},${z}`, { x, y, z, id });
+      this.stream?.changed(x, y, z, id, oldId);
       const door = isDoor(id) ? doorState(id) : isDoor(oldId) ? doorState(oldId) : null;
       const team = door?.reinforced ? this.world.doorTeams.get(`${x},${door.upper ? y - 1 : y},${z}`) ?? null : undefined;
       this.pendingBlockChanges.set(`${x},${y},${z}`, { x, y, z, id,
@@ -603,6 +619,7 @@ export class Game {
       this.world.tileEntities.set(key, new Chest(table));
     }
     if (save) this.loadWorldChanges(save);
+    this.stream.prepare();
     if (save) { this.merchants.load(save.merchants); this.quests.load(save.quests); this.teamProgress.load(save.teamProgress);
       this.explosives.load(save.explosives); this.spikes.load(save.spikes); this.signals.load(save.signals);
       this.blueprints.load(save.blueprints); }
@@ -630,7 +647,8 @@ export class Game {
     this.phase = PHASE.PLAYING;
     this.boss = this.world.dragonArena ? new DragonLord(this) : null;
     console.log(`Match started: seed ${this.seed}, ${this.playerCount} player(s), `
-      + `${WORLD_SIZES[this.worldSize].label} world ${this.world.sizeX}x${this.world.sizeZ}x${this.world.sizeY} `
+      + `${WORLD_SIZES[this.worldSize].label} world ${this.world.sizeX}x${this.world.sizeZ}x${this.world.sizeY}, `
+      + `core ${coreById(this.worldCore)?.label ?? this.worldCore} `
       + `(generated in ${Math.round(performance.now() - started)} ms)`);
     if (save) this.loadEntities(save);
     else {
@@ -877,6 +895,8 @@ export class Game {
   }
 
   sendWelcome(player) {
+    // The world first (metadata, light rays, far terrain); chunks follow on request.
+    this.stream.sendWorld(player.socket);
     this.send(player, {
       type: S2C.WELCOME,
       id: player.id,
@@ -885,6 +905,7 @@ export class Game {
       playerCount: this.playerCount,
       teamCount: this.teamCount,
       worldSize: this.worldSize,
+      core: this.worldCore,
       tick: this.tick,
       dayTime: this.dayTime(),
       dayFrozen: this.frozenClock !== null,
@@ -895,7 +916,7 @@ export class Game {
       breakAny: !!player.breakAny,
       infiniteItems: !!player.infiniteItems,
       speed: player.state.creativeSpeed,
-      blocks: [...this.blockChanges.values()],
+      quarryStones: [...this.blockChanges.values()].filter((b) => b.id === BLOCK.QUARRY_STONE),
       doorTeams: [...this.world.doorTeams].map(([key, team]) => ({ key, team })),
       turrets: this.turretController.snapshot(),
       litFurnaces: [...this.world.tileEntities].filter(([, c]) => (c.kind === 'furnace' || c.kind === 'alloyFurnace') && c.burn > 0)
@@ -2850,6 +2871,7 @@ export class Game {
     }
 
     this.chunkLoading.update(this.players.values());
+    this.stream.flush(this.tick, [...this.players.values()].map((p) => p.socket));
     this.leafDecay.tick();
     this.saplings.tick(this.tick);
     this.farming.tick(this.tick);

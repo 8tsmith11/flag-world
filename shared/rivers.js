@@ -1,11 +1,12 @@
 import { BLOCK, isSolid } from './blocks.js';
-import { RIVER_SETTINGS as C, GOBLIN_GEN, GORGE_SETTINGS as G } from './config.js';
+import { coreReserveRadius } from './cores/geometry.js';
+import { RIVER_SETTINGS as C, GORGE_SETTINGS as G } from './config.js';
 import { KEEP_REACH, mulberry32 } from './structures.js';
 import { planRiverCave, carveRiverCave } from './riverCave.js';
 const key=(x,z)=>`${x},${z}`;
 const mix=(a,b,t)=>a+(b-a)*t;
 const smooth=t=>t*t*(3-2*t);
-const insideReserve=(terrain,x,z,margin=0)=>Math.hypot(x-terrain.x,z-terrain.z)<=terrain.radius*GOBLIN_GEN.reservedFraction+margin;
+const insideReserve=(terrain,x,z,margin=0)=>Math.hypot(x-terrain.x,z-terrain.z)<=coreReserveRadius(terrain.radius)+margin;
 const blocked=(world,terrain,x,z,margin=0)=>insideReserve(terrain,x,z,margin)
   || world.keeps.some(k=>Math.abs(x-k.cx)<=KEEP_REACH+margin&&Math.abs(z-k.cz)<=KEEP_REACH+margin)
   || world.structures.some(({box:b})=>b&&x>=b.x0-margin&&x<=b.x1+margin&&z>=b.z0-margin&&z<=b.z1+margin);
@@ -211,14 +212,15 @@ function carve(world,terrain,field,protectedField=null) {
 // Lake and river carving remain the same producer; only the bank profile and
 // a radius-scaled depth turn this first watercourse into a rock gorge.
 function gorgePlan(world,terrain,noise,random) {
-  const r=terrain.radius,p=terrain.regions;
+  // Depths and drops follow the height radius; widths and bends the radius.
+  const r=terrain.radius,hr=terrain.heightRadius??r,p=terrain.regions;
   for(let attempt=0;attempt<G.sourceAttempts;attempt++) {
     const offset=Math.ceil(attempt/2)*(attempt%2?1:-1)*G.sourceAngleStep;
     const angle=p.angle+p.gorgeSide*p.halfArc*G.sourceArcFraction+offset;
     const distance=r*G.sourceRadius,x=terrain.x+Math.cos(angle)*distance,z=terrain.z+Math.sin(angle)*distance;
-    const lake=lakePlan(world,terrain,x,z,mix(...C.lakeRadius,random()),noise,r*G.lakeCutAllowance);
+    const lake=lakePlan(world,terrain,x,z,mix(...C.lakeRadius,random()),noise,hr*G.lakeCutAllowance);
     if(!lake)continue;
-    lake.waterY-=Math.round(r*G.depth/C.levelStep)*C.levelStep;
+    lake.waterY-=Math.round(hr*G.depth/C.levelStep)*C.levelStep;
     if(lake.cells.some(c=>terrain.getBottom(c.x,c.z)>=lake.waterY-C.lakeDepth-C.lakeRim))continue;
     const points=[],width=mix(...C.width,random());
     const start=Math.hypot(lake.x-terrain.x,lake.z-terrain.z),startAngle=Math.atan2(lake.z-terrain.z,lake.x-terrain.x);
@@ -232,7 +234,7 @@ function gorgePlan(world,terrain,noise,random) {
       if(top===-32768)out+=C.pathStep;
       else {
         if(out){points.length=0;break;}
-        level=Math.min(level,Math.floor((lake.waterY-d*G.downstreamDrop/G.sourceRadius)/C.levelStep)*C.levelStep,
+        level=Math.min(level,Math.floor((lake.waterY-d*G.downstreamDrop*hr/r/G.sourceRadius)/C.levelStep)*C.levelStep,
           Math.floor((top-1)/C.levelStep)*C.levelStep);
       }
       const grow=smooth(d/(r-start));

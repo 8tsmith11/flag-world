@@ -18,7 +18,21 @@ export const CHUNK_SIZE = 16;
 // The minimum shows the fire and ice islands from every team island on a
 // Small world (their near edge is up to ~195 blocks away).
 export const VIEW_DISTANCE = 200;
-export const VIEW_DISTANCE_MIN = 200;
+export const VIEW_DISTANCE_MIN = 96;
+// Graphics presets (public/js/graphicsSettings.js): detailed view distance,
+// far-terrain LOD distance (0 = none) and the most render pixels per CSS pixel.
+// Auto starts at autoStart, waits settleSeconds after the nearby chunks are
+// built, measures for measureSeconds, steps down below lowFps, tries one step
+// up at highFps or more and keeps it only at keepFps or more.
+export const GRAPHICS = {
+  presets: {
+    low: { viewDistance: 96, lodDistance: 448, pixelRatio: 1 },
+    medium: { viewDistance: 144, lodDistance: 576, pixelRatio: 1.25 },
+    high: { viewDistance: 208, lodDistance: 704, pixelRatio: 1.5 },
+    ultra: { viewDistance: 288, lodDistance: 896, pixelRatio: 2 },
+  },
+  autoStart: 'medium', lodMax: 1024, settleSeconds: 3, measureSeconds: 6, lowFps: 40, highFps: 57, keepFps: 50,
+};
 export const VIEW_DISTANCE_MAX = 320;
 // Match saves (server/save.js): written every autosaveMinutes and when the
 // server stops; the lobby lists the newest `listed`.
@@ -195,6 +209,32 @@ export const CENTRAL_TERRAIN = {
   terraceHeight: 0.027, terraceVariation: 0.27, terraceNoiseScale: 0.22,
   terraceErosion: 0.55, terraceCliffFraction: 0.16, terraceStrength: 0.88,
   terracePatchThreshold: -0.3, terracePatchBlend: 0.5, boundsMargin: 8,
+};
+// Central cores (shared/cores/): each world has one, built at the centre of
+// the central island (a world setting picks it, or the seed does). It fills
+// radiusFraction of the island's radius, and `buffer` more blocks around it
+// (the reserve) stay free of everything else: structures, the goblin village
+// and fortress, rivers and caves. The core blends into the terrain across the
+// buffer. Each core's own shape is below; heights are blocks.
+export const CORE = {
+  radiusFraction: 0.2, buffer: 10, seedSalt: 0x5c0e1d27,
+  // Never renumber (block ids are bytes).
+  blockIds: { crystal: 219, meteorite: 220, voidStone: 221, moss: 222, giantLeaves: 223, ancientWood: 224, ancientPlanks: 225 },
+  voidPit: { wallMargin: 3, edgeNoise: 2.5, rimRise: 3, orbFraction: 0.33, orbShell: 2, windows: 9,
+    windowRadius: [2.6, 4.2], ruins: { rooms: 11, ledges: 24, arches: 10 }, daisRadius: 3,
+    arcs: { interval: [0.15, 0.9], life: 0.22, segments: 14, jitter: 1.6, reach: 1.1, volume: 0.32 },
+    swarm: { count: 900, band: [1.25, 2.3], speed: [0.25, 0.7], size: 0.22 } },
+  volcano: { height: 82, calderaFraction: 0.2, calderaDepth: 13, lakeBelowRim: 9, profile: 1.35,
+    gullyScale: 9, gullyDepth: 3.5, channels: 4, channelWidth: 1.6, channelDepth: 2, islandRadius: 4,
+    obsidianRing: 2, ashAbove: 0.55 },
+  abyssalSea: { aboveUnderside: 6, shelfFraction: 0.62, ledgeHeight: 9, ledgeJitter: 0.35,
+    wallNoise: 3, islandRadius: 4, shoreWidth: 3 },
+  greatTree: { trunkRadius: [14, 16], height: 130, flare: 7, flareHeight: 16, taper: 0.4,
+    canopyFraction: 0.35, branches: [14, 18], branchStart: 0.42, branchRadius: [4.2, 2.2],
+    blobRadius: [7, 11], crownRadius: 22, roots: [10, 13], rootRadius: [4.5, 1.5], hangDepth: [14, 30],
+    chamberRadius: 6, chamberHeight: 7, ridgeHeight: 2.5 },
+  crystalCrater: { depth: 25, rimHeight: 6, rimWidth: 5, meteorRadius: 8, meteorSink: 0.45,
+    spires: [13, 18], spireHeight: [10, 20], clusters: [32, 44], centerBias: 1.7, crystalEmission: 11 },
 };
 export const GORGE_SETTINGS = {
   sourceRadius: 0.49, sourceArcFraction: 0.9, sourceAttempts: 12, sourceAngleStep: 0.09,
@@ -444,14 +484,14 @@ export const ELEMENTAL = {
   colors: { lava:0xff6322, basalt:0x36383c, ash:0x77716e,
     magma:0xb44920, snow:0xe5f3f7, packedIce:0x90c6e6,
     ice:0xa6d9f1, cobble:0x747478 },
-  radius: { small: 25, medium: 30, large: 35 },
+  radius: { small: 50, medium: 60, large: 70 },
   angleSalt: 0x6f273ab1, terrainSalt: 0x4b5e1a27,
   separation: 16, surfaceBelowCenter: 64,
   // Outline: radius * (1 +- edgeJitter), waving over edgeScale blocks. The
   // surface drops by up to rimDrop toward the edge, from rimStart of the
   // radius out; the fire island eases into its flat temple site over
   // templeBlend blocks.
-  depth: 13, rimDepth: 3, edgeJitter: 0.07, edgeScale: 14, rimStart: 0.6, rimDrop: 3,
+  depth: 22, rimDepth: 3, edgeJitter: 0.07, edgeScale: 24, rimStart: 0.6, rimDrop: 3,
   templeSize: 21, templeFlatY: 0, templeBlend: 5,
   // Ice: rolling snowfields (height over scale blocks, plus drifts) with
   // packed-ice patches where the patch noise is above patchAbove.
@@ -463,11 +503,11 @@ export const ELEMENTAL = {
   fireTerrain: { ridgeScale: 15, ridgeHeight: 7, ridgeBase: 0.4, roughScale: 5, roughHeight: 1.2,
     basaltAbove: 0.72, crackScale: 8, crackWidth: 0.07, crackBelow: 0.6 },
   ashDepth: 3,
-  spireCount: 12, spireHeight: [3, 9],
+  spireCount: 44, spireHeight: [3, 11],
   spireDistance: [0.52, 0.82], poolDistance: [0.7, 0.86],
-  lavaPools: 5, lavaPoolRadius: [2, 4], lavaFalls: 4,
+  lavaPools: 18, lavaPoolRadius: [2, 5], lavaFalls: 8,
   oreChance: 0.08, copperFraction: 0.55,
-  lakeRadius: 7, lakeDepth: 2, lakeOffset: 0.5, glacierRadius: 10, glacierHeight: 13,
+  lakeRadius: 14, lakeDepth: 3, lakeOffset: 0.5, glacierRadius: 20, glacierHeight: 22,
   glacierOffset: -0.25,
   cavityRadius: 5, cavityHeight: 5,
   waterFreezeSeconds: 5,
@@ -593,7 +633,7 @@ export const STRUCTURE_GEN = {
   density: { width: 24, height: 16, stride: 4, maxFill: 0.34 },
 };
 export const GOBLIN_GEN = {
-  seedSalt: 0x41c6ce57, surfaceSiteSalt: 0x2f6e35b9, reservedFraction: 0.25, siteClearanceFraction: 0.36,
+  seedSalt: 0x41c6ce57, surfaceSiteSalt: 0x2f6e35b9, siteClearanceFraction: 0.36,
   scale: { surfaceBase: 54, surfacePerRadius: 0.35, surfaceDepthBase: 5,
     surfaceDepthPerRadius: 0.025, buildingsBase: 5, buildingsPerRadius: 0.018,
     depthBase: 52, depthPerRadius: 0.08, roomsBase: 12, roomsPerRadius: 0.04,
@@ -637,6 +677,9 @@ export const LIGHTING = {
   // forest shade and caves stay as dark as before.
   nightOpenSky: 0.03,
   faceShades: [0.8, 0.8, 0.55, 1, 0.7, 0.7],
+  // Sky light lost per block of these it passes down through (a block def's
+  // skyFilter): deep water goes dark; the Great Tree's leaves shade, not black out.
+  skyFilter: { water: 0.18, giantLeaves: 0.75 },
   blockStrength: 1.25, blockTint: [1, 0.72, 0.4], aoStrength: 0.18,
   buildsPerFrame: 2, buildBudgetMs: 4, unloadMargin: 32, workerBatch: 4, meshWorkerBatch: 2,
   entitySmoothSeconds: 0.16, entityUpShade: 1, entityDownShade: 0.75,

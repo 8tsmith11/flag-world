@@ -4,13 +4,15 @@ import { generateIslandWorld } from './islands.js';
 import { WORLD_SIZES, DEFAULT_WORLD_SIZE } from './worldSizes.js';
 import { WORLDGEN_RETRY } from './config.js';
 
-export function generateWorldWithNoise(seed, teamCount, size, noise, progress = () => {}) {
+// core: a core id from shared/cores (or 'random': the seed picks).
+export function generateWorldWithNoise(seed, teamCount, size, noise, progress = () => {}, core = 'random') {
   const sizeKey = Object.hasOwn(WORLD_SIZES, size) ? size : DEFAULT_WORLD_SIZE;
   let attemptSeed = seed >>> 0;
   for (let attempt = 0; attempt < WORLDGEN_RETRY.attempts; attempt++) {
     try {
       const world = generateIslandWorld(attemptSeed, teamCount,
-        { ...WORLD_SIZES[sizeKey], sizeKey }, noise, progress);
+        { ...WORLD_SIZES[sizeKey], sizeKey, core }, noise, progress);
+      world.pruneEmptyChunks();
       world.requestedSeed = seed >>> 0;
       world.generationAttempt = attempt;
       return world;

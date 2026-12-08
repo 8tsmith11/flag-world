@@ -57,13 +57,13 @@ function resolveSurface(world, map, plan, C) {
       const [dx, dz] = FACING_DIRS[c.facing], exit = [];
       let valid = true, previous = p.padHeight;
       for (let i = 0; i <= C.outerMargin + C.roadLength && valid; i++) {
-        const x = c.x + dx * i, z = c.z + dz * i, cell = map.cells.get(cellKey(x, z));
+        const x = c.x + dx * i, z = c.z + dz * i, cell = map.at(x, z);
         if (!cell) { valid = false; break; }
         const y = i <= C.outerMargin ? p.padHeight : Math.max(previous - 1, Math.min(previous + 1, cell.ground));
         previous = y;
         for (let side = -1; side <= 1; side++) {
           if (i === 0 && side) continue;
-          const r = { x: x + dz * side, y, z: z - dx * side }, n = map.cells.get(cellKey(r.x, r.z));
+          const r = { x: x + dz * side, y, z: z - dx * side }, n = map.at(r.x, r.z);
           if (!n || n.keepOut || n.reserved || n.water === 'lake' || plan.pieces.some(q => q !== p && q.type !== 'path'
             && r.x >= q.box.x0 && r.x <= q.box.x1 && r.z >= q.box.z0 && r.z <= q.box.z1)) { valid = false; break; }
           exit.push(r);
@@ -77,7 +77,7 @@ function resolveSurface(world, map, plan, C) {
   const bridgeCells = new Set(roads.filter(r => r.bridge).map(r => cellKey(r.x, r.z)));
   const planned = new Map(plan.pieces.flatMap(p => p.blocks.map(b => [`${b.x},${b.y},${b.z}`, b.id])));
   const groundAt = (x, z) => {
-    const c = map.cells.get(cellKey(x, z));
+    const c = map.at(x, z);
     return c && !c.keepOut && !c.reserved && (c.water !== 'lake' || bridgeCells.has(cellKey(x, z))) ? levels.get(cellKey(x, z)) ?? c.ground : null;
   };
   const compounds = clusterPieces(plan.pieces.filter(p => p.type !== 'path'), plan.seed,
@@ -117,7 +117,7 @@ function resolveSurface(world, map, plan, C) {
   // Road earthworks and clearance are explicit plan data as well.
   const finishing = [];
   for (const r of roads) {
-    const c = map.cells.get(cellKey(r.x, r.z)); if (!c || c.keepOut || c.reserved || c.water === 'lake' && !r.bridge) return fail('road');
+    const c = map.at(r.x, r.z); if (!c || c.keepOut || c.reserved || c.water === 'lake' && !r.bridge) return fail('road');
     if (r.bridge && c.water === 'lake') finishing.push({ x: r.x, y: r.y, z: r.z, id: BLOCK.PLANKS });
     else for (let y = Math.min(r.y, c.ground); y <= r.y; y++) finishing.push({ x: r.x, y, z: r.z, id: y === r.y ? r.id ?? BLOCK.DIRT : BLOCK.DIRT });
     const covered = plan.pieces.some(p => ['home', 'longhouse', 'workshop', 'storehouse'].includes(p.type)

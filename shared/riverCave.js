@@ -1,13 +1,16 @@
 // A 2D swept cavern around the river: bounded columns, no volumetric noise.
 import { BLOCK, isSolid } from './blocks.js';
-import { GORGE_SETTINGS as G, RIVER_SETTINGS as R, GOBLIN_GEN } from './config.js';
+import { GORGE_SETTINGS as G, RIVER_SETTINGS as R } from './config.js';
+import { coreReserveRadius } from './cores/geometry.js';
 
 export function planRiverCave(terrain,entrance,noise) {
   const r=terrain.radius,start=Math.hypot(entrance.x-terrain.x,entrance.z-terrain.z);
   const startAngle=Math.atan2(entrance.z-terrain.z,entrance.x-terrain.x);
   const side=-terrain.regions.gorgeSide,points=[],step=R.pathStep/(r*(G.caveTurn+G.caveOutward));
-  const caveRadius=Math.max(r*G.caveWidth/2,entrance.width/2+G.caveWalkWidth);
-  const innerRadius=r*GOBLIN_GEN.reservedFraction+caveRadius+G.caveRockMargin+R.clearance;
+  // The cave's cross-section and fall follow the height radius.
+  const hr=terrain.heightRadius??r;
+  const caveRadius=Math.max(hr*G.caveWidth/2,entrance.width/2+G.caveWalkWidth);
+  const innerRadius=coreReserveRadius(r)+caveRadius+G.caveRockMargin+R.clearance;
   let out=0,distance=0,exit=null,level=entrance.waterY;
   for(let t=0;t<=1+step;t+=step) {
     const phase=Math.min(1,t),bend=noise(phase/G.bendScale,side)*G.caveBend*Math.sin(Math.PI*phase);
@@ -19,11 +22,11 @@ export function planRiverCave(terrain,entrance,noise) {
     if(top===-32768)out+=points.length?Math.hypot(x-points.at(-1).x,z-points.at(-1).z):0;
     else {
       if(out)return null;
-      level=Math.min(level,Math.floor((entrance.waterY-distance*G.caveDrop)/R.levelStep)*R.levelStep);
+      level=Math.min(level,Math.floor((entrance.waterY-distance*G.caveDrop*hr/r)/R.levelStep)*R.levelStep);
     }
     const p={x,z,distance,waterY:level,width:entrance.width,tunnel:true,
       caveRadius,
-      caveHeight:Math.max(G.caveMinHeight,r*G.caveHeight)};
+      caveHeight:Math.max(G.caveMinHeight,hr*G.caveHeight)};
     points.push(p);
     if(top!==-32768)exit=p;
     if(out>=R.waterfallOverhang)break;

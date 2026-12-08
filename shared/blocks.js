@@ -34,7 +34,7 @@
 //                  ('furnace', 'alloyFurnace', 'chest', 'anvil', 'tank', 'boiler', 'crusher')
 
 import { SAPLING_DROP_CHANCE, FARMING, TICK_RATE, GOBLIN_GEN, LIGHTING, WORLD_LOOK, VEGETATION, TREE_SETTINGS, METALS, FLUID, ELEMENTAL, FIRE_TEMPLE,
-  COMMERCE_IDS, REINFORCED_WALL, EXPLOSIVES_IDS, SPIKES, DRAWBRIDGE, AUTOMATION_IDS, SIGNALS, ASSEMBLER } from './config.js';
+  COMMERCE_IDS, REINFORCED_WALL, EXPLOSIVES_IDS, SPIKES, DRAWBRIDGE, AUTOMATION_IDS, SIGNALS, ASSEMBLER, CORE } from './config.js';
 import { ITEM } from './itemIds.js';
 import { signalBlockIds, signalInfo, SIGNAL_NAMES, SIGNAL_GATES } from './signals.js';
 
@@ -141,6 +141,14 @@ export const BLOCK = {
   MONKEY_SIGNAL: AUTOMATION_IDS.blocks.monkeySignal,
   STEAM_ASSEMBLER: AUTOMATION_IDS.blocks.assembler,
   BLUEPRINT_BENCH: AUTOMATION_IDS.blocks.blueprintBench,
+  // Central cores (CORE in config.js).
+  CRYSTAL: CORE.blockIds.crystal,
+  METEORITE: CORE.blockIds.meteorite,
+  VOID_STONE: CORE.blockIds.voidStone,
+  MOSS: CORE.blockIds.moss,
+  GIANT_LEAVES: CORE.blockIds.giantLeaves,
+  ANCIENT_WOOD: CORE.blockIds.ancientWood,
+  ANCIENT_PLANKS: CORE.blockIds.ancientPlanks,
 };
 
 export function isWater(id) {
@@ -431,10 +439,12 @@ define(BLOCK.MERCHANT_DEPOT, 'merchant depot', { color: 0x8a5a9e, hardness: 2, b
   tileEntity: 'depot', icon: '/textures/merchant-depot.svg' });
 define(BLOCK.MOSSY_STONE_BRICKS, 'mossy stone bricks', { color: 0x778a70, hardness: METALS.hardness.ironTierBlocks, breakTime: 1.5 });
 define(BLOCK.CRACKED_STONE_BRICKS, 'cracked stone bricks', { color: 0x858480, hardness: METALS.hardness.ironTierBlocks, breakTime: 1.5 });
-define(BLOCK.WATER, 'water', { solid: false, transparent: true, color: 0x3a6fd8, breakable: false, hardness: 0 });
+define(BLOCK.WATER, 'water', { solid: false, transparent: true, color: 0x3a6fd8, breakable: false, hardness: 0,
+  skyFilter: LIGHTING.skyFilter.water });
 for (let level = 1; level <= 7; level++) {
   define(BLOCK.WATER_FLOW_1 + level - 1, 'flowing water', {
     solid: false, transparent: true, color: 0x3a6fd8, breakable: false, hardness: 0, drops: null,
+    skyFilter: LIGHTING.skyFilter.water,
   });
 }
 define(BLOCK.LAVA, 'lava', { solid:false, transparent:true, lightOpaque:false,
@@ -463,6 +473,20 @@ define(BLOCK.WOOD, 'wood', { color: 0x6b4a2b, breakTime: 1 });
 define(BLOCK.BRANCH, 'branch', { color: 0x6b4a2b, breakTime: TREE_SETTINGS.branchBreakTime,
   transparent: true, lightOpaque: false, shape: 'branch', icon: '/textures/branch.svg', drops: BLOCK.WOOD });
 define(BLOCK.LEAVES, 'leaves', { color: WORLD_LOOK.leaves, breakTime: 0.2, drops: null });
+// Central core blocks. Crystals glow but are not signal sources.
+define(BLOCK.CRYSTAL, 'glow crystal', { color: 0x8fe8ff, hardness: 2, breakTime: 1.2,
+  emission: CORE.crystalCrater.crystalEmission });
+define(BLOCK.METEORITE, 'meteorite stone', { color: 0x2b2a33, hardness: 3, breakTime: 3 });
+define(BLOCK.VOID_STONE, 'void stone', { color: 0x1d1726, hardness: 3, breakTime: 2.5 });
+define(BLOCK.MOSS, 'moss', { color: 0x3f6b2f, breakTime: 0.5, drops: BLOCK.DIRT });
+// The Great Tree's leaves: like leaves, but sky light filters through them
+// (LIGHTING.skyFilter), so its canopy shades the ground instead of blacking it out.
+define(BLOCK.GIANT_LEAVES, 'leaves', { color: WORLD_LOOK.leaves, breakTime: 0.2, drops: null,
+  lightOpaque: false, skyFilter: LIGHTING.skyFilter.giantLeaves });
+// The Great Tree's wood (no rings: it is bark all round, since so much of it
+// is exposed on top) and the planks it makes.
+define(BLOCK.ANCIENT_WOOD, 'ancient wise wood', { color: 0x5a4a3b, breakTime: 1.5 });
+define(BLOCK.ANCIENT_PLANKS, 'ancient wise planks', { color: 0x8c6e50, breakTime: 0.8 });
 define(BLOCK.SAPLING, 'sapling', { color: 0x50a346, solid: false, transparent: true,
   breakTime: 0.15, drops: ITEM.TREE_SEED, shape: 'sapling' });
 define(BLOCK.PLANKS, 'planks', { color: 0xb58a55, breakTime: 0.8 });

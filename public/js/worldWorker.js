@@ -4,10 +4,10 @@ import { createNoise2D, createNoise3D } from '/vendor/simplex-noise/simplex-nois
 import { generateWorldWithNoise } from '/shared/worldgenRetry.js';
 import { generationProgress } from '/shared/generationProgress.js';
 
-self.onmessage = ({ data: { seed, teamCount, worldSize } }) => {
+self.onmessage = ({ data: { seed, teamCount, worldSize, core } }) => {
   try {
     const world = generateWorldWithNoise(seed, teamCount, worldSize,
-      { createNoise2D, createNoise3D }, generationProgress(percent => self.postMessage({ percent })));
+      { createNoise2D, createNoise3D }, generationProgress(percent => self.postMessage({ percent })), core);
     // Construction plans belong only to the server. Move voxel buffers to
     // the page without copying them or pausing rendering for generation.
     delete world.goblinPlan;

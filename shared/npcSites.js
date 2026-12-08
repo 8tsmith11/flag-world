@@ -10,6 +10,7 @@
 // positions), world.stormCloud and shrine/cloud boxes in world.structures.
 // Everything is seeded; tuning is SHRINE_GEN and STORM_CLOUD in config.js.
 
+import { coreReserveRadius } from './cores/geometry.js';
 import { BLOCK, isSolid, isWater } from './blocks.js';
 import { SHRINE_GEN as S, STORM_CLOUD as C, NPC } from './config.js';
 import { mulberry32, prepareSurface, surfaceStats } from './structures.js';
@@ -197,7 +198,8 @@ function placeStormCloud(world, central, seed) {
   for (let attempt = 0; attempt < C.attempts; attempt++) {
     const angle = world.centralRegions.angle + (attempt ? (random() * 2 - 1) * C.angleJitter : 0);
     const cos = Math.cos(angle), sin = Math.sin(angle);
-    let edge = 0;
+    // From outside the central core (the Void Pit leaves no ground at the centre).
+    let edge = coreReserveRadius(central.radius);
     while (edge < central.radius * 2 && central.getTop(Math.round(central.x + cos * edge),
       Math.round(central.z + sin * edge)) !== -32768) edge++;
     const cx = Math.round(central.x + cos * (edge + shape.rh * C.edgeOffset));

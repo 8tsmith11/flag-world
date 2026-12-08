@@ -181,6 +181,43 @@ export class World {
     return true;
   }
 
+  // Writes y0..y1 of one column, idAt(y) giving each block (world
+  // generation's fast path: one chunk lookup per chunk, not per block).
+  // Drops chunks left all air (carved out after generation wrote them), so
+  // nothing meshes, lights or stores them; getBlock reads air for them anyway.
+  pruneEmptyChunks() {
+    for (const [key, chunk] of this.chunks) {
+      const blocks = chunk.blocks;
+      let empty = true;
+      for (let i = 0; i < blocks.length; i++) if (blocks[i]) { empty = false; break; }
+      if (empty) this.chunks.delete(key);
+    }
+  }
+
+  writeColumn(x, z, y0, y1, idAt) {
+    if (this.naturalLog || this.onBlockChanged || x < 0 || z < 0 || x >= this.sizeX || z >= this.sizeZ) {
+      for (let y = y0; y <= y1; y++) this.setBlock(x, y, z, idAt(y));
+      return;
+    }
+    y0 = Math.max(y0, this.minY); y1 = Math.min(y1, this.sizeY - 1);
+    const cx = Math.floor(x / CHUNK_SIZE), cz = Math.floor(z / CHUNK_SIZE);
+    const offset = x % CHUNK_SIZE + CHUNK_SIZE * (z % CHUNK_SIZE), layer = CHUNK_SIZE * CHUNK_SIZE;
+    for (let cy = Math.floor(y0 / CHUNK_SIZE); cy * CHUNK_SIZE <= y1; cy++) {
+      const base = cy * CHUNK_SIZE, from = Math.max(y0, base), to = Math.min(y1, base + CHUNK_SIZE - 1);
+      let chunk = this.getChunk(cx, cy, cz);
+      for (let y = from; y <= to; y++) {
+        const id = idAt(y);
+        if (!chunk) {
+          if (id === BLOCK.AIR) continue;
+          chunk = new Chunk(cx, cy, cz);
+          this.chunks.set(chunkKey(cx, cy, cz), chunk);
+        }
+        const i = offset + layer * (y - base);
+        if (chunk.blocks[i] !== id) { chunk.blocks[i] = id; chunk.version++; }
+      }
+    }
+  }
+
   // Highest solid block's y in a column, or -1 if none.
   getSurfaceY(x, z, isSolid) {
     const airMatches = isSolid(BLOCK.AIR);

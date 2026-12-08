@@ -141,7 +141,7 @@ const MAX_WORDS = 55, MAX_LONG_WORDS = 130, MAX_MILESTONES = 24;
 // ---- A match: team 0 has two players, team 1 one ----
 const game = new Game(); game.worldSize = 'small'; game.hostId = 1; game.nextId = 4;
 const sent = new Map();
-const socketFor = (id) => ({ readyState: 1, send: (data) => { const msg = JSON.parse(data); (sent.get(id) ?? sent.set(id, []).get(id)).push(msg); } });
+const socketFor = (id) => ({ readyState: 1, send: (data) => { if (typeof data !== 'string') return; const msg = JSON.parse(data); (sent.get(id) ?? sent.set(id, []).get(id)).push(msg); } });
 const sessions = new Map();
 for (const [id, team] of [[1, 0], [2, 0], [3, 1]]) {
   const session = { socket: socketFor(id), creative: false, localHost: false };

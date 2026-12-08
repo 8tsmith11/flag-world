@@ -4,6 +4,7 @@
 import { enterFullscreen } from './fullscreen.js';
 import { C2S, TEAMS } from '/shared/protocol.js';
 import { WORLD_SIZES } from '/shared/worldSizes.js';
+import { CORE_CHOICES } from '/shared/cores/index.js';
 
 const NAME_KEY = 'flagWorld.name';
 
@@ -61,12 +62,14 @@ export class LobbyScreen {
     this.startButton = this.el('lobby-start');
     this.seedInput = this.el('lobby-seed');
     this.sizeSelect = this.el('lobby-size');
+    this.coreSelect = this.el('lobby-core');
     this.saveSelect = this.el('lobby-save');
     this.saveSelect.addEventListener('change', () => {
       const loading = !!this.saveSelect.value;
-      this.seedInput.disabled = this.sizeSelect.disabled = loading;
+      this.seedInput.disabled = this.sizeSelect.disabled = this.coreSelect.disabled = loading;
     });
     for (const [key, { label }] of Object.entries(WORLD_SIZES)) this.sizeSelect.add(new Option(label, key));
+    for (const { id, label } of CORE_CHOICES) this.coreSelect.add(new Option(label, id));
     this.error = this.el('lobby-error');
     this.me = null;
 
@@ -87,6 +90,9 @@ export class LobbyScreen {
     });
     this.sizeSelect.addEventListener('change', () => {
       this.conn.send({ type: C2S.LOBBY_UPDATE, worldSize: this.sizeSelect.value });
+    });
+    this.coreSelect.addEventListener('change', () => {
+      this.conn.send({ type: C2S.LOBBY_UPDATE, core: this.coreSelect.value });
     });
     this.startButton.addEventListener('click', async () => {
       if(!await enterFullscreen()){this.showError('Click Play to enter fullscreen.');return;}
@@ -114,15 +120,17 @@ export class LobbyScreen {
       return playerRow(p.name, p.color, tags, p.ready ? 'Ready' : 'Not ready', p.ready ? 'ready' : 'waiting');
     }));
 
-    this.el('lobby-world').textContent = `World size: ${WORLD_SIZES[msg.worldSize]?.label ?? msg.worldSize}`;
+    const core = CORE_CHOICES.find((c) => c.id === msg.core)?.label ?? 'Random';
+    this.el('lobby-world').textContent = `World size: ${WORLD_SIZES[msg.worldSize]?.label ?? msg.worldSize} · Core: ${core}`;
     if (document.activeElement !== this.sizeSelect) this.sizeSelect.value = msg.worldSize;
+    if (document.activeElement !== this.coreSelect && msg.core) this.coreSelect.value = msg.core;
     this.el('lobby-host').hidden = !isHost;
     // Saved matches the host can continue (newest first).
     if (isHost && msg.saves && document.activeElement !== this.saveSelect) {
       const chosen = this.saveSelect.value;
       this.saveSelect.replaceChildren(new Option('New world', ''), ...msg.saves.map(s => new Option(s.label, s.file)));
       this.saveSelect.value = msg.saves.some(s => s.file === chosen) ? chosen : '';
-      this.seedInput.disabled = this.sizeSelect.disabled = !!this.saveSelect.value;
+      this.seedInput.disabled = this.sizeSelect.disabled = this.coreSelect.disabled = !!this.saveSelect.value;
     }
     this.el('lobby-waiting').hidden = isHost;
     this.startButton.disabled = !msg.players.every((p) => p.ready);

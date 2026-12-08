@@ -3,6 +3,7 @@
 import { CHUNK_SIZE, LIGHTING as C } from './config.js';
 import { getBlockDef } from './blocks.js';
 import { Chunk, chunkKey } from './world.js';
+import { addOpaque, rowIndexX, rowIndexZ, RAY_NONE } from './worldStream.js';
 export const LIGHT_DIRS = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
 const mod = n => (n % CHUNK_SIZE + CHUNK_SIZE) % CHUNK_SIZE;
 
@@ -12,18 +13,41 @@ export class VoxelLighting {
     this.buffers = new Map();
     this.rays = [new Map(), new Map(), new Map()];
     this.emitters = new Map();
-    for (const [key, chunk] of world.chunks) {
-      const sources = new Map();
-      for (let i = 0; i < chunk.blocks.length; i++) {
-        const level = Math.min(C.maxLevel, getBlockDef(chunk.blocks[i]).emission);
-        if (!level) continue;
-        const x = chunk.cx * CHUNK_SIZE + i % CHUNK_SIZE;
-        const y = chunk.cy * CHUNK_SIZE + Math.floor(i / (CHUNK_SIZE * CHUNK_SIZE));
-        const z = chunk.cz * CHUNK_SIZE + Math.floor(i / CHUNK_SIZE) % CHUNK_SIZE;
-        sources.set(this.key(x,y,z), {x,y,z,level});
-      }
-      if (sources.size) this.emitters.set(key, sources);
+    // Chunks holding any block that filters sky light (water, giant leaves).
+    this.filterChunks = new Set();
+    for (const [key, chunk] of world.chunks) this.indexChunk(key, chunk);
+  }
+  indexChunk(key, chunk) {
+    const sources = new Map();
+    this.filterChunks.delete(key); this.emitters.delete(key);
+    for (let i = 0; i < chunk.blocks.length; i++) {
+      const def = getBlockDef(chunk.blocks[i]);
+      if (def.skyFilter) this.filterChunks.add(key);
+      const level = Math.min(C.maxLevel, def.emission);
+      if (!level) continue;
+      const x = chunk.cx * CHUNK_SIZE + i % CHUNK_SIZE;
+      const y = chunk.cy * CHUNK_SIZE + Math.floor(i / (CHUNK_SIZE * CHUNK_SIZE));
+      const z = chunk.cz * CHUNK_SIZE + Math.floor(i / CHUNK_SIZE) % CHUNK_SIZE;
+      sources.set(this.key(x,y,z), {x,y,z,level});
     }
+    if (sources.size) this.emitters.set(key, sources);
+  }
+  // A streamed world (world.lightRows set) gets whole chunk columns as they
+  // arrive and loses them when dropped. Light buffers of the column and its
+  // neighbours are discarded: they are relit when next requested.
+  setColumn(cx, cz, chunks) {
+    const w=this.world;
+    this.dropColumn(cx, cz);
+    for (const chunk of chunks) { const key=chunkKey(cx,chunk.cy,cz); w.chunks.set(key,chunk); this.indexChunk(key,chunk); }
+  }
+  dropColumn(cx, cz) {
+    const w=this.world;
+    for (let cy=Math.floor(w.minY/CHUNK_SIZE);cy<=Math.floor((w.sizeY-1)/CHUNK_SIZE);cy++) {
+      const key=chunkKey(cx,cy,cz); w.chunks.delete(key); this.emitters.delete(key); this.filterChunks.delete(key);
+      for (let dz=-1;dz<=1;dz++) for (let dx=-1;dx<=1;dx++) for (let dy=-1;dy<=1;dy++) this.buffers.delete(chunkKey(cx+dx,cy+dy,cz+dz));
+    }
+    // Vertical rays through the column.
+    for (let z=cz*CHUNK_SIZE;z<(cz+1)*CHUNK_SIZE;z++) for (let x=cx*CHUNK_SIZE;x<(cx+1)*CHUNK_SIZE;x++) this.rays[1].delete(x+w.sizeX*z);
   }
   key(x,y,z) { return x + this.world.sizeX * (z + this.world.sizeZ * (y - this.world.minY)); }
   buffer(x,y,z) { return this.buffers.get(chunkKey(Math.floor(x/CHUNK_SIZE),Math.floor(y/CHUNK_SIZE),Math.floor(z/CHUNK_SIZE))); }
@@ -31,6 +55,15 @@ export class VoxelLighting {
   // Cache first/last opaque cell on axis-aligned rays to the real boundaries.
   // Empty chunk segments are skipped. Transparent decorations never cast cover.
   rayBounds(axis, x, y, z) {
+    // A streamed world doesn't hold far chunks: horizontal rows come from
+    // the server's table (shared/worldStream.js), vertical ones from the
+    // column, which is always whole.
+    if (axis !== 1 && this.world.lightRows) {
+      const w=this.world;
+      if (x<0||z<0||x>=w.sizeX||z>=w.sizeZ||y<w.minY||y>=w.sizeY) return [Infinity,-Infinity];
+      const rows=axis===0?w.lightRows.x:w.lightRows.z, i=axis===0?rowIndexX(w,y,z):rowIndexZ(w,x,y);
+      return rows[2*i]===RAY_NONE[0]?[Infinity,-Infinity]:[rows[2*i],rows[2*i+1]];
+    }
     const w=this.world, key=axis===1 ? x+w.sizeX*z : axis===0 ? z+w.sizeZ*(y-w.minY) : x+w.sizeX*(y-w.minY);
     const cache=this.rays[axis];if(cache.has(key))return cache.get(key);
     const lo=axis===1?w.minY:0,hi=[w.sizeX,w.sizeY,w.sizeZ][axis];
@@ -91,6 +124,23 @@ export class VoxelLighting {
       return lx<0||lx>=sx||ly<0||ly>=sy||lz<0||lz>=sz ? 0 : values[lx+sx*lz+sxz*ly];
     };
   }
+  // Sky light filtered away above each y in y0..y1 of a column (the sum of
+  // skyFilter over the blocks above), or null when nothing filters it.
+  columnFilter(x, z, y0, y1) {
+    const w=this.world, cx=Math.floor(x/CHUNK_SIZE), cz=Math.floor(z/CHUNK_SIZE);
+    let out=null, acc=0;
+    for(let cy=Math.floor((w.sizeY-1)/CHUNK_SIZE);cy>=Math.floor(y0/CHUNK_SIZE);cy--) {
+      const key=chunkKey(cx,cy,cz), base=cy*CHUNK_SIZE;
+      if(!this.filterChunks.has(key)) { if(out) for(let y=Math.min(y1,base+CHUNK_SIZE-1);y>=Math.max(y0,base);y--)out[y-y0]=acc; continue; }
+      const chunk=w.chunks.get(key); if(!chunk)continue;
+      const offset=mod(x)+CHUNK_SIZE*mod(z);
+      for(let y=Math.min(w.sizeY-1,base+CHUNK_SIZE-1);y>=base;y--) {
+        if(y>=y0&&y<=y1){ if(acc&&!out)out=new Float32Array(y1-y0+1).fill(0); if(out)out[y-y0]=acc; }
+        acc+=getBlockDef(chunk.blocks[offset+CHUNK_SIZE*CHUNK_SIZE*(y-base)]).skyFilter??0;
+      }
+    }
+    return out;
+  }
   openAirFlood(box) {
     const w=this.world,r=Math.ceil(C.maxLevel/C.openAirLoss)-1,loss=C.openAirLoss;
     const x0=Math.max(0,box.x0-r),z0=Math.max(0,box.z0-r),y0=Math.max(w.minY,box.y0-r);
@@ -101,10 +151,10 @@ export class VoxelLighting {
     const floods=[sky,voidLight], buckets=floods.map(()=>Array.from({length:C.maxLevel+1},()=>[]));
     if(sx>0&&sz>0&&sy>0) {
       for(let z=z0;z<=z1;z++)for(let x=x0;x<=x1;x++) {
-        const vertical=this.rayBounds(1,x,y0,z);
+        const vertical=this.rayBounds(1,x,y0,z), filter=this.columnFilter(x,z,y0,y1);
         for(let y=y0;y<=y1;y++) {
           const i=index(x,y,z);opaque[i]=getBlockDef(w.getBlock(x,y,z)).lightOpaque?1:0;if(opaque[i])continue;
-          if(y>vertical[1])sky[i]=C.maxLevel;
+          if(y>vertical[1])sky[i]=filter?Math.max(0,Math.round(C.maxLevel-filter[y-y0])):C.maxLevel;
           const a=this.rayBounds(0,x,y,z),b=this.rayBounds(2,x,y,z);
           const sideOpen=x<a[0]||x>a[1]||z<b[0]||z>b[1];
           // Roof-and-floor-enclosed air is a cavity, rather than exterior
@@ -173,8 +223,16 @@ export class VoxelLighting {
     for (const {x,y,z,id,oldId} of edits) {
       const newDef=getBlockDef(id), oldDef=getBlockDef(oldId);
       const opaqueChanged=newDef.lightOpaque!==oldDef.lightOpaque;
+      // A filter block coming or going changes the sky light below it.
+      if((newDef.skyFilter??0)!==(oldDef.skyFilter??0)) {
+        if(newDef.skyFilter)this.filterChunks.add(chunkKey(Math.floor(x/CHUNK_SIZE),Math.floor(y/CHUNK_SIZE),Math.floor(z/CHUNK_SIZE)));
+        airBoxes.push({lo:[x-ra,w.minY,z-ra],hi:[x+ra,y+ra,z+ra]});
+      }
       const before=opaqueChanged?[0,1,2].map(axis=>this.rayBounds(axis,x,y,z)):null;
       w.setBlock(x,y,z,id);
+      // Placing a block can only widen a row's opaque span; removals keep the
+      // server's bounds (it alone sees the whole row).
+      if (w.lightRows && newDef.lightOpaque && !oldDef.lightOpaque) addOpaque(w,w.lightRows,x,y,z);
       const ck=chunkKey(Math.floor(x/CHUNK_SIZE),Math.floor(y/CHUNK_SIZE),Math.floor(z/CHUNK_SIZE));
       if (newDef.emission!==oldDef.emission) {
         let sources=this.emitters.get(ck); if (!sources) this.emitters.set(ck,sources=new Map());

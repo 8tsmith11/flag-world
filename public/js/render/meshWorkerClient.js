@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { chunkKey } from '/shared/world.js';
 import { LIGHTING as C } from '/shared/config.js';
+import { BLOCK } from '/shared/blocks.js';
 
 // Only a chunk's 3x3x3 neighbourhood is copied. The bounded queue keeps memory
 // and main-thread copying independent of the total size of the world.
@@ -22,6 +23,12 @@ export class MeshWorkerClient {
       const k=chunkKey(chunk.cx+dx,chunk.cy+dy,chunk.cz+dz),neighbour=world.chunks.get(k);
       if(neighbour)chunks.set(k,{cx:neighbour.cx,cy:neighbour.cy,cz:neighbour.cz,blocks:neighbour.blocks});
       const light=world.lightChunks?.get(k);if(light)lightChunks.set(k,light);
+    }
+    // Water surfaces darken with the depth below them: send the column's next
+    // chunks down too, so the worker can see up to 48 blocks of water.
+    if(chunk.blocks.includes(BLOCK.WATER))for(let dy=-3;dy<=-2;dy++) {
+      const k=chunkKey(chunk.cx,chunk.cy+dy,chunk.cz),below=world.chunks.get(k);
+      if(below)chunks.set(k,{cx:below.cx,cy:below.cy,cz:below.cz,blocks:below.blocks});
     }
     this.pending.set(key,{chunk,stale:false,result:null});
     this.worker.postMessage({key,world:{sizeX:world.sizeX,sizeY:world.sizeY,sizeZ:world.sizeZ,minY:world.minY,chunks,lightChunks}});

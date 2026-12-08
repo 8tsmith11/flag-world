@@ -15,7 +15,7 @@ import { sampleSnapshots, resetSnapshots } from './snapshotInterpolation.js';
 import { ITEM_SIZE, COW_WIDTH, COW_HEIGHT, CRAWLER_WIDTH, CRAWLER_HEIGHT, LIGHTING as C, NAMETAG } from '/shared/config.js';
 import { ENTITY_TYPE } from '/shared/protocol.js';
 import {
-  createPlayerModel, createItemModel, createArrowModel, createCowModel, createDragonModel,
+  createPlayerModel, createItemModel, disposeModel, createArrowModel, createCowModel, createDragonModel,
   createCrawlerModel, createEelModel, animatePlayer, animateCow, animateDragon, animateCrawler, animateEel, swingPlayer, poseHeldTool,
 } from './models.js';
 import { GrappleLine } from './grappleLine.js';
@@ -228,10 +228,7 @@ function lerpAngle(a, b, t) {
 }
 
 function disposeObject(obj) {
-  obj.traverse((o) => {
-    o.geometry?.dispose();
-    o.material?.dispose();
-  });
+  disposeModel(obj);
 }
 
 export class EntityRenderer {

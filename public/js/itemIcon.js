@@ -1,5 +1,6 @@
-// Small DOM icons for items in the hotbar and inventory screen: blocks are a
-// shaded square of their color, tools are drawn from simple shapes.
+// Small DOM icons for items in the hotbar and inventory screen: blocks are
+// pictures of their 3D models (textured like the world, render/itemIconRenderer.js;
+// shaped ones listed in rendersIcon too), tools are drawn from simple shapes.
 
 import { getItemDef, ITEM_TIPS } from '/shared/items.js';
 import { BLOCK, getBlockDef } from '/shared/blocks.js';
@@ -11,6 +12,7 @@ import { ARROW_DAMAGE, CROSSBOW_ARROW_DAMAGE, TICK_RATE, GRAPPLE_RANGE, GRAPPLE_
   QUARRY_REGROW_TIME } from '/shared/config.js';
 
 import { rodStats, ENVIRONMENT_NAMES, BAIT } from '/shared/fishing.js';
+import { itemIconURL, rendersIcon } from './render/itemIconRenderer.js';
 
 let tooltip = null;
 // Your chosen fishing bait (from the server's inventory message), for rod tooltips.
@@ -136,7 +138,12 @@ export function itemIcon(item) {
   const def = getItemDef(item);
   const icon = document.createElement('div');
   icon.className = 'icon';
-  if (def.icon) {
+  const url = rendersIcon(item) ? itemIconURL(item) : null;
+  if (url) {
+    icon.classList.add('model');
+    const image = document.createElement('img'); image.src = url; image.alt = def.name;
+    icon.append(image);
+  } else if (def.icon) {
     const image = document.createElement('img'); image.src = def.icon; image.alt = def.name;
     image.style.cssText = 'width:100%;height:100%;object-fit:contain;image-rendering:pixelated';
     icon.append(image);
@@ -223,9 +230,16 @@ export function itemIcon(item) {
     icon.classList.add('door');
     icon.style.background = cssColor(def.color);
   } else {
-    icon.classList.add('block');
-    if (item === BLOCK.QUARRY_STONE) icon.classList.add('quarry');
-    icon.style.background = cssColor(def.color);
+    const url = itemIconURL(item);
+    if (url) {
+      icon.classList.add('model');
+      const image = document.createElement('img'); image.src = url; image.alt = def.name;
+      icon.append(image);
+    } else {
+      icon.classList.add('block');
+      if (item === BLOCK.QUARRY_STONE) icon.classList.add('quarry');
+      icon.style.background = cssColor(def.color);
+    }
   }
   return icon;
 }

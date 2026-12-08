@@ -1,6 +1,7 @@
 import { BLOCK_TEXTURE as TEXTURES } from '/shared/config.js';
 import { plantMaterial } from './plantMaterial.js';
 import { TEXTURE_TILES, ATLAS_ROWS } from '/shared/blockTextures.js';
+import { tileCanvas } from './blockTiles.js';
 // Keeps chunk meshes in the scene for chunks within the view distance of the
 // camera (horizontally), building the nearest ones first, a few per frame,
 // rebuilding any marked dirty, and unloading ones that fall out of range.
@@ -11,280 +12,36 @@ import { LightingClient, litMaterial } from './voxelLighting.js';
 import { CHUNK_SIZE, LIGHTING as C, GLASS_SETTINGS } from '/shared/config.js';
 import { chunkKey } from '/shared/world.js';
 import { MeshWorkerClient, restoreGeometries } from './meshWorkerClient.js';
+import { LodRenderer } from './lodRenderer.js';
+import { getBlockDef, BLOCK } from '/shared/blocks.js';
+
+// Blocks that hide whatever touches them and are drawn as plain cubes: a chunk
+// made only of these, whose neighbours' touching layers are too, has nothing
+// to draw (about a quarter of an island world's chunks are buried like that).
+const FULL = new Uint8Array(256);
+for (let id = 1; id < 256; id++) {
+  const def = getBlockDef(id);
+  FULL[id] = def && !def.transparent && !def.shape && id !== BLOCK.BRANCH ? 1 : 0;
+}
+function allFull(blocks) { for (let i = 0; i < blocks.length; i++) if (!FULL[blocks[i]]) return false; return true; }
+// The layer of `chunk` touching its neighbour along axis (0 x, 1 y, 2 z) at side 0 or 15.
+function layerFull(chunk, axis, side) {
+  if (!chunk) return false;
+  const S = CHUNK_SIZE, b = chunk.blocks;
+  for (let p = 0; p < S; p++) for (let q = 0; q < S; q++) {
+    const i = axis === 0 ? side + S * (q + S * p) : axis === 1 ? p + S * (q + S * side) : p + S * (side + S * q);
+    if (!FULL[b[i]]) return false;
+  }
+  return true;
+}
 
 // Meshes built per frame.
 const BUILDS_PER_FRAME = C.buildsPerFrame;
 // Loaded chunks are kept until this much past the view distance, so walking
 // back and forth over the edge doesn't rebuild them.
 const UNLOAD_MARGIN = C.unloadMargin;
-
-function ironTexture(dark = '#9d603d', light = '#e5b278', middle = '#d39b61') {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 32;
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#858787';
-  ctx.fillRect(0, 0, 32, 32);
-  let seed = 0x83f15;
-  const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
-  for (let i = 0; i < 260; i++) {
-    const g = Math.floor(105 + random() * 75);
-    ctx.fillStyle = `rgb(${g},${g},${g})`;
-    ctx.fillRect(Math.floor(random() * 32), Math.floor(random() * 32), 1 + Math.floor(random() * 3), 1 + Math.floor(random() * 3));
-  }
-  for (let i = 0; i < 14; i++) {
-    const x = Math.floor(random() * 30), y = Math.floor(random() * 30);
-    ctx.fillStyle = i % 3 === 0 ? middle : dark;
-    ctx.fillRect(x, y, 3 + Math.floor(random() * 4), 2 + Math.floor(random() * 3));
-    ctx.fillStyle = light;
-    ctx.fillRect(x + 1, y, 1 + Math.floor(random() * 2), 1);
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.magFilter = THREE.NearestFilter;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.generateMipmaps = true;
-
-  return texture;
-}
-
-function stoneBrickTexture(variant = 'plain') {
-  const size = 64;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#9b9b9b';
-  ctx.fillRect(0, 0, size, size);
-  ctx.fillStyle = '#777777';
-  for (let row = 0; row < 4; row++) {
-    const y = row * 16;
-    ctx.fillRect(0, y, size, 2);
-    for (let x = (row % 2) * 16; x < size + 32; x += 32) {
-      ctx.fillRect(x, y, 2, 16);
-    }
-  }
-  if (variant === 'mossy') {
-    ctx.fillStyle = '#62745a';
-    for (let i = 0; i < 28; i++) ctx.fillRect((i * 37) % size,
-      (i * 23 + 7) % size, 2 + i % 5, 1 + i % 3);
-  } else if (variant === 'cracked') {
-    ctx.strokeStyle = '#444847';
-    ctx.lineWidth = 1;
-    for (let i = 0; i < 12; i++) {
-      const x = (i * 31 + 9) % size, y = (i * 17 + 5) % size;
-      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 3, y + 4); ctx.lineTo(x + 1, y + 9); ctx.stroke();
-    }
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.magFilter = THREE.NearestFilter;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.generateMipmaps = true;
-
-  return texture;
-}
-
-// Stone bricks bound by two iron straps with rivets (reinforced wall).
-function reinforcedWallTexture() {
-  const texture = stoneBrickTexture(), canvas = texture.image, ctx = canvas.getContext('2d');
-  ctx.fillStyle = 'rgba(60,64,70,0.25)'; ctx.fillRect(0, 0, 64, 64);
-  for (const y of [9, 41]) {
-    ctx.fillStyle = '#3e4247'; ctx.fillRect(0, y, 64, 14);
-    ctx.fillStyle = '#8d939a'; ctx.fillRect(0, y + 1, 64, 11);
-    ctx.fillStyle = '#b9bfc5'; ctx.fillRect(0, y + 1, 64, 2);
-    ctx.fillStyle = '#5c6167'; ctx.fillRect(0, y + 10, 64, 2);
-    for (const x of [6, 26, 46]) {
-      ctx.fillStyle = '#2f3236'; ctx.fillRect(x, y + 4, 5, 5);
-      ctx.fillStyle = '#d6dbe0'; ctx.fillRect(x + 1, y + 4, 2, 2);
-    }
-  }
-  ctx.fillStyle = '#7b4a2a'; ctx.fillRect(56, 23, 2, 3); ctx.fillRect(12, 55, 3, 2);
-  texture.needsUpdate = true;
-  return texture;
-}
-
-// Merchant depot: a banded purple-and-wood crate with a gold coin emblem on
-// the sides and a hatch on top.
-function depotTexture(top = false) {
-  const canvas = document.createElement('canvas'); canvas.width = canvas.height = 64;
-  const c = canvas.getContext('2d');
-  c.fillStyle = '#4a2d14'; c.fillRect(0, 0, 64, 64);
-  c.fillStyle = '#8b5a2b'; c.fillRect(3, 3, 58, 58);
-  c.fillStyle = '#a8733c';
-  for (let y = 5; y < 61; y += 12) c.fillRect(3, y, 58, 6);
-  c.fillStyle = '#6b3d86'; c.fillRect(0, 0, 64, 5); c.fillRect(0, 59, 64, 5); c.fillRect(0, 0, 5, 64); c.fillRect(59, 0, 5, 64);
-  c.fillStyle = '#b67ad6'; c.fillRect(0, 0, 64, 2); c.fillRect(0, 0, 2, 64);
-  if (top) {
-    c.fillStyle = '#3b2410'; c.fillRect(18, 18, 28, 28);
-    c.fillStyle = '#6b3d86'; c.fillRect(20, 20, 24, 24);
-    c.fillStyle = '#f2c230'; c.fillRect(29, 29, 6, 6);
-  } else {
-    c.fillStyle = '#9a6a0c'; c.beginPath(); c.arc(32, 32, 13, 0, Math.PI * 2); c.fill();
-    c.fillStyle = '#f2c230'; c.beginPath(); c.arc(32, 32, 11, 0, Math.PI * 2); c.fill();
-    c.fillStyle = '#c8920f'; c.fillRect(29, 24, 6, 16);
-    c.fillStyle = '#fff1a6'; c.fillRect(25, 25, 3, 3);
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
-}
-
-// Shrine bricks: large weathered sandstone blocks with gold-inlaid seams.
-function shrineBrickTexture() {
-  const canvas = document.createElement('canvas'); canvas.width = canvas.height = 64;
-  const c = canvas.getContext('2d');
-  c.fillStyle = '#6e6450'; c.fillRect(0, 0, 64, 64);
-  for (let row = 0; row < 2; row++) for (let col = -1; col < 2; col++) {
-    const x = col * 32 + (row ? 16 : 0) + 2, y = row * 32 + 2;
-    c.fillStyle = (row + col) % 2 ? '#a89a7c' : '#9d9074'; c.fillRect(x, y, 28, 28);
-    c.fillStyle = '#b8ab8c'; c.fillRect(x, y, 28, 3);
-    c.fillStyle = '#857a62'; c.fillRect(x, y + 25, 28, 3);
-  }
-  c.fillStyle = '#d6b04a';
-  c.fillRect(0, 31, 64, 2); c.fillRect(31, 33, 2, 31); c.fillRect(15, 0, 2, 31); c.fillRect(47, 0, 2, 31);
-  const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
-}
-
-// Tilled farmland from above: raised ridges of loose soil between darker
-// furrows, in lines across the block.
-function farmlandTexture() {
-  const canvas = document.createElement('canvas'); canvas.width = canvas.height = 64;
-  const c = canvas.getContext('2d');
-  c.fillStyle = '#5b3a22'; c.fillRect(0, 0, 64, 64);
-  for (let row = 0; row < 4; row++) {
-    const y = row * 16;
-    c.fillStyle = '#3a2414'; c.fillRect(0, y, 64, 4);          // furrow
-    c.fillStyle = '#4a2e1a'; c.fillRect(0, y + 4, 64, 2);      // its shaded edge
-    c.fillStyle = '#6e4a2c'; c.fillRect(0, y + 8, 64, 4);      // ridge top
-  }
-  // Clods: a few specks so the ridges don't look painted.
-  let seed = 7;
-  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let i = 0; i < 60; i++) { c.fillStyle = rand() < 0.5 ? '#77512f' : '#43291a'; c.fillRect(Math.floor(rand() * 64), Math.floor(rand() * 64), 2, 2); }
-  const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
-}
-
-function basaltTempleTexture(chiseled = false) {
-  const canvas = document.createElement('canvas'); canvas.width = canvas.height = 64;
-  const c = canvas.getContext('2d');
-  c.fillStyle = '#2c292e'; c.fillRect(0, 0, 64, 64);
-  if (chiseled) {
-    c.strokeStyle = '#514348'; c.lineWidth = 3;
-    c.strokeRect(4, 4, 56, 56); c.strokeRect(11, 11, 42, 42);
-    c.beginPath(); c.moveTo(32, 14); c.lineTo(50, 32); c.lineTo(32, 50);
-    c.lineTo(14, 32); c.closePath(); c.stroke();
-    c.fillStyle = '#8d492d'; c.fillRect(28, 28, 8, 8);
-  } else {
-    c.fillStyle = '#49434a';
-    for (let row = 0; row < 4; row++) {
-      const y = row * 16;
-      c.fillRect(0, y, 64, 2);
-      for (let x = row % 2 ? 16 : 0; x < 64; x += 32) c.fillRect(x, y, 2, 16);
-    }
-    c.fillStyle = '#211f24';
-    for (let row = 0; row < 4; row++) c.fillRect(0, row * 16 + 15, 64, 1);
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.magFilter = THREE.NearestFilter;
-  return texture;
-}
-
-function patternedTexture(kind) {
-  const size = 64;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (kind === 'planks') {
-    ctx.fillStyle = '#75502d'; ctx.fillRect(0, 0, size, size);
-    for (let row = 0; row < 4; row++) {
-      const y = row * 16;
-      ctx.fillStyle = row % 2 ? '#ae8350' : '#a67a47';
-      ctx.fillRect(0, y + 1, size, 14);
-      ctx.fillStyle = '#d1a269'; ctx.fillRect(0, y + 2, size, 1);
-      ctx.fillStyle = '#684525'; ctx.fillRect((row % 2 ? 22 : 43), y + 1, 2, 14);
-    }
-  } else if (kind === 'woodSides') {
-    ctx.fillStyle = '#76502d'; ctx.fillRect(0, 0, size, size);
-    for (let stripe = 0; stripe < 15; stripe++) {
-      ctx.fillStyle = stripe % 3 ? '#8e6338' : '#593a21';
-      ctx.fillRect(stripe * 5, 0, 2 + stripe % 3, size);
-    }
-  } else if (kind === 'woodEnds') {
-    ctx.fillStyle = '#a47a49'; ctx.fillRect(0, 0, size, size);
-    ctx.strokeStyle = '#654522'; ctx.lineWidth = 2;
-    for (let radius = 5; radius <= 29; radius += 5) {
-      ctx.beginPath(); ctx.ellipse(32, 32, radius, radius * 0.88, 0, 0, Math.PI * 2); ctx.stroke();
-    }
-  } else {
-    ctx.fillStyle = '#303840'; ctx.fillRect(0, 0, size, size);
-    for (let i = 0; i < 36; i++) {
-      const x = (i * 37 + 11) % size, y = (i * 29 + 7) % size;
-      ctx.fillStyle = i % 3 ? '#252e36' : '#49515a';
-      ctx.fillRect(x, y, 2 + i % 4, 1 + i % 3);
-    }
-    ctx.strokeStyle = '#6da8b0'; ctx.lineWidth = 1;
-    for (let i = 0; i < 6; i++) {
-      const x = (i * 41 + 7) % size, y = (i * 19 + 9) % size;
-      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 5, y + 2); ctx.lineTo(x + 3, y + 7); ctx.stroke();
-    }
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.magFilter = THREE.NearestFilter;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.generateMipmaps = true;
-
-  return texture;
-}
-
-// Historical artwork from 6dd61a9 (also preserved in 5be99f1).
-function goblinBrickTexture() {
-  const size = 32;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#1f1e14';
-  ctx.fillRect(0, 0, size, size);
-  let seed = 0x6b1e5;
-  const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
-  const rows = [0, 8, 16, 24, 32];
-  for (let row = 0; row < 4; row++) {
-    const top = rows[row] + 1, bottom = rows[row + 1] - 1;
-    let x = row % 2 ? -6 : 0;
-    while (x < size) {
-      const length = 9 + Math.floor(random() * 7);
-      const r = 66 + Math.floor(random() * 22), g = 68 + Math.floor(random() * 20), b = 40 + Math.floor(random() * 12);
-      ctx.fillStyle = `rgb(${r},${g},${b})`;
-      // Chipped corners: each brick is inset a little differently.
-      const inset = random() < 0.5 ? 1 : 0;
-      ctx.fillRect(x + 1, top + inset, length - 1, bottom - top - inset + (random() < 0.3 ? 0 : 1));
-      if (x < 0) ctx.fillRect(x + 1 + size, top + inset, length - 1, bottom - top - inset);
-      // Darker lower edge, lighter upper edge for a rough bevel.
-      ctx.fillStyle = 'rgba(20,18,10,0.45)';
-      ctx.fillRect(x + 1, bottom - 1, length - 1, 1);
-      ctx.fillStyle = 'rgba(150,150,100,0.25)';
-      ctx.fillRect(x + 1, top + inset, length - 1, 1);
-      x += length;
-    }
-  }
-  for (let i = 0; i < 90; i++) {
-    const shade = random() < 0.6 ? 'rgba(25,22,12,0.5)' : 'rgba(120,118,80,0.35)';
-    ctx.fillStyle = shade;
-    ctx.fillRect(Math.floor(random() * size), Math.floor(random() * size), 1, 1);
-  }
-  for (let i = 0; i < 7; i++) {
-    ctx.fillStyle = i % 2 ? '#4d6a2a' : '#3d5a24';
-    ctx.fillRect(Math.floor(random() * size), rows[Math.floor(random() * 4) + 1] - 2, 2 + Math.floor(random() * 3), 1 + Math.floor(random() * 2));
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.magFilter = THREE.NearestFilter;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.generateMipmaps = true;
-  return texture;
-}
+// Light buffers stay this much further out than meshes before being freed.
+const LIGHT_KEEP_MARGIN = 48;
 
 function lavaTexture() {
   const canvas=document.createElement('canvas');canvas.width=canvas.height=32;
@@ -305,20 +62,7 @@ function lavaTexture() {
 
 // Extruded gutters isolate tiles through the useful mip levels.
 function blockAtlas(renderer) {
-  const sources = { ore: ironTexture(), copperOre: ironTexture('#9d4c30', '#eba36c', '#c67645'),
-    tinOre: ironTexture('#788e9b', '#d9e5e8', '#a9bdc7'), bricks: stoneBrickTexture(), mossyBricks: stoneBrickTexture('mossy'),
-    crackedBricks: stoneBrickTexture('cracked'), basaltBricks: basaltTempleTexture(), chiseledBasalt: basaltTempleTexture(true), planks: patternedTexture('planks'),
-    woodSides: patternedTexture('woodSides'), woodEnds: patternedTexture('woodEnds'), quarry: patternedTexture('quarry') };
-  sources.goblinBricks = goblinBrickTexture();
-  sources.reinforcedWall = reinforcedWallTexture();
-  sources.depotSide = depotTexture(); sources.depotTop = depotTexture(true);
-  sources.shrineBricks = shrineBrickTexture();
-  sources.farmland = farmlandTexture();
-  const torchCanvas=document.createElement('canvas');torchCanvas.width=torchCanvas.height=32;
-  const tc=torchCanvas.getContext('2d');tc.fillStyle='#9a6837';tc.fillRect(0,0,32,32);
-  tc.fillStyle='#d19a52';for(let x=0;x<32;x+=8)tc.fillRect(x,0,2,32);
-  tc.fillStyle='#ffe8a0';tc.fillRect(0,0,32,6);tc.fillStyle='#ed9034';tc.fillRect(0,6,32,2);
-  sources.torch=new THREE.CanvasTexture(torchCanvas);
+  const sources = Object.fromEntries(TEXTURE_TILES.map((name) => [name, { image: tileCanvas(name), dispose() {} }]));
   const size = TEXTURES.tileSize;
   const canvas = document.createElement('canvas'), stride = TEXTURES.tileStride, pad = (stride - size) / 2;
   canvas.width = TEXTURES.atlasColumns * stride; canvas.height = ATLAS_ROWS * stride;
@@ -346,6 +90,10 @@ function blockAtlas(renderer) {
   texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
   return texture;
 }
+
+// Streamed worlds: how many chunk columns around a chunk must be loaded
+// before it is lit and meshed.
+const COLUMN_REACH = 2;
 
 export class ChunkRenderer {
   constructor(scene, world, viewDistance, renderer) {
@@ -375,6 +123,9 @@ export class ChunkRenderer {
       depthWrite: false,
       side: THREE.DoubleSide,
     }),this.daylight);
+    // See-through blocks with a texture (ice).
+    this.frostedMaterial = litMaterial(new THREE.MeshBasicMaterial({ map: this.atlas, vertexColors: true,
+      transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide }), this.daylight);
     this.lavaTexture=lavaTexture();
     this.lavaMaterial=new THREE.MeshBasicMaterial({map:this.lavaTexture,vertexColors:true,side:THREE.DoubleSide});
     this.glassMaterial = litMaterial(new THREE.MeshBasicMaterial({ vertexColors: true,
@@ -382,13 +133,23 @@ export class ChunkRenderer {
     const plants=plantMaterial(this.daylight,this.windTime,renderer);this.plantMaterial=plants.material;this.plantReady=plants.ready;
     this.lighting=new LightingClient(world,this.dirty);
     this.meshing=new MeshWorkerClient(world);
-    this.lastRemeshMs=0;this.buildCount=0;
-    world.onBlockChanged = (x,y,z,id,oldId) => {this.markBlockDirty(x,y,z);this.lighting.edit(x,y,z,id,oldId);};
+    this.lastRemeshMs=0;this.buildCount=0;this.detailedColumns=new Set();
+    this.buried=new Map();
+    // Far terrain past the view distance (off until setLodDistance).
+    this.lod=new LodRenderer(scene,world,this.daylight);this.lodDistance=0;
+    world.onBlockChanged = (x,y,z,id,oldId) => {this.markBlockDirty(x,y,z);this.lighting.edit(x,y,z,id,oldId);this.lod.blockChanged(x,y,z);};
   }
 
   setViewDistance(distance) {
     this.viewDistance = distance;
     this.queueFrom = null;
+    this.lod.setDistances(distance, this.lodDistance);
+  }
+
+  // How far the low-detail far terrain reaches (0 or <= the view distance: none).
+  setLodDistance(distance) {
+    this.lodDistance = distance;
+    this.lod.setDistances(this.viewDistance, distance);
   }
 
   // A block change can expose faces in neighbouring chunks when it sits on a border.
@@ -406,8 +167,60 @@ export class ChunkRenderer {
     for (const ax of xs) for (const ay of ys) for (const az of zs) {
       const key=chunkKey(ax,ay,az);this.dirty.add(key);this.meshing.invalidate(key);
     }
+    // Any edit can unbury the chunk and its six neighbours.
+    for (const [dx,dy,dz] of [[0,0,0],[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]]) {
+      const key=chunkKey(cx+dx,cy+dy,cz+dz);
+      if(this.buried.get(key)){this.buried.delete(key);this.dirty.add(key);}else this.buried.delete(key);
+    }
     // A block placed in empty sky may have created a chunk the queue doesn't know.
     if (!this.meshes.has(chunkKey(cx, cy, cz))) this.queueFrom = null;
+  }
+
+  // Streamed worlds (worldStreamClient.js): a chunk column arrived or was
+  // replaced. Its neighbours' light and meshes may have depended on it.
+  columnArrived(cx, cz, chunks) {
+    this.lighting.setColumn(cx, cz, chunks);
+    this.forColumns(cx, cz, COLUMN_REACH, (key) => {
+      this.buried.delete(key);
+      if (this.meshes.has(key)) { this.dirty.add(key); this.meshing.invalidate(key); }
+    });
+    this.queueStale = true;
+  }
+
+  columnDropped(cx, cz) {
+    this.lighting.dropColumn(cx, cz);
+    this.forColumns(cx, cz, 0, (key) => { this.unload(key); this.dirty.delete(key); });
+    this.forColumns(cx, cz, COLUMN_REACH, (key) => this.buried.delete(key));
+    this.queueStale = true;
+  }
+
+  forColumns(cx, cz, reach, fn) {
+    const w = this.world;
+    for (let cy = Math.floor(w.minY / CHUNK_SIZE) - 1; cy <= Math.floor((w.sizeY - 1) / CHUNK_SIZE) + 1; cy++)
+      for (let dz = -reach; dz <= reach; dz++) for (let dx = -reach; dx <= reach; dx++) fn(chunkKey(cx + dx, cy, cz + dz));
+  }
+
+  // A mesh samples its neighbours' light, which depends on blocks up to two
+  // columns away: those must all be here (always true for a world generated
+  // here, which has every column).
+  columnsReady(chunk) {
+    const ready = this.world.columnReady;
+    if (!ready) return true;
+    for (let dz = -COLUMN_REACH; dz <= COLUMN_REACH; dz++) for (let dx = -COLUMN_REACH; dx <= COLUMN_REACH; dx++) if (!ready(chunk.cx + dx, chunk.cz + dz)) return false;
+    return true;
+  }
+
+  // Nothing to draw: solid all through, with solid neighbours (cached).
+  isBuried(chunk) {
+    const key=chunkKey(chunk.cx,chunk.cy,chunk.cz);
+    let value=this.buried.get(key);
+    if(value===undefined) {
+      const n=(dx,dy,dz)=>this.world.chunks.get(chunkKey(chunk.cx+dx,chunk.cy+dy,chunk.cz+dz));
+      value=allFull(chunk.blocks)&&layerFull(n(1,0,0),0,0)&&layerFull(n(-1,0,0),0,CHUNK_SIZE-1)
+        &&layerFull(n(0,1,0),1,0)&&layerFull(n(0,-1,0),1,CHUNK_SIZE-1)&&layerFull(n(0,0,1),2,0)&&layerFull(n(0,0,-1),2,CHUNK_SIZE-1);
+      this.buried.set(key,value);
+    }
+    return value;
   }
 
   // Horizontal distance from (x, z) to a chunk's center.
@@ -417,11 +230,21 @@ export class ChunkRenderer {
 
   update(x, z, camera) {
     if(this.disposed)return;
-    this.windTime.value=performance.now()/1000;
-    this.lavaTexture.offset.set(this.windTime.value*0.015,this.windTime.value*0.01);
-    if(camera)camera.getWorldDirection(this.viewDirection);
-    if(camera)for(const entry of this.meshes.values()) {
+    this.updateMeshes(x, z, camera);
+    if(camera)this.finishFrame(camera);
+  }
+
+  // After this frame's builds and unloads: hand columns between far terrain
+  // and detail, then decide which meshes draw.
+  finishFrame(camera) {
+    this.handoff();
+    const lod=this.lod.enabled;
+    camera.getWorldDirection(this.viewDirection);
+    for(const entry of this.meshes.values()) {
+      // With far terrain on, a column draws in detail only once complete.
+      const shown=!lod||this.detailedColumns.has(entry.column);
       for(const mesh of entry.draws) {
+        if(!shown){mesh.visible=false;continue;}
         // Linear fog is completely opaque at its far distance. Skip whole
         // meshes beyond it, including caves far below the camera in tall worlds.
         const sphere=mesh.geometry.boundingSphere;
@@ -432,13 +255,40 @@ export class ChunkRenderer {
         mesh.visible=depth<=this.scene.fog.far+sphere.radius;
       }
     }
+    this.lod.update(camera);
+  }
+
+  // Columns whose every drawable chunk (not buried) has a mesh. Recomputed
+  // only when meshes or chunks come or go.
+  handoff() {
+    const signature=`${this.buildCount},${this.meshes.size},${this.world.chunks.size},${this.lod.enabled}`;
+    if(signature===this.handoffSignature)return;
+    this.handoffSignature=signature;
+    const complete=new Map();
+    for(const chunk of this.world.chunks.values()) {
+      if(this.isBuried(chunk))continue;
+      const column=chunk.cx+','+chunk.cz,has=this.meshes.has(chunkKey(chunk.cx,chunk.cy,chunk.cz));
+      complete.set(column,(complete.get(column)??true)&&has);
+    }
+    this.detailedColumns=new Set();
+    for(const [column,done] of complete)if(done)this.detailedColumns.add(column);
+    this.lod.setDetailed(this.detailedColumns);
+  }
+
+  updateMeshes(x, z, camera) {
+    this.windTime.value=performance.now()/1000;
+    this.lavaTexture.offset.set(this.windTime.value*0.015,this.windTime.value*0.01);
     const key = `${Math.floor(x / CHUNK_SIZE)},${Math.floor(z / CHUNK_SIZE)}`;
+    // Columns arriving refresh the queue, at most a few times a second.
+    if (this.queueStale && performance.now() - (this.queueBuiltAt ?? 0) > 200) this.queueFrom = null;
     if (key !== this.queueFrom) {
+      this.queueStale = false; this.queueBuiltAt = performance.now();
       this.queueFrom = key;
       this.queue = [];
       for (const chunk of this.world.chunks.values()) {
         const d = this.distanceTo(chunk, x, z);
-        if (d <= this.viewDistance) this.queue.push({ chunk, d });
+        // Buried chunks need neither light nor a mesh.
+        if (d <= this.viewDistance && this.columnsReady(chunk) && !this.isBuried(chunk)) this.queue.push({ chunk, d });
       }
       this.queue.sort((a, b) => a.d - b.d);
       this.buildCursor = 0;
@@ -446,6 +296,9 @@ export class ChunkRenderer {
       for (const [meshKey, entry] of this.meshes) {
         if (this.distanceTo(entry.chunk, x, z) > this.viewDistance + UNLOAD_MARGIN) this.unload(meshKey);
       }
+      // Light data well past the meshed range is dropped too (relit on return).
+      const keep=this.viewDistance+UNLOAD_MARGIN+LIGHT_KEEP_MARGIN;
+      this.lighting.unloadFar((cx,cz)=>Math.hypot((cx+0.5)*CHUNK_SIZE-x,(cz+0.5)*CHUNK_SIZE-z)>keep);
     }
 
     if(this.lighting.edits || this.error)return;
@@ -465,6 +318,10 @@ export class ChunkRenderer {
     for (const k of this.dirty) {
       const chunk=this.world.chunks.get(k);
       if(!chunk||this.distanceTo(chunk,x,z)>this.viewDistance+UNLOAD_MARGIN){this.dirty.delete(k);continue;}
+      if(!this.columnsReady(chunk))continue;
+      if(this.isBuried(chunk)){this.dirty.delete(k);this.unload(k);continue;}
+      // Not in the queue (it was buried until this edit): light it now.
+      if(!this.lighting.ready.has(k))this.lighting.requestCell(chunk.cx*CHUNK_SIZE,chunk.cy*CHUNK_SIZE,chunk.cz*CHUNK_SIZE);
       if(this.lighting.ready.has(k)&&this.meshing.request(k,chunk))this.dirty.delete(k);
       if(this.meshing.pending.size>=C.meshWorkerBatch||performance.now()>=deadline)return;
     }
@@ -472,7 +329,9 @@ export class ChunkRenderer {
       const { chunk } = this.queue[this.buildCursor];
       const k = chunkKey(chunk.cx, chunk.cy, chunk.cz);
       if (this.meshes.has(k)||this.meshing.pending.has(k)) { this.buildCursor++; continue; }
-      if (!this.lighting.ready.has(k)) break;
+      // Waiting for its light. Ask again: a column arriving nearby may have
+      // discarded the light (or its answer) since the queue first asked.
+      if (!this.lighting.ready.has(k)) { this.lighting.requestCell(chunk.cx * CHUNK_SIZE, chunk.cy * CHUNK_SIZE, chunk.cz * CHUNK_SIZE); break; }
       this.buildCursor++;
       this.meshing.request(k,chunk);
       if (performance.now() >= deadline) break;
@@ -484,16 +343,17 @@ export class ChunkRenderer {
     this.unload(key);
     this.dirty.delete(key);
     const entry = {
-      chunk,
+      chunk, column: chunk.cx + ',' + chunk.cz,
       plants:geo.plants&&new THREE.Mesh(geo.plants,this.plantMaterial),
       opaque: geo.opaque && new THREE.Mesh(geo.opaque, this.opaqueMaterial),
       textured: geo.textured && new THREE.Mesh(geo.textured, this.texturedMaterial),
       glow: geo.glow && new THREE.Mesh(geo.glow, this.glowMaterial),
       transparent: geo.transparent && new THREE.Mesh(geo.transparent, this.transparentMaterial),
+      frosted: geo.frosted && new THREE.Mesh(geo.frosted, this.frostedMaterial),
       lava: geo.lava && new THREE.Mesh(geo.lava, this.lavaMaterial),
       glass: geo.glass && new THREE.Mesh(geo.glass, this.glassMaterial),
     };
-    entry.draws=[entry.opaque,entry.textured,entry.glow,entry.transparent,entry.lava,entry.glass,entry.plants].filter(Boolean);
+    entry.draws=[entry.opaque,entry.textured,entry.glow,entry.transparent,entry.frosted,entry.lava,entry.glass,entry.plants].filter(Boolean);
     for(const mesh of entry.draws) {
       // Terrain vertices already use world coordinates; these transforms never change.
       mesh.matrixAutoUpdate=false;
@@ -507,8 +367,11 @@ export class ChunkRenderer {
       entry.transparent.renderOrder = 1;
       this.scene.add(entry.transparent);
     }
+    if (entry.frosted) { entry.frosted.renderOrder = 1; this.scene.add(entry.frosted); }
     if(entry.lava){entry.lava.renderOrder=2;this.scene.add(entry.lava);}
     if (entry.glass) { entry.glass.renderOrder = 1; this.scene.add(entry.glass); }
+    // Hidden until finishFrame decides (its column may not be complete yet).
+    for (const mesh of entry.draws) mesh.visible = false;
     this.meshes.set(key, entry);
     this.lastRemeshMs=performance.now()-started;this.buildCount++;
   }
@@ -523,6 +386,11 @@ export class ChunkRenderer {
     this.meshes.delete(key);
   }
 
+  // Every chunk in range is built and nothing is waiting to rebuild.
+  get idle() {
+    return !!this.queue.length && this.buildCursor >= this.queue.length && !this.meshing.pending.size && !this.dirty.size;
+  }
+
   get loadedCount() {
     return this.meshes.size;
   }
@@ -531,7 +399,7 @@ export class ChunkRenderer {
 
   dispose() {
     this.disposed=true;
-    this.lighting.dispose();this.meshing.dispose();
+    this.lighting.dispose();this.meshing.dispose();this.lod.dispose();
     for(const key of this.meshes.keys())this.unload(key);
     this.lavaTexture.dispose();this.lavaMaterial.dispose();
   }

@@ -59,5 +59,9 @@ export function buildability(world, terrain, config = STRUCTURE_GEN, reserved = 
     const n = cells.get(cellKey(queue[i].x + dx, queue[i].z + dz));
     if (n && !n.edge) { n.edge = queue[i].edge + 1; queue.push(n); }
   }
-  return { x0: terrain.x0, z0: terrain.z0, width: terrain.width, cells, boxes, reserved };
+  // A flat grid over the terrain's square for fast lookups (map.at(x, z)).
+  const { x0, z0, width } = terrain, grid = new Array(width * width).fill(undefined);
+  for (const c of cells.values()) grid[c.x - x0 + width * (c.z - z0)] = c;
+  const at = (x, z) => x < x0 || z < z0 || x >= x0 + width || z >= z0 + width ? undefined : grid[x - x0 + width * (z - z0)];
+  return { x0, z0, width, cells, boxes, reserved, at };
 }

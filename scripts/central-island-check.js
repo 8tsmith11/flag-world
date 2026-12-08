@@ -49,15 +49,17 @@ for (const seed of [1, 2, 3]) {
     if(isSolid(world.getBlock(x,Math.floor(waterY+p.caveHeight)+G.caveRoofMargin,z)))roofed++;
     const next=cave.points[Math.min(i+1,cave.points.length-1)], prev=cave.points[Math.max(0,i-1)];
     const dx=next.x-prev.x,dz=next.z-prev.z,len=Math.hypot(dx,dz),offset=Math.ceil(p.width/2)+1;
-    let shoulder=false;
+    let shoulder=false,offIsland=0;
     for(const sign of [-1,1]) {
       const sx=Math.round(p.x+sign*dz/len*offset),sz=Math.round(p.z-sign*dx/len*offset);
+      if(top(sx,sz)===-32768)offIsland++;
       for(let y=Math.min(waterY,p.waterY);y<=p.waterY+G.caveFloorRise+R.levelStep;y++)if(isSolid(world.getBlock(sx,y,sz))
         && !isSolid(world.getBlock(sx,y+1,sz))&&!isWater(world.getBlock(sx,y+1,sz))
         && !isSolid(world.getBlock(sx,y+2,sz)))shoulder=true;
     }
     if(shoulder)walkable++;
-    else assert.equal(i,cave.points.findLastIndex(p=>top(Math.round(p.x),Math.round(p.z))!==-32768), 'No walking shoulder');
+    // At the waterfall lip the island may end beside the water on both sides.
+    else if(offIsland<2)assert.equal(i,cave.points.findLastIndex(p=>top(Math.round(p.x),Math.round(p.z))!==-32768), 'No walking shoulder');
   }
   assert(roofed>0&&walkable>0,'Cave must be roofed and walkable');
   for(const piece of [...world.goblinPlan.fortress.pieces,world.goblinPlan.fortress.shaft])for(const p of cave.points) {

@@ -19,6 +19,7 @@ export function parseSeed(text) {
 }
 
 // teamCount is the number of occupied teams; each team gets an island/keep.
-export function generateWorld(seed, teamCount, size = DEFAULT_WORLD_SIZE, progress = () => {}) {
-  return generateWorldWithNoise(seed, teamCount, size, { createNoise2D, createNoise3D }, progress);
+// core: the central core's id (shared/cores), or 'random' for the seed's pick.
+export function generateWorld(seed, teamCount, size = DEFAULT_WORLD_SIZE, progress = () => {}, core = 'random') {
+  return generateWorldWithNoise(seed, teamCount, size, { createNoise2D, createNoise3D }, progress, core);
 }

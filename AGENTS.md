@@ -57,10 +57,11 @@ including the host, plays by opening `http://<host-ip>:3000`.
 - Chunks are sparse: `World` only stores chunks that have held a non-air
   block, and `getBlock` returns air for missing ones. Clients mesh only chunks
   within the view distance (a client setting, `VIEW_DISTANCE`), nearest first,
-  with fog ending at that distance.
+  with fog ending at that distance (or at the far-terrain LOD distance,
+  past which nothing is drawn).
 - Block changes made after generation go through `world.setBlock`;
-  the server records them, broadcasts `blockChange` and sends the full list in
-  `welcome`.
+  the server records them (for saves) and broadcasts `blockChange`; streamed
+  chunks already include them.
 - Block types live in `shared/blocks.js` with their properties (solid,
   transparent, color, breakable, hardness, breakTime, drops, shape, tileEntity).
   Block ids are bytes; never renumber. Ladders and doors encode facing/open/half
@@ -217,19 +218,17 @@ including the host, plays by opening `http://<host-ip>:3000`.
   it) comes or goes, never per tick, so range is unlimited and updates are
   the same tick; no Signal Extender exists. Gates answer a tick later (that
   step is what keeps loops from locking up; `maxGateChangesPerTick` caps a
-  runaway). Ordinary blocks never relay; gates output only from top and
-  bottom. Reactors (doors, drawbridges via `Drawbridge.command`, barrels via
+  runaway). Gates output only from top and bottom. Powered blocks (like
+  Minecraft's strong power): an ordinary full block (`conducts`) with an
+  attached lever or button that's on, a pressed plate on top, or a lit
+  gate's top or bottom facing it powers everything touching it, wire
+  included. Only sources and gates power blocks (wire never does, and a
+  block never powers the next), so power still flows one way in a tick. Reactors (doors, drawbridges via `Drawbridge.command`, barrels via
   `Explosives.ignite`, lamps, Monkey Signals) act on power edges and retry
   when blocked; anything new that reacts to power goes in
   `SignalSystem.evaluate`. Reinforced doors and drawbridges only count
   signal blocks of their own team (`signals.placed`). Settings (clock
   periods, delays, latches, teams) are `signals.save()`d.
-  Planned, not built yet (don't implement until asked):
-  - Powered blocks, like Minecraft: a lever or button on the side or top
-    of a block powers that block, and wire touching the block (on any
-    face) turns on, so a lever on a wall drives wire on the wall's other
-    side. Today a source only powers what it directly touches, and
-    ordinary blocks never relay.
 - Steam Assembler (`server/assembler.js`, `ASSEMBLER`): a slotless
   container and steam machine (fluid kind `assembler`, ticked by
   `FluidSystem.tick` like the drawbridge). Chests touching it are its
@@ -413,6 +412,93 @@ Dragon Lord, the frozen island, Void Eels, the Ancient Monkeys).
 - Update affected quest text so it matches the implementation (check numbers
   against the config they come from).
 
+## Central cores, far terrain and graphics
+
+- World sizes: the central island's radius is `centralRadius` (Small 220,
+  Medium 310, Large 420); `heightRadius` caps how tall and deep its terrain
+  is (the island's thickness, gorge and river-cave depths read it), so a
+  wide island isn't also proportionally thick. Village, cave, house, tower,
+  dungeon, dragon, eel, pond and river counts in `WORLD_SIZES` scale with the
+  central area; team, tiny, fire and ice islands sit outside it at the same
+  gaps. Fire and ice islands use `ELEMENTAL.radius` (50/60/70) with spires,
+  pools, falls, lake and glacier scaled to match.
+- Central cores (`shared/cores/`, tuning `CORE` in config): each world picks
+  one (`pickCore(seed, choice)`: Void Pit, Volcano, Abyssal Sea, Great Tree,
+  Crystal Crater), built at the middle of the central island. The core choice
+  (`'random'` or a core id) is a generation input like seed, team count and
+  size: the host picks it in the lobby (`lobbyUpdate.core`), it goes to
+  clients in `lobby`/`welcome` and is saved (`save.core`). Core radius is
+  `CORE.radiusFraction` of the central radius, plus `CORE.buffer`
+  (`coreReserveRadius`); `world.reservedZones` keeps villages, the fortress,
+  goblins, random structures, ponds, tiny islands, caves and rivers out of
+  it, and the regional terrain blends to zero there. One module per core
+  with the interface documented in `shared/cores/index.js` (`column` shapes
+  terrain inside the reserve, `build` runs before caves, `decorate` last);
+  `world.core` records kind, centre, radius and `data` (e.g. the Void Pit's
+  orb and lightning anchors). Every core leaves `center`: the spot for a
+  future boss or control point. Cores do nothing yet.
+- Core blocks: crystal (light, not a signal source), meteorite, void stone,
+  moss, giant leaves (the Great Tree: sky light filters through them
+  instead of stopping) and ancient wise wood (the Great Tree's trunk and
+  roots; crafts into ancient wise planks, a building block, and burns like
+  wood). `skyFilter` on a block def dims sky light per block
+  passed through (`LIGHTING.skyFilter`); water uses it, so deep water goes
+  dark, and the mesher darkens deep water surfaces too.
+- Block textures: tile names in `shared/blockTextures.js` (`TEXTURE_TILES`),
+  drawn on canvases in `public/js/render/chunkRenderer.js` (`blockAtlas`) in
+  the block's own base colour, and full blocks mapped to a tile in
+  `TILE_OF` (`public/js/render/chunkMesher.js`). Every natural terrain block
+  has one; ice goes in a see-through textured pass (`frosted`). New natural
+  blocks should get a tile too. The canvases are drawn in
+  `public/js/render/blockTiles.js` and which tile goes on which face is
+  `blockFaceTiles` (shared/blockTextures.js), used by the mesher, item models
+  (`createItemModel`) and item icons: block items' icons are pictures of
+  their models (`public/js/render/itemIconRenderer.js`; shaped blocks with a
+  drawn SVG icon are listed in `rendersIcon` to use the model instead).
+  Shaped block item models are built from the same box lists the mesher
+  draws (`blockParts.js`, `signalParts.js`, `defenseParts.js`,
+  `shared/fluidModels.js`), turned to face the viewer; a part with `tile`
+  and `side` puts an atlas tile on one face (gate name plates). Item model
+  materials of tiles are shared; free models with `disposeModel`.
+- Client core effects (`public/js/render/coreEffects.js`): Void Pit lightning
+  arcs with a crackle and a black swarm round the orb, visual and sound only,
+  while the camera is near.
+- World streaming: clients never generate the world. The server
+  (`server/worldStream.js`) sends the generator's metadata, a light-ray table
+  and per-column far-terrain summaries as binary frames before each
+  `welcome`, then chunk columns on `chunkRequest` (formats in
+  `shared/worldStream.js`, `shared/pack.js`; flow in PROTOCOL.md "World
+  streaming"). The client (`public/js/worldStreamClient.js`) fetches columns
+  around the camera nearest first and drops far ones; a chunk is lit and
+  meshed once the columns two around it are in (`ChunkRenderer.columnsReady`),
+  and lighting reads horizontal rays from `world.lightRows` instead of whole
+  rows. Block changes apply only to held columns. Anything new the client
+  needs from generation must survive `worldMeta` (plain data: no functions).
+  The look and capture pages still generate locally (`worldGeneration.js`).
+- Far terrain LOD (`public/js/render/lodRenderer.js`, `lodWorker.js`):
+  coarse 4x4-block columns with exact (block) heights out to the LOD
+  distance, one mesh per 8x8-chunk-column region, nearest first. Meshed from
+  per-column run summaries (`lodRuns`): the server's, re-sent for edited
+  columns every few seconds; the look pages compute their own. The hand-off
+  is per chunk column, never a radius: `ChunkRenderer.handoff` marks columns
+  whose every drawable chunk has a mesh, the LOD shader hides those columns
+  (a mask texture) and ChunkRenderer hides detailed meshes of incomplete
+  columns, so each column shows one or the other. LOD sides a neighbouring
+  column covers are skirts, drawn only while that neighbour is in detail.
+  Fog ends at the LOD distance when it reaches further.
+- The client skips buried chunks (solid all through, with solid touching
+  layers next door: about a quarter of chunks) for lighting and meshing, and
+  frees light buffers well past the meshed range (main thread and lighting
+  worker). Generation drops chunks left all air (`pruneEmptyChunks`).
+  Server mobs, cows, dragons and goblins already sleep outside
+  `CHUNK_LOADING.simulationDistance` of players.
+- Graphics settings (`public/js/graphicsSettings.js`, presets in `GRAPHICS`):
+  view distance, LOD distance and pixel ratio, remembered per browser. Auto
+  (the default) measures the frame rate once nearby chunks are built and
+  steps the preset down, or tries one step up, then remembers it.
+- `node scripts/worldgen-benchmark.js [seeds] [teams] [sizes]` prints
+  generation time and memory per size (one child process each).
+
 ## File layout
 
 ```
@@ -435,6 +521,7 @@ server/
   ancientBoss.js             How an Ancient fights: flight, moveset, element abilities, telegraphs
   npcs.js                    NPC entities (Wise/Ancient Monkeys): head turns, sit/stand/stroll, what they say
   teamProgress.js            Per-team items obtained, crafted and placed, for Wise Monkey hints
+  worldStream.js             World streaming: metadata, ray table, far-terrain summaries, chunk columns
   flag.js                    A player's flag: home / carried / dropped / captured
   hostility.js               Who turrets, guard/lookout monkeys and monkey arrows may target
   merchants.js               Sky Merchant: daily airship visits, trading, depot sales, baby monkeys
@@ -459,6 +546,7 @@ shared/                      Runs on server and client
   tools.js                   Hammer and sword stats
   world.js                   Sparse chunked voxel storage (World, Chunk), tile entity map
   worldgen.js                Seed parsing and shared generateWorld entry
+  cores/                     Central cores: index (registry, pickCore), geometry, util, one module per core
   worldSizes.js              World size registry (re-exported by worldgen)
   islands.js                 Floating-island world gen (center, middle ring, outer scatter, bridges)
   centralTerrain.js          Seeded highland/lowland regions, curved ridge and eroded height terraces
@@ -474,6 +562,8 @@ shared/                      Runs on server and client
   dialogue.js                Reusable dialogue: voices, subtitle timing, progress conditions, line choice
   npcLines.js                Wise Monkey hints/clues/stranger lines, Ancient Monkey sound responses
   protocol.js                Message type names, phases, entity type names
+  worldStream.js             Streaming formats: world metadata, chunk column RLE, ray table, LOD runs
+  pack.js                    Compact binary packing of plain data (typed arrays, Maps, Sets)
   merchant.js                Merchant prices, requested goods, dock geometry, merchant looks
   quests.js                  Quest book chapters, quests, goals and knowledge text
   spikeGeometry.js           Spike barricade caltrop boxes (four body diagonals)
@@ -484,7 +574,10 @@ public/
   css/style.css
   js/
     main.js                  Client entry: screens, networking handlers, fixed-tick input loop, render loop
-    net.js                   WebSocket wrapper (can hold messages while the world generates)
+    graphicsSettings.js      Graphics presets, view/LOD distance, resolution, first-launch auto quality
+    lodWorker.js             Builds far-terrain LOD meshes from per-column cell summaries
+    net.js                   WebSocket wrapper: JSON and binary frames (held in order while loading)
+    worldStreamClient.js     Receives the streamed world; fetches and drops chunk columns around the camera
     input.js                 Keyboard, pointer-lock mouse look, mouse buttons, hotbar selection, key hook
     hotbar.js                Hotbar HUD
     itemIcon.js              DOM item icons for the hotbar and inventory
@@ -510,18 +603,24 @@ public/
       sky.js                 Day/night: sun, moon, stars, sky and fog color, lights
       mesher.js              Chunk -> BufferGeometry (visible cube faces; shaped blocks as colored boxes)
       chunkRenderer.js       Meshes chunks within the view distance, nearest first; unloads far ones
+      lodRenderer.js         Far-terrain LOD: coarse region meshes past the view distance
+      coreEffects.js         Central core effects (Void Pit lightning, crackle, swarm)
       plantMaterial.js       Alpha-tested plant atlas, shader wind and distance fade
       entityLighting.js      Shared air-cell sampling, smoothing and model/instance shader lighting
       entityRenderer.js      Remote entity models, snapshot interpolation, player animation
       models.js              Player model (body, head, arm), item models (cubes, hammer)
+      blockTiles.js          Block texture tiles (canvases) for the atlas, item models and icons
+      itemIconRenderer.js    Inventory icons of block items, drawn from their 3D models
       viewModel.js           First-person arm and held item
       blockHighlight.js      Targeted block outline and break progress overlay
       flagRenderer.js        Flags, carried flags on backs, light beams, return puffs
       grappleLine.js         Grappling hook rope and hook head while a pull is on
       merchantModels.js      Sky Merchant (octopus) and airship models
       depotRenderer.js       Lantern signs over Merchant Depots (lit while docked)
+      blockParts.js          Box models for the workbench, furnace and chest
+      turretRenderer.js      Arrow turret heads (createTurretModel in models.js), aimed from server state
       defenseParts.js        Box models for barrels, spikes, drawbridges and bridge deck
-      signalParts.js         Box models for signal blocks (connected wire), the assembler and blueprint bench
+      signalParts.js         Box models for signal blocks (connected wire, gate name plates), the assembler and blueprint bench
       ghostBlocks.js         A Builder's blueprint as translucent blue/red/green cubes
       explosionEffects.js    Explosion fireballs, smoke and debris, fuse sparks, grenade beeps
       drawbridgeEffects.js   Drawbridge sections sliding out and in, and an obstructed bridge's jog
@@ -529,6 +628,7 @@ public/
       stormEffects.js        Storm cloud flashes (additive sprites) and thunder
 scripts/
   check.js                   `npm run check`
+  worldgen-benchmark.js      Generation time and memory per world size
   automation-check.js        Signals, gates, assembler, Monkey Signal, operator/rancher/builder, calves, blueprints
   make-blueprint-library.js  Regenerates the premade blueprints in server/blueprintLibrary.json
 PROTOCOL.md                  WebSocket message reference
@@ -553,11 +653,11 @@ PROTOCOL.md                  WebSocket message reference
   hall/shaft templates and copies only room loot metadata for depth changes.
 - `worldSizes.js` holds the size registry; `worldgen.js` remains the seeded
   generation entry. `islands.js` accepts noise functions and a progress callback.
-  The server sends `generation` percentages before `welcome`. Client generation
-  runs in `public/js/worldWorker.js` through `worldGeneration.js`, using the
-  same shared algorithms and vendor noise library without requiring worker
-  import maps. `World.fromData` restores prototypes after buffer transfer;
-  worker copies omit construction plans. The startup panel stays responsive
+  The server sends `generation` percentages before `welcome`, then streams
+  the world (see "World streaming"). Only the look and capture pages generate
+  in the browser (`public/js/worldWorker.js` through `worldGeneration.js`).
+  `World.fromData` restores prototypes after buffer transfer; worker copies
+  omit construction plans. The startup panel stays responsive
   and shows a percentage bar without generation details; generation errors are displayed.
 - New worldgen producers must register occupied bounding boxes in
   `world.structures` (including standalone chests and roosts); the existing
@@ -648,7 +748,7 @@ PROTOCOL.md                  WebSocket message reference
   unchanged. `world.riverGenerationMs` includes bank finishing time.
 - `shared/generationProgress.js` maps internal stages to monotonically
   increasing percentages. `generation` carries only `{percent}`. Server build,
-  client worker generation and first visible meshes share one loading bar.
+  nearby streamed columns and first visible meshes share one loading bar.
 - `public/js/lobbyMusic.js` loops the CC0 track in `public/audio/lobby.ogg`
   after a gesture and fades it when loading finishes. Its volume is remembered.
   Source/license and normalization are in `ASSETS.md`.

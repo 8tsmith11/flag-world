@@ -18,11 +18,12 @@ The server is in one of two phases (`PHASE` in `shared/protocol.js`):
    host; if the host leaves, the next oldest member becomes host. When every
    member is ready, the host sends `startMatch`. The server generates the world
    from the seed, occupied team count and world size, sends `generation` percentage
-   updates during startup, and sends each member `welcome`. The browser builds
-   its copy in a module worker while showing a single “Generating world” progress bar.
+   updates during startup, then sends each member the world (see
+   [World streaming](#world-streaming)) followed by `welcome`. Clients don't
+   generate the world; they fetch the chunk columns around them.
 2. **Playing.** The match lasts until the server stops. A `hello` whose name
    matches a disconnected match player (ignoring case) takes over that player,
-   keeping their position and inventory, and gets `welcome`. Any other
+   keeping their position and inventory, and gets the world and `welcome`. Any other
    connection gets `matchInProgress` and can take over a disconnected player
    with `reclaim`.
 
@@ -311,7 +312,35 @@ promptly for every player.
 | `team`  | int         | Owning team index |
 | `home`  | `{x, y, z}` | On top of the pedestal in the middle of the team's keep |
 
+## World streaming
+
+The server owns the only full copy of the world (`server/worldStream.js`;
+formats in `shared/worldStream.js`, packing in `shared/pack.js`). Before each
+`welcome` (match start, reconnect, reclaim) it sends three **binary** frames,
+in order with the JSON messages. A binary frame's first byte is its kind
+(`FRAME` in `shared/worldStream.js`, re-exported by `shared/protocol.js`);
+the rest is the payload:
+
+| Kind | Name | Payload |
+|------|------|---------|
+| 1 | `WORLD_INFO` | zlib deflate of `pack(worldMeta(world))`: everything generation made except chunks (size, islands, keeps, structures, core, spawns, ...), packed once right after generation |
+| 4 | `RAYS` | zlib deflate of `pack(rows)`: for every horizontal row of blocks along x (`rows.x`, index `z + sizeZ * (y - minY)`) and along z (`rows.z`, index `x + sizeX * (y - minY)`), the first and last light-opaque cell inside the world bounds as an Int16 pair (`RAY_NONE` when the row has none). Lighting uses it for sky and void light along rows the client doesn't hold. Kept exact on the server as blocks change; a client widens its copy when blocks are placed |
+| 3 | `LOD` | zlib deflate of a LOD table: u32 column count, then per chunk column i32 `cx`, i32 `cz` and 16 cell columns (4x4 blocks each, x fastest): u8 run count, then runs of i16 `y0`, i16 `y1` (block heights, inclusive), u8 x3 top colour, u8 x3 body colour. The first after `WORLD_INFO` covers every column that has any block and is also the column index; later ones (every 5 s while blocks change) replace edited columns' entries |
+| 2 | `COLUMNS` | Not compressed: u16 count, then per column i32 `cx`, i32 `cz`, u16 chunk count, and per chunk i16 `cy`, u16 run count, runs of u8 block id and u16 length covering the chunk's 4096 blocks (index `x + 16 * (z + 16 * y)`). Missing chunks are all air |
+
+`COLUMNS` answers `chunkRequest`. The client asks for columns nearest first
+within its view distance plus a margin (`public/js/worldStreamClient.js`),
+lights and meshes a chunk once the columns two around it are in, and drops
+far columns. Columns hold the server's current blocks, so later
+`blockChange`s apply on top in order.
+
 ## Client → server
+
+### `chunkRequest`
+
+`{ type: "chunkRequest", columns: [cx, cz, cx, cz, ...] }`: send these chunk
+columns (up to 32 per request) as a `COLUMNS` frame. Only match players
+(not lobby or match-in-progress spectators) are answered.
 
 ### `hello`
 
@@ -332,6 +361,7 @@ everyone (also when a name is rejected, so the sender's field resets).
 | `team`  | int    | Team index 0–3. Each team holds at most four players; changing team clears every ready flag. The player color comes from the team |
 | `ready` | bool   | Ready flag |
 | `worldSize` | string | Host only: `"small"`, `"medium"` or `"large"` (keys of `WORLD_SIZES`); others ignored |
+| `core` | string | Host only: the central core, `"random"` (the seed picks; default) or a core id from `shared/cores/index.js` (`voidPit`, `volcano`, `abyssalSea`, `greatTree`, `crystalCrater`); others ignored |
 
 ### `startMatch`
 
@@ -1022,6 +1052,7 @@ Sent to every lobby member whenever the lobby changes.
 | `you`     | int           | Your member id (also your player id once the match starts) |
 | `hostId`  | int           | Host's member id |
 | `worldSize` | string      | World size the host has picked (default `"medium"`) |
+| `core`    | string        | Central core the host has picked (`"random"` by default) |
 | `players` | LobbyMember[] | In join order |
 | `saves`   | `{file,label}[]`? | Host only: saved matches to continue, newest first (up to 12) |
 
@@ -1066,17 +1097,18 @@ reclaim.
 |-----------|---------------|-------|
 | `id`      | int           | Your player id |
 | `color`   | int           | Your color |
-| `seed`    | int           | World seed; build the world with `generateWorld(seed, teamCount, worldSize)` |
+| `seed`    | int           | World seed (the world itself came in the frames just before; see [World streaming](#world-streaming)) |
 | `playerCount` | int       | Players when the match started |
 | `teamCount` | int         | Occupied teams when the match started; determines the number of keeps |
 | `worldSize` | string      | `WORLD_SIZES` key: `"small"`, `"medium"` or `"large"`; deterministic central, team, and tiny islands |
+| `core`    | string        | The world's central core id (already resolved, never `"random"`) |
 | `tick`    | int           | Current server tick |
 | `dayTime` | number        | Time of day at `tick`, 0..1 (see **Day and night**). Clients advance it with the ticks in `state` |
 | `dayFrozen` | bool        | Creative "Freeze time" is holding the clock: clients keep `dayTime` as is |
 | `creative` | bool | Whether this connection's player has creative mode active |
 | `immortal`,`flying`,`invisible`,`breakAny`,`infiniteItems` | bool | Creative control state |
 | `speed` | number | Creative player speed multiplier, 0.25–4× |
-| `blocks`  | BlockChange[] | Every edit since generation; apply after world generation |
+| `quarryStones` | `{x,y,z,id}[]` | Quarry stones placed since generation (for their effects; streamed chunks already hold every edit) |
 | `doorTeams` | `{key,team}[]` | Reinforced door ownership by lower-half block coordinate key |
 | `turrets` | `{x,y,z,id,team,yaw,pitch}[]` | Current turret bases and head angles |
 | `litFurnaces` | `{x,y,z}[]` | Furnaces currently burning; restore fire and smoke when joining |
@@ -1176,6 +1208,10 @@ player who caused it.
 | `x`,`y`,`z` | int | Block position |
 | `id`      | int  | New block id |
 | `team`    | int \| null | Reinforced door owner, or null when ownership is removed; omitted for other blocks |
+
+Streaming clients apply a change only to a chunk column they hold; others
+are fetched fresh when needed. A change in a column missing from the column
+index adds it to the index.
 
 ### `blockChanges`
 
@@ -2118,8 +2154,14 @@ tuning is `SIGNALS`, `ASSEMBLER`, `COW_BABY`, `RANCHER`, `OPERATOR`,
   creature stands on it, day sensor while `dayTime < 0.5`, clock for 0.25 s
   every 1–60 s) touches any of its wires, or a lit gate's top or bottom does.
   A block is powered by a powered wire touching it, a source that's on
-  touching it, or a lit gate right above or below it. Ordinary blocks never
-  pass power on. Wire is drawn linking to every non-air neighbour.
+  touching it, a lit gate right above or below it, or a powered block
+  touching it. Wire is drawn linking to every non-air neighbour.
+- **Powered blocks**: an ordinary full opaque block (not glass, shaped
+  blocks, containers or signal blocks) is powered while a lever or button
+  attached to it is on, a pressure plate on it is pressed, or a lit gate's
+  top or bottom faces it. It powers everything touching it, wire included
+  (a lever on one side of a wall drives wire on the other). Wire never
+  powers a block this way, and one block never powers the next.
 - **Gates** read their four sides and answer one tick later: AND 2+ sides,
   OR 1+, XOR an odd number, NOT none; delay follows its sides after
   1–100 ticks (default 10); latch flips on each rising edge. Gate loops are

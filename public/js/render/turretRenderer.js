@@ -1,37 +1,13 @@
 import { updateEntityLight, lightModel, lightUniform } from './entityLighting.js';
 import * as THREE from 'three';
+import { createTurretModel } from './models.js';
 
 const iron = new THREE.MeshLambertMaterial({ color: 0x9da1a7 });
 const dark = new THREE.MeshLambertMaterial({ color: 0x42464b });
 const wood = new THREE.MeshLambertMaterial({ color: 0x76583a });
 const keyOf = ({ x, y, z }) => `${x},${y},${z}`;
 
-function turretModel() {
-  const root = new THREE.Group();
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.17, 0.4, 8), iron);
-  neck.position.y = 0.2;
-  root.add(neck);
-  const yawPivot = new THREE.Group();
-  yawPivot.position.y = 0.48;
-  const head = new THREE.Group();
-  const housing = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.25, 0.55), dark);
-  housing.position.z = -0.1;
-  head.add(housing);
-  const barrel = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.65), wood);
-  barrel.position.z = -0.43;
-  head.add(barrel);
-  for (const side of [-1, 1]) {
-    const limb = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.65), iron);
-    limb.position.set(side * 0.27, 0, -0.36);
-    limb.rotation.y = side * 0.28;
-    head.add(limb);
-  }
-  yawPivot.add(head);
-  root.add(yawPivot);
-  root.userData.yawPivot = yawPivot;
-  root.userData.head = head;
-  return root;
-}
+const turretModel = () => createTurretModel({ iron, dark, wood });
 
 export class TurretRenderer {
   constructor(scene) {

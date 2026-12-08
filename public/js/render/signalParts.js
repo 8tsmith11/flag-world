@@ -1,5 +1,6 @@
 // Unit-cell boxes for the automation update's blocks, shared by the chunk
-// mesher (placed blocks) and the item models: [{ box, color }].
+// mesher (placed blocks) and the item models: [{ box, color }], and for a
+// label { box, color, tile, side }: an atlas tile on the face toward side.
 //
 // Signal blocks show their state in color: unpowered wire is dark red,
 // powered wire glows orange; gates light their top and bottom output pads;
@@ -8,6 +9,7 @@
 import { BLOCK, getBlockDef, isLiquid, FACING_DIRS } from '/shared/blocks.js';
 import { signalInfo } from '/shared/signals.js';
 import { SIGNALS } from '/shared/config.js';
+import { gateLabelTile } from '/shared/blockTextures.js';
 
 const SIDES = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]];
 const W0 = 0.43, W1 = 0.57;
@@ -75,8 +77,18 @@ function gate(kind, on) {
     // An input pad on each side.
     ...[[0.4, 0.2, -0.01, 0.6, 0.38, 0.02], [0.4, 0.2, 0.98, 0.6, 0.38, 1.01], [-0.01, 0.2, 0.4, 0.02, 0.38, 0.6],
       [0.98, 0.2, 0.4, 1.01, 0.38, 0.6]].map((box) => ({ box, color: 0x3a3a3c })),
+    // Its name (AND, XOR, ...) on a plate above the band on each side.
+    ...LABEL_SIDES.map(({ box, side }) => ({ box, side, tile: gateLabelTile(kind), color: 0x2e2e30 })),
   ];
 }
+// Label plates: the tile on the outward face (side), across u 0.1-0.9 and
+// up 0.6-0.94 (shared/blockTextures.js GATE_LABEL_ASPECT).
+const LABEL_SIDES = [
+  { box: [0.1, 0.6, -0.012, 0.9, 0.94, 0.03], side: [0, 0, -1] },
+  { box: [0.1, 0.6, 0.97, 0.9, 0.94, 1.012], side: [0, 0, 1] },
+  { box: [-0.012, 0.6, 0.1, 0.03, 0.94, 0.9], side: [-1, 0, 0] },
+  { box: [0.97, 0.6, 0.1, 1.012, 0.94, 0.9], side: [1, 0, 0] },
+];
 
 const ASSEMBLER = [
   { box: [0, 0, 0, 1, 0.8, 1], color: 0x8d6b3e },

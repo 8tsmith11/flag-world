@@ -15,6 +15,7 @@ const needs = (...pairs) => pairs.map(([item, count]) => ({ item, count }));
 export const RECIPES = [
   { id: 'torch', station: null, output: BLOCK.TORCH, count: LIGHTING.torchCraftCount, inputs: needs([BLOCK.PLANKS, LIGHTING.torchCraftPlanks]) },
   { id: 'planks', station: null, output: BLOCK.PLANKS, count: 4, inputs: needs([BLOCK.WOOD, 1]) },
+  { id: 'ancient_planks', station: null, output: BLOCK.ANCIENT_PLANKS, count: 4, inputs: needs([BLOCK.ANCIENT_WOOD, 1]) },
   { id: 'stone_bricks', station: null, output: BLOCK.STONE_BRICKS, count: 1, inputs: needs([BLOCK.STONE, 1]) },
   { id: 'ladder', station: null, output: ITEM.LADDER, count: 2, inputs: needs([BLOCK.PLANKS, 1]) },
   { id: 'workbench', station: null, output: BLOCK.WORKBENCH, count: 1, inputs: needs([BLOCK.PLANKS, 4]) },
@@ -142,6 +143,8 @@ export const FUEL = {
   [ITEM.CHARCOAL]: 8,
   [BLOCK.WOOD]: 2,
   [BLOCK.PLANKS]: 1,
+  [BLOCK.ANCIENT_WOOD]: 2,
+  [BLOCK.ANCIENT_PLANKS]: 1,
 };
 
 export function getRecipe(id) {
