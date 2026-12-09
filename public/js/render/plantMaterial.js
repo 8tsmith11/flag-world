@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { PLANT_ATLAS_IDS, getBlockDef } from '/shared/blocks.js';
 import { VEGETATION as C } from '/shared/config.js';
 import { litMaterial } from './voxelLighting.js';
-export function plantMaterial(daylight,time,renderer) {
+export function plantMaterial(daylight,time,fade=true) {
  const canvas=document.createElement('canvas');canvas.width=C.atlasColumns*C.atlasStride;canvas.height=PLANT_ROWS*C.atlasStride;
  const context=canvas.getContext('2d');context.imageSmoothingEnabled=false;
  const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;
@@ -24,7 +24,7 @@ export function plantMaterial(daylight,time,renderer) {
    .replace('#include <begin_vertex>',`#include <begin_vertex>
     transformed.x += sin(plantTime*${C.windSpeed}+position.x*${C.windScale}+position.z*${C.windScale})*plantWind;
     plantDistance = distance((modelMatrix*vec4(transformed,1.0)).xyz,cameraPosition);`);
-  shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying float plantDistance;')
+  if(fade) shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying float plantDistance;')
    .replace('#include <clipping_planes_fragment>',`#include <clipping_planes_fragment>
     if(plantDistance>${C.maxDistance.toFixed(8)})discard;
     if(plantDistance>${C.fadeDistance.toFixed(8)}) {
@@ -32,5 +32,5 @@ export function plantMaterial(daylight,time,renderer) {
       if(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)>fade)discard;
     }`);
  };
- material.customProgramCacheKey=()=> 'plant-voxel-v3';return {material,texture,ready};
+ material.customProgramCacheKey=()=> fade ? 'plant-voxel-v3' : 'plant-voxel-capture';return {material,texture,ready};
 }

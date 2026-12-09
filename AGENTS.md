@@ -824,9 +824,11 @@ PROTOCOL.md                  WebSocket message reference
   ordinary HTTP LAN clients retain the browser's shortcut restrictions.
 - `render/capture.js` downloads the current view after host-authorized
   `captureLobby`; it does not enable preserveDrawingBuffer for normal frames.
-  `public/capture.html` / `public/js/captureScene.js` render a fixed large world
-  without joining a match. `scripts/capture-lobby.js` uses externally installed
-  Playwright to produce `public/img/lobby.png` from that actual renderer.
+  `public/capture.html` / `public/js/captureScene.js` render a fixed Large
+  Great Tree world without joining a match. The still camera builds full
+  meshes through the world bounds for every chunk in view, including
+  small plants beyond the match's fade distance. `scripts/capture-lobby.js`
+  uses external Playwright to produce `public/img/lobby.png` from that renderer.
 - Focused checks: `node scripts/lighting-check.js`, `node scripts/river-check.js`
   (seeds 1–3, optional seed arguments or `--large`), and `npm run check`.
   River checks write overhead SVG maps to `/tmp/river-<seed>.svg`.

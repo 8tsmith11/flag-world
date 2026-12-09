@@ -7,14 +7,14 @@ import * as THREE from 'three';
 import { CLOUD_SEA as C } from '/shared/config.js';
 const TEXTURE_SIZE=C.textureSize,LAYERS=C.layers,OVERHANG=C.overhang;
 
-// A tile of soft blobs. Uses Math.random: clouds needn't match between players.
-function cloudTexture(blobs) {
+// A tile of soft blobs. Captures supply a seed to reproduce the scene.
+function cloudTexture(blobs, random) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = TEXTURE_SIZE;
   const ctx = canvas.getContext('2d');
   for (let i = 0; i < blobs; i++) {
-    const x = Math.random() * TEXTURE_SIZE, y = Math.random() * TEXTURE_SIZE;
-    const r = C.radius[0] + Math.random() * (C.radius[1]-C.radius[0]);
+    const x = random() * TEXTURE_SIZE, y = random() * TEXTURE_SIZE;
+    const r = C.radius[0] + random() * (C.radius[1]-C.radius[0]);
     // Draw wrapped copies so the tile repeats seamlessly.
     for (const ox of [-TEXTURE_SIZE, 0, TEXTURE_SIZE]) {
       for (const oy of [-TEXTURE_SIZE, 0, TEXTURE_SIZE]) {
@@ -35,14 +35,14 @@ function cloudTexture(blobs) {
 }
 
 export class Clouds {
-  constructor(scene, world) {
+  constructor(scene, world, random = Math.random) {
     this.group = new THREE.Group();
     this.layers = [];
     const span = Math.max(world.sizeX, world.sizeZ) + OVERHANG * 2;
     const overhead = C.overhead;
     for (const [index, [height, opacity, drift, blobs]] of [...LAYERS,
       [overhead.height, overhead.opacity, overhead.drift, overhead.blobs]].entries()) {
-      const texture = cloudTexture(blobs);
+      const texture = cloudTexture(blobs, random);
       // One texture tile per ~300 blocks.
       texture.repeat.set(span / C.tileSpan, span / C.tileSpan);
       const mesh = new THREE.Mesh(

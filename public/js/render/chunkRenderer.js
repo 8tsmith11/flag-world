@@ -99,10 +99,11 @@ function blockAtlas(renderer) {
 const COLUMN_REACH = 2;
 
 export class ChunkRenderer {
-  constructor(scene, world, viewDistance, renderer) {
+  constructor(scene, world, viewDistance, renderer, { includeChunk = null, plantFade = true } = {}) {
     this.scene = scene;
     this.world = world;
     this.viewDistance = viewDistance;
+    this.includeChunk = includeChunk;
     // chunkKey -> { opaque: Mesh|null, transparent: Mesh|null }
     this.meshes = new Map();
     this.dirty = new Set();
@@ -134,7 +135,7 @@ export class ChunkRenderer {
     this.lavaMaterial=new THREE.MeshBasicMaterial({map:this.lavaTexture,vertexColors:true,side:THREE.DoubleSide});
     this.glassMaterial = litMaterial(new THREE.MeshBasicMaterial({ vertexColors: true,
       transparent: true, opacity: GLASS_SETTINGS.opacity, depthWrite: false }),this.daylight);
-    const plants=plantMaterial(this.daylight,this.windTime,renderer);this.plantMaterial=plants.material;this.plantReady=plants.ready;
+    const plants=plantMaterial(this.daylight,this.windTime,plantFade);this.plantMaterial=plants.material;this.plantReady=plants.ready;
     this.fade=new TerrainFade(world);
     this.fade.setViewDistance(viewDistance);
     this.materials=[this.opaqueMaterial,this.texturedMaterial,this.glowMaterial,this.transparentMaterial,
@@ -330,6 +331,7 @@ export class ChunkRenderer {
       this.queueFrom = key;
       this.queue = [];
       for (const chunk of this.world.chunks.values()) {
+        if (this.includeChunk && !this.includeChunk(chunk)) continue;
         const d = this.distanceTo(chunk, x, z);
         // Buried chunks need neither light nor a mesh.
         if (d <= this.viewDistance && this.columnsReady(chunk) && !this.isBuried(chunk)) {

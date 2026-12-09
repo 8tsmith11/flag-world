@@ -3,7 +3,7 @@
 | File | Source | Author | License |
 | --- | --- | --- | --- |
 | `public/audio/lobby.ogg` | [Sunset Walk / Ambient / Quiet / Sweet / Loop](https://opengameart.org/content/sunset-walk-ambient-quiet-sweet-loop), [original OGG](https://opengameart.org/sites/default/files/SunsetWalk.ogg) | Kilua Boy (KiluaBoy) | [CC0 1.0 / public domain](https://creativecommons.org/publicdomain/zero/1.0/) |
-| `public/img/lobby.png` | Flag World real Three.js renderer, `public/capture.html`; seed 1, Large, two teams, golden hour (`dayTime = 0.485`) | Project-generated | Project license |
+| `public/img/lobby.png` | Flag World Three.js renderer, `public/capture.html`; seed 1, Large, two teams, Great Tree core, late afternoon (`dayTime = 0.447`) | Project-generated | Project license |
 | `public/textures/torch.svg`, torch atlas tile | Original vector icon and procedural pixel drawing | Project-generated | Project license |
 
 The lobby track was downloaded and re-encoded as Vorbis OGG, with FFmpeg
@@ -19,7 +19,9 @@ PLAYWRIGHT_MODULE=/absolute/path/to/playwright/index.mjs node scripts/capture-lo
 ```
 
 Camera and output dimensions are controlled by `LOBBY_CAPTURE` in
-`shared/config.js`. The local creative host's “Capture lobby background” command
+`shared/config.js`. The capture builds full-detail terrain and plants throughout
+the frame. Set `CHROME_PATH` to use an existing Chromium executable.
+The local creative host's “Capture lobby background” command
 instead downloads the current view as `lobby.png`; copy it to `public/img/lobby.png`.
 
 

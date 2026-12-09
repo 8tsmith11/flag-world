@@ -564,6 +564,10 @@ Dragon Lord, the frozen island, Void Eels, the Ancient Monkeys).
   checks feature summaries, stream encoding and edit broadcasts.
 - `node scripts/worldgen-benchmark.js [seeds] [teams] [sizes]` prints
   generation time and memory per size (one child process each).
+- `public/capture.html` renders the fixed Large Great Tree scene in
+  `LOBBY_CAPTURE`. The still camera builds full meshes through the world
+  bounds for every chunk in view, including small plants beyond the match's
+  fade distance. `scripts/capture-lobby.js` captures it as `public/img/lobby.png`.
 
 ## File layout
 

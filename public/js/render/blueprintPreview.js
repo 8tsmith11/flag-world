@@ -35,7 +35,7 @@ export class BlueprintPreview {
         side: THREE.DoubleSide }), daylight),
       glass: litMaterial(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.45, depthWrite: false }), daylight),
       lava: new THREE.MeshBasicMaterial({ vertexColors: true }),
-      plants: plantMaterial(daylight, { value: 0 }, this.renderer).material,
+      plants: plantMaterial(daylight, { value: 0 }).material,
     };
     this.layerBox = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)),
       new THREE.LineBasicMaterial({ color: 0x3d8bff }));
