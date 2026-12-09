@@ -20,10 +20,24 @@ world.setBlock(6, 1, 6, BLOCK.CRYSTAL);
 const cells = lodRuns(world, 0, 0);
 assert.equal(cells[0].runs[0].top, BLOCK.LEAVES);
 assert.equal(cells[0].runs.at(-1).y0, -1);
-assert.ok(cells[0].features.some(f => f.p === 17 && f.y1 === 35 && f.y0 === 10), 'mixed-material tower above canopy');
+assert.ok(cells[0].features.some(f => f.p === 17 && f.y1 === 35 && f.y0 === 1), 'mixed-material tower spans a neighbouring canopy');
 assert.ok(cells[0].features.some(f => f.p === 34 && f.id === BLOCK.WOOD && f.y0 === 1 && f.y1 === 8), 'trunk under canopy');
 assert.deepEqual(cells[5].features.map(f => [f.p, f.y0, f.y1, f.id]), [[85, 1, 7, BLOCK.CRYSTAL], [102, 1, 1, BLOCK.CRYSTAL]]);
 assert.deepEqual(decodeLod(joinLod([encodeLodColumn(0, 0, cells)])), [{ cx: 0, cz: 0, cells }]);
+
+// Leaves meeting the edge of a cliff still keep separate material spans.
+// The narrow trunk beneath them must survive as wood.
+const forest = new World(1, 32, 32, { sizeY: 64 });
+for (let z=0;z<4;z++) for (let x=0;x<4;x++) {
+  forest.setBlock(x,0,z,BLOCK.GRASS);
+  if (x<2) for (let y=1;y<=7;y++) forest.setBlock(x,y,z,BLOCK.STONE);
+  for (let y=8;y<=10;y++) forest.setBlock(x,y,z,BLOCK.LEAVES);
+}
+for (let y=1;y<=8;y++) forest.setBlock(3,y,2,BLOCK.WOOD);
+const tree = lodRuns(forest,0,0)[0];
+assert.deepEqual(tree.runs.map(({body,y0,y1})=>[body,y0,y1]), [[BLOCK.LEAVES,8,10],[BLOCK.GRASS,0,0]]);
+assert.ok(tree.detail.some(f=>f.id===BLOCK.STONE&&f.p===0&&f.y0===1&&f.y1===7), 'cliff kept its own footprint');
+assert.ok(tree.features.some(f=>f.id===BLOCK.WOOD&&f.p===35&&f.y0===1&&f.y1===8), 'trunk kept its wood along the cliff');
 
 const streamer = new WorldStreamer(world);
 streamer.prepare();

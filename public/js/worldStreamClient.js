@@ -65,6 +65,7 @@ export class ChunkStream {
     this.priority = new TerrainPriority();
     this.onColumn = null; this.onDrop = null;
     this.radius = 0; this.from = null; this.order = [];
+    this.prefetched = new Set(); this.prefetchOrder = [];
     // Columns ready for meshing and lighting: loaded, or known to be all air.
     world.columnReady = (cx, cz) => this.loaded.has(cx + ',' + cz) || !world.columnIndex.has(cx + ',' + cz);
     world.columnLoaded = (cx, cz) => this.loaded.has(cx + ',' + cz);
@@ -75,6 +76,23 @@ export class ChunkStream {
   noteColumn(cx, cz) {
     const key = cx + ',' + cz;
     if (!this.world.columnIndex.has(key)) { this.world.columnIndex.add(key); this.from = null; }
+  }
+
+  // A duel offer gives us time to fetch its small platform before teleporting.
+  // One destination is retained, with an expiry if the offer is abandoned.
+  prefetchAround(x, z, radius) {
+    this.prefetched.clear(); this.prefetchOrder = [];
+    const distance = (cx, cz) => Math.hypot((cx + 0.5) * CHUNK_SIZE - x, (cz + 0.5) * CHUNK_SIZE - z);
+    for (let cz=Math.floor((z-radius)/CHUNK_SIZE);cz<=Math.floor((z+radius)/CHUNK_SIZE);cz++)
+      for (let cx=Math.floor((x-radius)/CHUNK_SIZE);cx<=Math.floor((x+radius)/CHUNK_SIZE);cx++) {
+        const key = cx + ',' + cz, d = distance(cx,cz);
+        if (d > radius || !this.world.columnIndex.has(key)) continue;
+        this.prefetched.add(key);
+        this.prefetchOrder.push({ key, cx, cz, d });
+      }
+    this.prefetchOrder.sort((a,b)=>a.d-b.d);
+    this.prefetchUntil = performance.now() + 15000;
+    this.from = null;
   }
 
   receive(columns) {
@@ -102,12 +120,15 @@ export class ChunkStream {
 
   wanted(cx, cz, radius) {
     const p = this.position;
-    return !p || Math.hypot((cx + 0.5) * CHUNK_SIZE - p.x, (cz + 0.5) * CHUNK_SIZE - p.z) <= radius;
+    return !p || this.prefetched.has(cx + ',' + cz) || Math.hypot((cx + 0.5) * CHUNK_SIZE - p.x, (cz + 0.5) * CHUNK_SIZE - p.z) <= radius;
   }
 
   // Columns within `radius` of (x, z) are fetched, nearest first.
   update(x, z, radius, camera) {
     this.position = { x, z };
+    if (this.prefetchOrder.length && performance.now() >= this.prefetchUntil) {
+      this.prefetched.clear(); this.prefetchOrder = []; this.from = null;
+    }
     const priority=this.priority;
     const from = priority.update(x,z,camera) + ',' + radius;
     if (from !== this.from) {
@@ -129,7 +150,8 @@ export class ChunkStream {
     }
     if (this.pending.size >= IN_FLIGHT) return;
     const batch = [];
-    for (const c of this.order) {
+    const order = this.prefetchOrder.length ? this.prefetchOrder.concat(this.order) : this.order;
+    for (const c of order) {
       if (this.loaded.has(c.key) || this.pending.has(c.key)) continue;
       this.pending.add(c.key); batch.push(c.cx, c.cz);
       if (this.world.renderTimings) this.requestTimes.set(c.key, performance.now());

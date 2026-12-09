@@ -155,6 +155,7 @@ export function rescanRows(world, rows, x, y, z) {
 
 // ---- Far-terrain summaries (render/lodRenderer.js) ----
 export const LOD_CELL = 4, LOD_FILL = 7;
+const LOD_LEAF_FILL = 5;
 export const LOD_FORMAT = 2;
 const PER = CHUNK_SIZE / LOD_CELL;
 const LOD_MATERIAL = Uint8Array.from({ length: 256 }, (_, id) => {
@@ -166,6 +167,10 @@ const LOD_MATERIAL = Uint8Array.from({ length: 256 }, (_, id) => {
 const LOD_EMISSION = Uint8Array.from({ length: 256 }, (_, id) => getBlockDef(id).emission);
 const WOOD = (id) => id === BLOCK.WOOD || id === BLOCK.ANCIENT_WOOD || id === BLOCK.BRANCH;
 const FOLIAGE = (id) => id === BLOCK.LEAVES || id === BLOCK.GIANT_LEAVES;
+export const LOD_FAMILY = { TERRAIN: 1, WOOD: 2, FOLIAGE: 3 };
+const FAMILY = Uint8Array.from(LOD_MATERIAL, id => id === 0 ? 0 : FOLIAGE(id) ? LOD_FAMILY.FOLIAGE : WOOD(id) ? LOD_FAMILY.WOOD : LOD_FAMILY.TERRAIN);
+export const lodFamily = id => FAMILY[id];
+const FAMILY_FALLBACK = [BLOCK.AIR, BLOCK.STONE, BLOCK.WOOD, BLOCK.LEAVES];
 export const lodRelevantChange = (id, oldId) => LOD_MATERIAL[id] !== LOD_MATERIAL[oldId];
 
 // Use the actual surface geometry for construction materials, and for
@@ -214,6 +219,7 @@ export function lodRuns(world, cx, cz, edits) {
   const volume = S * S, byLayer = new Array(height);
   const count = new Uint8Array(cells.length * height), opaqueTop = new Int16Array(volume).fill(-1);
   const ground = new Int16Array(volume).fill(-1);
+  let plants;
   for (const { cy, blocks } of chunks) {
     for (let ly = 0; ly < S; ly++) {
       const y = cy * S + ly - base, row = blocks.subarray(ly * volume, (ly + 1) * volume);
@@ -224,8 +230,13 @@ export function lodRuns(world, cx, cz, edits) {
         if (OPAQUE[id]) opaqueTop[p] = y;
         if (!LOD_MATERIAL[id]) continue;
         if (!MASONRY_ID[id] && OPAQUE[id] && !WOOD(id) && !FOLIAGE(id)) ground[p] = y;
-        const cell = (p % S >> 2) + PER * (p >> 6);
-        count[cell * height + y]++;
+        const layer = ((p % S >> 2) + PER * (p >> 6)) * height + y;
+        const family = FAMILY[id];
+        if (family !== LOD_FAMILY.TERRAIN) {
+          plants ??= new Uint8Array(count.length * 2);
+          plants[layer * 2 + family - LOD_FAMILY.WOOD]++;
+        }
+        count[layer]++;
       }
     }
   }
@@ -242,27 +253,45 @@ export function lodRuns(world, cx, cz, edits) {
       }
       inDetail[index] = 1;
       const cell = ((p % S >> 2) + PER * (p >> 6)) * height + y;
+      const family = FAMILY[id];
+      if (family !== LOD_FAMILY.TERRAIN) plants[cell * 2 + family - LOD_FAMILY.WOOD]--;
       count[cell]--; preciseCount[cell]++;
     }
   }
-  // A layer shared by ground and a precise surface uses one representation.
-  // Keep the remaining ground cells too, so a wall base cannot open a hole
-  // or draw a second coplanar face over its footing.
-  if (inDetail) for (let cell = 0; cell < count.length; cell++) {
-    if (!preciseCount[cell] || !count[cell] || count[cell] + preciseCount[cell] < LOD_FILL) continue;
+  // Keep a cliff's actual footprint where it shares a height with a trunk.
+  // A wide ground layer there would swallow the bark on the open side.
+  // Layers with edited geometry also need an exact footing at that height.
+  if (inDetail || plants) for (let cell = 0; cell < count.length; cell++) {
+    if (!count[cell]) continue;
+    const wood = plants?.[cell*2] ?? 0, leaves = plants?.[cell*2+1] ?? 0;
+    const precise = preciseCount?.[cell] ?? 0;
+    const exactFooting = precise > 0 && count[cell] + precise >= LOD_FILL;
+    const splitCliff = wood > 0 && count[cell] - wood - leaves >= LOD_FILL;
+    if (!exactFooting && !splitCliff) continue;
+    inDetail ??= new Uint8Array(volume*height);
     const k = Math.floor(cell / height), y = cell % height, row = byLayer[y], baseIndex = y*volume;
     const x0 = k % PER * LOD_CELL, z0 = Math.floor(k/PER) * LOD_CELL;
     for (let z = z0; z < z0+LOD_CELL; z++) for (let x = x0; x < x0+LOD_CELL; x++) {
       const p = x+z*S;
-      if (LOD_MATERIAL[row[p]]) inDetail[baseIndex+p] = 1;
+      const family = FAMILY[row[p]];
+      if (family && (exactFooting || family === LOD_FAMILY.TERRAIN)) inDetail[baseIndex+p] = 1;
     }
-    count[cell] = 0;
+    count[cell] = exactFooting ? 0 : wood + leaves;
   }
   for (let k = 0; k < cells.length; k++) {
     const { runs, features } = cells[k], fromX = (k % PER) * LOD_CELL, fromZ = Math.floor(k / PER) * LOD_CELL;
     const points = [];
     for (let z = fromZ; z < fromZ + LOD_CELL; z++) for (let x = fromX; x < fromX + LOD_CELL; x++) points.push(x + S * z);
-    const filled = (y) => y >= 0 && count[k * height + y] >= LOD_FILL;
+    // A tree canopy, a broad trunk and a cliff use separate height spans.
+    // Their voxels never vote together to fill a layer of stone or bark.
+    const layerFamily = (y) => {
+      const index = k * height + y;
+      if (y < 0 || !count[index]) return 0;
+      const wood = plants?.[index * 2] ?? 0, leaves = plants?.[index * 2 + 1] ?? 0;
+      if (count[index] - wood - leaves >= LOD_FILL) return LOD_FAMILY.TERRAIN;
+      if (wood >= LOD_FILL) return LOD_FAMILY.WOOD;
+      return leaves >= LOD_LEAF_FILL ? LOD_FAMILY.FOLIAGE : 0;
+    };
     const materialAt = (y, p) => LOD_MATERIAL[byLayer[y]?.[p] ?? 0];
     const at = (y, p) => inDetail?.[y*volume+p] ? 0 : materialAt(y, p);
     if (inDetail) for (const p of points) {
@@ -276,16 +305,18 @@ export function lodRuns(world, cx, cz, edits) {
       }
     }
 
-    let hi = -1;
-    for (let y = height - 1; y >= -1; y--) {
-      if (filled(y)) { if (hi < 0) hi = y; continue; }
-      if (hi < 0) continue;
-      const lo = y + 1, upper = new Map(), middle = new Map(), lower = new Map();
+    let hi = height - 1;
+    while (hi >= 0) {
+      const family = layerFamily(hi);
+      if (!family) { hi--; continue; }
+      let lo = hi;
+      while (lo > 0 && layerFamily(lo - 1) === family) lo--;
+      const upper = new Map(), middle = new Map(), lower = new Map();
       let sky = 0, exposed = 0, glow = 0;
       for (const p of points) {
         for (let top = hi; top >= Math.max(lo, hi - 2); top--) {
           const id = at(top, p);
-          if (!id || at(top + 1, p)) continue;
+          if (FAMILY[id] !== family || FAMILY[at(top + 1, p)] === family) continue;
           tally(upper, id);
           exposed++;
           sky += top >= opaqueTop[p] ? 1 : 0;
@@ -294,16 +325,16 @@ export function lodRuns(world, cx, cz, edits) {
         }
         for (const layer of [lo, (lo + hi) >> 1, Math.max(lo, hi - 1)]) {
           const id = at(layer, p);
-          if (id) tally(middle, id);
+          if (FAMILY[id] === family) tally(middle, id);
         }
         const bottom = at(lo, p);
-        if (bottom) tally(lower, bottom);
+        if (FAMILY[bottom] === family) tally(lower, bottom);
       }
-      const [body] = dominant(middle, BLOCK.STONE), [bottom] = dominant(lower, body);
+      const [body] = dominant(middle, FAMILY_FALLBACK[family]), [bottom] = dominant(lower, body);
       const [top, alternate, mix] = dominant(upper, body);
       runs.push({ y0: base + lo, y1: base + hi, top, alternate, mix, body, bottom,
         sky: exposed ? Math.round(255 * sky / exposed) : 0, glow });
-      hi = -1;
+      hi = lo - 1;
     }
 
     // Keep exact-width features from the cells the wide runs couldn't
@@ -311,34 +342,39 @@ export function lodRuns(world, cx, cz, edits) {
     let trunk, peak;
     const surface = (runs[0]?.y1 ?? base - 1) - base;
     const crystals = [];
+    const covered = (y, id) => {
+      const family = layerFamily(y);
+      return family === FAMILY[id] || (family === LOD_FAMILY.TERRAIN && !WOOD(id));
+    };
     for (const p of points) {
       let high = height - 1;
       while (high >= 0) {
         const id = at(high, p);
-        if (filled(high) || !id || FOLIAGE(id) || isWater(id) || isLava(id)) { high--; continue; }
+        if (!id || FOLIAGE(id) || isWater(id) || isLava(id) || covered(high, id)) { high--; continue; }
         let low = high;
-        while (low > 0 && !filled(low - 1) && at(low - 1, p) === id) low--;
+        while (low > 0 && !covered(low - 1, id) && at(low - 1, p) === id) low--;
         const feature = { p, y0: base + low, y1: base + high, id };
         const span = high - low + 1;
         if (LOD_EMISSION[id]) {
           crystals.push(feature);
+        } else if (WOOD(id)) {
+          if (span >= 2 && (!trunk || span > trunk.y1 - trunk.y0 + 1 || span === trunk.y1 - trunk.y0 + 1 && feature.y1 > trunk.y1)) trunk = feature;
         } else {
-          if (WOOD(id) && span >= 2 && (!trunk || span > trunk.y1 - trunk.y0 + 1 || span === trunk.y1 - trunk.y0 + 1 && feature.y1 > trunk.y1)) trunk = feature;
           if (high >= surface + 3 && (!peak || feature.y1 > peak.y1)) {
             // A one-block tower can alternate materials on every block.
             let foot = low;
-            while (foot > 0 && !filled(foot - 1)) {
+            while (foot > 0 && !covered(foot - 1, id)) {
               const below = at(foot - 1, p);
-              if (!below || FOLIAGE(below) || LOD_EMISSION[below] || isWater(below) || isLava(below)) break;
+              if (!below || WOOD(below) || FOLIAGE(below) || LOD_EMISSION[below] || isWater(below) || isLava(below)) break;
               foot--;
             }
             if (high - foot >= 2) peak = { ...feature, y0: base + foot };
-          } else if (!WOOD(id) && span >= 3 && (!peak || feature.y1 > peak.y1)) peak = feature;
+          } else if (span >= 3 && (!peak || feature.y1 > peak.y1)) peak = feature;
         }
         high = low - 1;
       }
     }
-    if (trunk && !(peak?.p === trunk.p && peak.y0 <= trunk.y0 && peak.y1 >= trunk.y1)) features.push(trunk);
+    if (trunk) features.push(trunk);
     if (peak) features.push(peak);
     crystals.sort((a, b) => (b.y1 - b.y0) - (a.y1 - a.y0) || b.y1 - a.y1);
     if (crystals.length) features.push(crystals[0]);

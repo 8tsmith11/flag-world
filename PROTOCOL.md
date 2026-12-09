@@ -336,12 +336,14 @@ in the low four bits and z in the high four), i16 `y0`, i16 `y1` and a block
 ID. All multibyte values are little-endian. The client uses its atlas to
 colour the faces. Precise spans preserve walls and roof planes for exposed
 construction materials and edited solid blocks. The client merges adjacent
-coplanar faces within each chunk.
+coplanar faces within each chunk. Ground, trunk and canopy runs carry their
+own materials and heights in the same format.
 
 `COLUMNS` answers `chunkRequest`. The client fetches nearby columns first and
-prefetches in the direction of the camera and its motion. A worker lights and
-meshes a chunk when the two-column halo is available. The client drops far
-columns. Later `blockChange`s apply in order on top of the current blocks.
+prefetches in the direction of the camera and its motion. A duel offer also
+prefetches the destination platform through `chunkRequest`. A worker lights
+and meshes a chunk when the two-column halo is available. The client drops
+far columns. Later `blockChange`s apply in order on top of the current blocks.
 
 ## Client → server
 
@@ -1970,12 +1972,11 @@ unchanged. Torches drop item 84 and emit configured block light (default 12).
 `input.place` supplies the existing face normal; the server validates floor or
 wall support and selects the encoded facing. Removing support drops an attached torch. Four torches craft from one plank.
 Lighting is derived client-side and adds no replication fields or server ticks.
-Lighting workers (`LIGHTING.workers`, at most the cores the page can spare)
-each mirror the blocks and lighting-relevant edits; the page splits chunk
-light loads between them by chunk position, so a chunk meshes once its own
-and its 26 neighbours' buffers have arrived. An edit refloods only the
-bounded region it affects, in every worker. Mesh workers (as many) build
-chunk geometry in parallel.
+Terrain workers (`LIGHTING.workers`, limited by the cores the browser can
+spare) mirror the fetched blocks, light the samples needed for a chunk and
+build its geometry. Edits reflood the affected region in their light caches.
+The duel and Dragon Lord arenas use their own vertical sky rays outside the
+main map's horizontal ray table.
 Time of day changes a skylight shader uniform and never dirties chunk meshes.
 
 Play enters fullscreen before setting ready or starting/reclaiming a match.

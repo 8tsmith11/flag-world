@@ -13,7 +13,7 @@ const regionOf = (cx, cz) => Math.floor(cx / REGION_COLUMNS) + ',' + Math.floor(
 export class LodRenderer {
   constructor(scene, world, daylight, fade, palette) {
     this.scene = scene; this.world = world;
-    this.near = 0; this.far = 0; this.enabled = false;
+    this.near = 0; this.far = 0; this.enabled = false; this.suspended = false;
     this.coarseDistance = FAR_TERRAIN.coarseDistance;
     this.regions = new Map();
     this.queue = [];
@@ -22,10 +22,13 @@ export class LodRenderer {
     this.edits = new Map();
     this.inFlight = 0;
     this.ready = [];
-    this.material = litMaterial(new THREE.MeshBasicMaterial({ vertexColors: true }), daylight);
-    fade.patch(this.material, true);
-    this.coarseMaterial = litMaterial(new THREE.MeshBasicMaterial({ vertexColors: true }), daylight);
-    fade.patch(this.coarseMaterial, false, false);
+    // Bias coincident LOD surfaces behind the matching detailed surface
+    // during the dither overlap.
+    const options = { vertexColors:true, polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1 };
+    this.material = litMaterial(new THREE.MeshBasicMaterial(options), daylight);
+    fade.patch(this.material, {lod:true,soften:true});
+    this.coarseMaterial = litMaterial(new THREE.MeshBasicMaterial(options), daylight);
+    fade.patch(this.coarseMaterial, {dither:false,soften:true});
     this.worker = new Worker(new URL('../lodWorker.js', import.meta.url), { type: 'module' });
     this.worker.postMessage({ type: 'init', regionColumns: REGION_COLUMNS, palette }, [palette.buffer]);
     this.worker.onmessage = ({ data }) => {
@@ -110,14 +113,16 @@ export class LodRenderer {
     if (!data.index.length) return;
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
-    geometry.setAttribute('color', new THREE.BufferAttribute(data.colors, 3, true));
+    geometry.setAttribute('color', new THREE.BufferAttribute(data.colors, 4, true));
     geometry.setAttribute('voxelLight', new THREE.BufferAttribute(data.lights, 3, true));
     geometry.setAttribute('lodOwner', new THREE.BufferAttribute(data.owners, 4));
     geometry.setIndex(new THREE.BufferAttribute(data.index, 1));
     const [minY,maxY] = data.height;
-    const center = new THREE.Vector3((region.rx + 0.5) * REGION, (minY + maxY) / 2, (region.rz + 0.5) * REGION);
+    const center = new THREE.Vector3(REGION/2, (minY + maxY) / 2, REGION/2);
     geometry.boundingSphere = new THREE.Sphere(center, Math.hypot(REGION / 2 + 1, REGION / 2 + 1, (maxY - minY) / 2));
     const mesh = new THREE.Mesh(geometry, data.coarse && region.wantCoarse ? this.coarseMaterial : this.material);
+    mesh.position.set(region.rx * REGION, 0, region.rz * REGION);
+    mesh.updateMatrixWorld(true);
     mesh.matrixAutoUpdate = false; mesh.matrixWorldAutoUpdate = false;
     region.mesh = mesh;
     this.scene.add(mesh);
@@ -126,7 +131,7 @@ export class LodRenderer {
   update(camera) {
     if (this.disposed || this.error) return;
     const p = camera.position;
-    if (!this.enabled) {
+    if (!this.enabled || this.suspended) {
       for (const region of this.regions.values()) if (region.mesh) region.mesh.visible = false;
       return;
     }

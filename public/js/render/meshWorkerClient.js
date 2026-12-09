@@ -17,7 +17,7 @@ export class MeshWorkerClient {
       const worker=new Worker(new URL('../meshWorker.js',import.meta.url),{type:'module'});
       worker.jobs=0;
       worker.postMessage({ type:'init', world:{ sizeX:world.sizeX,sizeY:world.sizeY,sizeZ:world.sizeZ,minY:world.minY,
-        chunks:world.chunks,lightRows:world.lightRows??null } });
+        chunks:world.chunks,lightRows:world.lightRows??null,extraRegions:world.extraRegions,dragonArena:world.dragonArena } });
       worker.onmessage=({data})=>this.receive(worker,data);
       worker.onerror=event=>{this.error=new Error(event.message);console.error('Mesh worker:',this.error);};
       return worker;

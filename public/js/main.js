@@ -859,7 +859,14 @@ conn.on(S2C.CONTAINER_CLOSE, () => {
 });
 conn.on(S2C.MONKEY, msg => { if (mode === MODE.PLAY) monkeyScreen.receive(msg); });
 conn.on(S2C.MERCHANT, msg => { if (mode === MODE.PLAY || !msg.open) merchantScreen.receive(msg); });
-conn.on(S2C.ANCIENT, msg => { if (mode === MODE.PLAY) ancientScreen.receive(msg); });
+conn.on(S2C.ANCIENT, msg => {
+  if (mode !== MODE.PLAY) return;
+  if (msg.view === 'offer' || msg.view === 'duel') {
+    const arena = world?.ancientArenas?.[msg.kind];
+    if (arena) stream?.prefetchAround(arena.x, arena.z, arena.radius + CHUNK_SIZE);
+  }
+  ancientScreen.receive(msg);
+});
 conn.on(S2C.ANCIENT_FIGHT, msg => ancientEffects.receive(msg.fight));
 conn.on(S2C.QUESTS, msg => { if (mode === MODE.PLAY) questScreen.receive(msg); });
 conn.on(S2C.MERCHANTS, msg => depotRenderer.set(msg.merchants));
@@ -1328,6 +1335,8 @@ function frame(now) {
 
   if (debug.enabled) chunks.world.renderTimings ??= new TerrainTimings();
   else if (chunks.world.renderTimings) chunks.world.renderTimings = null;
+  const ancientKind = inAncientArena(world, camera.position.x, camera.position.z);
+  chunks.setLodSuspended(!!ancientKind);
   stream?.update(camera.position.x, camera.position.z, chunks.viewDistance, camera);
   chunks.update(camera.position.x, camera.position.z, camera);
   graphics.frame(rawDt, playing && document.visibilityState === 'visible', chunks.idle);
@@ -1347,7 +1356,6 @@ function frame(now) {
     audioDayTime = time;
     const inArena = !!world && inDragonArena(world, camera.position.x, camera.position.z);
     // In an Ancient Monkey's duel arena: its element's sky, fog and song.
-    const ancientKind = world ? inAncientArena(world, camera.position.x, camera.position.z) : null;
     sky.update(time, camera, inArena, ancientKind ? ANCIENTS[ancientKind] : null);
     ancientMusic.setArena(ancientKind);
     if (clouds) clouds.visible = !inArena && !ancientKind;
@@ -1355,7 +1363,7 @@ function frame(now) {
     battleMusic.setActive(inArena && bossRenderer.state?.status === 'active');
     chunks.daylight.value=LIGHTING.nightSky+(LIGHTING.daySky-LIGHTING.nightSky)*sky.daylight;
     chunks.daylight.tint.value.copy(sky.light.color);
-    setViewDistance(scene, camera, spyglassView ? spyglassDistance() : viewDistance, sky.fogScale, lodDistance);
+    setViewDistance(scene, camera, spyglassView ? spyglassDistance() : viewDistance, sky.fogScale, ancientKind ? 0 : lodDistance);
     clouds?.setTint(sky.tint);
   }
   furnaceEffects?.update(dt, camera.position, chunks.viewDistance);

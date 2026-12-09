@@ -19,7 +19,10 @@ export const VIEW_DISTANCE = 200;
 export const VIEW_DISTANCE_MIN = 64;
 export const FAR_TERRAIN = {
   distance: 2432, coarseDistance: 112, fineMargin: 48, editMs: 500,
-  fadeTickMs: 25, fadeTicks: 10, fogNear: 52, haze: 0.54, hazeFalloff: 360,
+  fadeTickMs: 25, fadeTicks: 10, fadeDistance: 24,
+  fogNear: 52, haze: 0.60, hazeFalloff: 330,
+  shadeSoftNear: 120, shadeSoftFar: 480, shadeSoftStrength: 0.45,
+  positionScale: 4,
 };
 // Graphics presets (public/js/graphicsSettings.js): detailed distance, the
 // point where coarse cells take over and the maximum render pixel ratio.

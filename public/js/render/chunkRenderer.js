@@ -136,13 +136,14 @@ export class ChunkRenderer {
       transparent: true, opacity: GLASS_SETTINGS.opacity, depthWrite: false }),this.daylight);
     const plants=plantMaterial(this.daylight,this.windTime,renderer);this.plantMaterial=plants.material;this.plantReady=plants.ready;
     this.fade=new TerrainFade(world);
+    this.fade.setViewDistance(viewDistance);
     this.materials=[this.opaqueMaterial,this.texturedMaterial,this.glowMaterial,this.transparentMaterial,
       this.frostedMaterial,this.lavaMaterial,this.glassMaterial,this.plantMaterial];
     this.fadingMaterials=new Map();
     for(const material of this.materials) {
       const fading=material.clone();
       fading.onBeforeCompile=material.onBeforeCompile;fading.customProgramCacheKey=material.customProgramCacheKey;
-      this.fade.patch(material,false,false);this.fade.patch(fading,false);
+      this.fade.patch(material,{dither:false});this.fade.patch(fading);
       this.fadingMaterials.set(material,fading);
     }
     this.meshing=new MeshWorkerClient(world,this.dirty);
@@ -156,15 +157,24 @@ export class ChunkRenderer {
 
   setViewDistance(distance) {
     this.viewDistance = distance;
+    this.fade.setViewDistance(distance);
     this.queueFrom = null;
     this.lod.setDistances(distance, this.lodDistance);
+    this.fade.uniforms.terrainFadeEnabled.value = this.lod.enabled&&!this.lod.suspended;
   }
 
   // How far the low-detail far terrain reaches (0 or <= the view distance: none).
   setLodDistance(distance) {
     this.lodDistance = distance;
     this.lod.setDistances(this.viewDistance, distance);
-    this.fade.uniforms.terrainFadeEnabled.value = this.lod.enabled;
+    this.fade.uniforms.terrainFadeEnabled.value = this.lod.enabled&&!this.lod.suspended;
+  }
+
+  setLodSuspended(suspended) {
+    if(this.lod.suspended===suspended)return;
+    this.lod.suspended=suspended;
+    this.lod.queueFrom=null;
+    this.fade.uniforms.terrainFadeEnabled.value=this.lod.enabled&&!suspended;
   }
 
   // A block change can expose faces in neighbouring chunks when it sits on a border.
@@ -260,10 +270,20 @@ export class ChunkRenderer {
     const now=performance.now();
     this.fade.update(now);
     camera.getWorldDirection(this.viewDirection);
+    const p=camera.position,d=this.viewDirection;
+    const lodVisible=this.lod.enabled&&!this.lod.suspended;
+    const full=this.viewDistance**2, fadeEnd=(this.viewDistance+FAR_TERRAIN.fadeDistance)**2;
     for(const entry of this.meshes.values()) {
-      if(entry.fadeUntil&&entry.fadeUntil<=now) {
-        entry.fadeUntil=0;
-        for(const mesh of entry.draws)mesh.material=mesh.userData.terrainMaterial;
+      const {cx,cz}=entry.chunk;
+      const distance=(p.x-(cx+0.5)*CHUNK_SIZE)**2+(p.z-(cz+0.5)*CHUNK_SIZE)**2;
+      const leaving=lodVisible&&distance>full&&this.lod.meshReady(cx,cz);
+      const fading=lodVisible&&(leaving||entry.fadeUntil>now);
+      if(fading!==entry.fading) {
+        entry.fading=fading;
+        for(const mesh of entry.draws) {
+          const material=mesh.userData.terrainMaterial;
+          mesh.material=fading?this.fadingMaterials.get(material):material;
+        }
       }
       for(const mesh of entry.draws) {
         // Linear fog is completely opaque at its far distance. Skip whole
@@ -271,9 +291,9 @@ export class ChunkRenderer {
         const sphere=mesh.geometry.boundingSphere;
         // Three's fog uses camera depth, rather than radial distance. Matching
         // that plane also preserves terrain at the sides of a wide field of view.
-        const p=camera.position,d=this.viewDirection,c=sphere.center;
+        const c=sphere.center;
         const depth=(c.x-p.x)*d.x+(c.y-p.y)*d.y+(c.z-p.z)*d.z;
-        mesh.visible=depth<=this.scene.fog.far+sphere.radius;
+        mesh.visible=(!leaving||distance<fadeEnd)&&depth<=this.scene.fog.far+sphere.radius;
       }
     }
     this.lod.update(camera);
@@ -372,12 +392,12 @@ export class ChunkRenderer {
   build(key, chunk, geo) {
     const started=performance.now();
     const previous=this.meshes.get(key);
-    const fadeUntil=previous ? previous.fadeUntil : this.lod.enabled&&this.lod.meshReady(chunk.cx,chunk.cz)
+    const fadeUntil=previous ? previous.fadeUntil : this.lod.enabled&&!this.lod.suspended&&this.lod.meshReady(chunk.cx,chunk.cz)
       ? started+FAR_TERRAIN.fadeTickMs*FAR_TERRAIN.fadeTicks : 0;
     this.unload(key,true);
     this.dirty.delete(key);
     const entry = {
-      chunk, column: chunk.cx + ',' + chunk.cz, fadeUntil,
+      chunk, column: chunk.cx + ',' + chunk.cz, fadeUntil, fading: fadeUntil>started,
       plants:geo.plants&&new THREE.Mesh(geo.plants,this.plantMaterial),
       opaque: geo.opaque && new THREE.Mesh(geo.opaque, this.opaqueMaterial),
       textured: geo.textured && new THREE.Mesh(geo.textured, this.texturedMaterial),
@@ -392,10 +412,8 @@ export class ChunkRenderer {
       // Terrain vertices already use world coordinates; these transforms never change.
       mesh.matrixAutoUpdate=false;
       mesh.matrixWorldAutoUpdate=false;
-      if(fadeUntil) {
-        mesh.userData.terrainMaterial=mesh.material;
-        mesh.material=this.fadingMaterials.get(mesh.material);
-      }
+      mesh.userData.terrainMaterial=mesh.material;
+      if(entry.fading)mesh.material=this.fadingMaterials.get(mesh.material);
     }
     if(entry.plants)this.scene.add(entry.plants);
     if (entry.opaque) this.scene.add(entry.opaque);

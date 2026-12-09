@@ -5,8 +5,12 @@ import { CHUNK_SIZE as S, FAR_TERRAIN } from '/shared/config.js';
 // detail, and other values encode the start tick of a short dither fade.
 export class TerrainFade {
   constructor(world) {
-    this.nx = Math.ceil(world.sizeX / S);
-    this.nz = Math.ceil(world.sizeZ / S);
+    const regions = [...(world.extraRegions ?? [])];
+    if (world.dragonArena?.bounds) regions.push(world.dragonArena.bounds);
+    this.x0 = Math.floor(Math.min(0, ...regions.map(r => r.x0)) / S);
+    this.z0 = Math.floor(Math.min(0, ...regions.map(r => r.z0)) / S);
+    this.nx = Math.ceil(Math.max(world.sizeX, ...regions.map(r => r.x1 + 1)) / S) - this.x0;
+    this.nz = Math.ceil(Math.max(world.sizeZ, ...regions.map(r => r.z1 + 1)) / S) - this.z0;
     this.y0 = Math.floor(world.minY / S);
     this.ny = Math.ceil(world.sizeY / S) - this.y0;
     const width = Math.min(1024, this.nx * this.nz);
@@ -17,14 +21,20 @@ export class TerrainFade {
     this.uniforms = {
       terrainMask: { value: this.texture }, terrainTick: { value: 0 }, terrainFadeEnabled: { value: false },
       terrainSize: { value: new THREE.Vector4(this.nx, this.nz, this.y0, this.ny) },
+      terrainOrigin: { value: new THREE.Vector2(this.x0, this.z0) },
       terrainTexSize: { value: new THREE.Vector2(width, height) },
+      terrainDetailRange: { value: new THREE.Vector2() },
     };
   }
 
+  setViewDistance(distance) {
+    this.uniforms.terrainDetailRange.value.set(distance, distance + FAR_TERRAIN.fadeDistance);
+  }
+
   set(chunk, visible, now = performance.now(), immediate = false) {
-    const { cx, cy, cz } = chunk, y = cy - this.y0;
-    if (cx < 0 || cx >= this.nx || cz < 0 || cz >= this.nz || y < 0 || y >= this.ny) return;
-    const index = cx + this.nx * (cz + this.nz * y), values = this.texture.image.data;
+    const x = chunk.cx - this.x0, z = chunk.cz - this.z0, y = chunk.cy - this.y0;
+    if (x < 0 || x >= this.nx || z < 0 || z >= this.nz || y < 0 || y >= this.ny) return;
+    const index = x + this.nx * (z + this.nz * y), values = this.texture.image.data;
     if (visible && values[index] || !visible && !values[index]) return;
     const tick = Math.floor(now / FAR_TERRAIN.fadeTickMs);
     values[index] = visible ? immediate ? 255 : tick % 254 + 1 : 0;
@@ -44,21 +54,27 @@ export class TerrainFade {
     }
   }
 
-  patch(material, lod, dither = true) {
+  patch(material, { lod = false, dither = true, soften = false } = {}) {
     const compile = material.onBeforeCompile, key = material.customProgramCacheKey();
     const lookup = `
       uniform sampler2D terrainMask;
       uniform vec4 terrainSize;
+      uniform vec2 terrainOrigin;
       uniform vec2 terrainTexSize;
       uniform float terrainTick;
+      uniform vec2 terrainDetailRange;
       float terrainDetail(vec3 chunk) {
         float y = chunk.y - terrainSize.z;
-        if (chunk.x < 0.0 || chunk.x >= terrainSize.x || chunk.z < 0.0 || chunk.z >= terrainSize.y || y < 0.0 || y >= terrainSize.w) return 0.0;
-        float index = chunk.x + terrainSize.x * (chunk.z + terrainSize.y * y);
+        vec2 local = chunk.xz - terrainOrigin;
+        if (local.x < 0.0 || local.x >= terrainSize.x || local.y < 0.0 || local.y >= terrainSize.y || y < 0.0 || y >= terrainSize.w) return 0.0;
+        float index = local.x + terrainSize.x * (local.y + terrainSize.y * y);
         vec2 uv = (vec2(mod(index, terrainTexSize.x), floor(index / terrainTexSize.x)) + 0.5) / terrainTexSize;
         float value = floor(texture2D(terrainMask, uv).r * 255.0 + 0.5);
-        if (value == 0.0 || value == 255.0) return value / 255.0;
-        return clamp(mod(terrainTick - value + 255.0, 254.0) / ${FAR_TERRAIN.fadeTicks.toFixed(1)}, 0.001, 1.0);
+        if (value == 0.0) return 0.0;
+        float loaded = value == 255.0 ? 1.0 : clamp(mod(terrainTick - value + 255.0, 254.0) / ${FAR_TERRAIN.fadeTicks.toFixed(1)}, 0.001, 1.0);
+        vec2 center = (chunk.xz + 0.5) * ${S.toFixed(1)};
+        float distanceToChunk = length(cameraPosition.xz - center);
+        return loaded * (1.0 - smoothstep(terrainDetailRange.x, terrainDetailRange.y, distanceToChunk));
       }`;
     material.onBeforeCompile = shader => {
       compile(shader);
@@ -80,6 +96,14 @@ export class TerrainFade {
         shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vTerrainPosition, vTerrainNormal;')
           .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTerrainPosition = position; vTerrainNormal = normal;');
       }
+      if (soften) {
+        shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+            transformed /= ${FAR_TERRAIN.positionScale.toFixed(1)};`)
+          .replace('#include <project_vertex>', `#include <project_vertex>
+            float softness = smoothstep(${FAR_TERRAIN.shadeSoftNear.toFixed(1)}, ${FAR_TERRAIN.shadeSoftFar.toFixed(1)}, -mvPosition.z);
+            vColor.rgb = vColor.rgb * vColor.rgb * mix(vColor.a, 1.0, softness * ${FAR_TERRAIN.shadeSoftStrength});
+            vColor.a = 1.0;`);
+      }
       const ditherCode = !dither ? '' : `
         ${lod ? 'varying vec2 vTerrainCoverage;' : `varying vec3 vTerrainPosition, vTerrainNormal; ${lookup}`}
         float terrainDither() {
@@ -89,7 +113,7 @@ export class TerrainFade {
         ? 'float d = terrainDither(); if (vTerrainCoverage.x > d || vTerrainCoverage.y <= d) discard;'
         : `vec3 owner = floor((vTerrainPosition - 0.01 * vTerrainNormal) / ${S.toFixed(1)});
            float detail = terrainDetail(owner);
-           if (detail > 0.0 && min(1.0, detail * 1.7) <= terrainDither()) discard;`;
+           if (min(1.0, detail * 1.7) <= terrainDither()) discard;`;
       shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
         uniform bool terrainFadeEnabled;
         ${ditherCode}`)
@@ -105,7 +129,7 @@ export class TerrainFade {
       if (dither) shader.fragmentShader = shader.fragmentShader.replace('#include <clipping_planes_fragment>',
         `#include <clipping_planes_fragment>\nif (terrainFadeEnabled) { ${discard} }`);
     };
-    material.customProgramCacheKey = () => `${key}-terrain-${lod ? 'lod' : dither ? 'fade' : 'detail'}`;
+    material.customProgramCacheKey = () => `${key}-terrain-${lod ? 'lod' : dither ? 'fade' : 'detail'}${soften ? '-soft' : ''}`;
   }
 
   dispose() { this.texture.dispose(); }

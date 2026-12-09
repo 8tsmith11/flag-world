@@ -21,6 +21,11 @@ try {
     const {BLOCK}=await import('/shared/blocks.js');
     const {VoxelLighting}=await import('/shared/lighting.js');
     const {Sky}=await import('/js/render/sky.js');
+    const {World,Chunk}=await import('/shared/world.js');
+    const {FAR_TERRAIN}=await import('/shared/config.js');
+    const {FRAME,encodeColumns,lodRuns,scanRows}=await import('/shared/worldStream.js');
+    const {ChunkStream}=await import('/js/worldStreamClient.js');
+    const {ChunkRenderer}=await import('/js/render/chunkRenderer.js');
     const {chunks,world,camera}=window.look;
     const check=(test,message)=>{if(!test)throw Error(message);};
     const updateTimes=[];
@@ -125,11 +130,53 @@ try {
     cover.visible=false;const background=pixels();nightSky.stars.visible=true;
     check(pixels().some((n,i)=>n!==background[i]),'Stars are missing from the open sky');
     renderer.setRenderTarget(null);target.dispose();cover.geometry.dispose();cover.material.dispose();
+
+    // Match-style teleport into a duel platform beyond the main map.
+    const arena=new World(1,32,32,{sizeY:64});
+    const cx=0,cz=10,platformKey=chunkKey(cx,0,cz),column=cx+','+cz;
+    arena.extraRegions=[{x0:0,x1:15,z0:160,z1:175}];
+    for(let z=164;z<172;z++)for(let x=4;x<12;x++)arena.setBlock(x,5,z,BLOCK.STONE_BRICKS);
+    const streamed=World.fromData({...arena,chunks:new Map(),lightRows:scanRows(arena),columnIndex:new Set([column]),
+      lodColumns:[{cx,cz,cells:lodRuns(arena,cx,cz)}]});
+    const handlers=new Map();
+    const download=new ChunkStream(streamed,{
+      onBinary(kind,handler){handlers.set(kind,handler);},
+      send(){handlers.get(FRAME.COLUMNS)(encodeColumns(arena,[[cx,cz]]));},
+    });
+    const platformScene=new THREE.Scene();platformScene.fog=new THREE.Fog(0x90b5d2,25,400);
+    const platform=new ChunkRenderer(platformScene,streamed,32,renderer);
+    platform.setLodDistance(400);
+    download.onColumn=(x,z,installed)=>platform.columnArrived(x,z,installed);
+    download.prefetchAround(8,168,32);download.update(8,8,32);
+    check(streamed.columnLoaded(cx,cz),'Duel columns were discarded before the teleport');
+    const platformEye=new THREE.PerspectiveCamera(75,1,0.05,464);
+    platformEye.position.set(8,12,168);platformEye.lookAt(8,5,168);
+    const started=performance.now();
+    while(!platform.meshes.has(platformKey)||!platform.lod.meshReady(cx,cz)||platform.meshes.get(platformKey).fadeUntil>performance.now()) {
+      platform.update(8,168,platformEye);
+      if(platform.error)throw platform.error;
+      check(performance.now()-started<10000,'Duel platform did not load');
+      await new Promise(requestAnimationFrame);
+    }
+    const arenaMesh=platform.meshes.get(platformKey).draws[0];
+    check(platform.fade.texture.image.data.includes(255),'Off-map platform is missing from the fade mask');
+    check(streamed.lightChunks.get(platformKey).sky[Chunk.index(8,6,8)]===255,'Platform is missing open skylight');
+    const step=(distance)=>{
+      platformEye.position.x=8+distance;platformEye.lookAt(8,5,168);
+      platform.finishFrame(platformEye);renderer.render(platformScene,platformEye);
+    };
+    const middle=32+FAR_TERRAIN.fadeDistance/2;
+    step(middle);check(arenaMesh.visible&&arenaMesh.material!==arenaMesh.userData.terrainMaterial,'Flying away snapped the detail off');
+    step(33+FAR_TERRAIN.fadeDistance);check(!arenaMesh.visible&&platform.meshes.has(platformKey),'Faded geometry did not stay cached');
+    step(middle);check(arenaMesh.visible&&arenaMesh.material!==arenaMesh.userData.terrainMaterial,'Returning did not reverse the fade');
+    platform.setLodSuspended(true);step(0);
+    check(arenaMesh.visible&&[...platform.lod.regions.values()].every(r=>!r.mesh?.visible),'LOD drew over the duel floor');
+    platform.dispose();
     chunks.dispose();chunks.update(camera.position.x,camera.position.z,camera);
     check(chunks.meshing.pending.size===0,'Disposed renderer queued worker jobs');
     updateTimes.sort((a,b)=>a-b);
     return {compared,updates:updateTimes.length,updateP95Ms:updateTimes[Math.floor(updateTimes.length*.95)],maxUpdateMs:updateTimes.at(-1)};
   });
   assert.deepEqual(errors,[],'Browser errors');
-  console.log('OK: worker geometry parity, boundary edits, stale results, camera moves, goblin visibility and sky depth',result);
+  console.log('OK: worker parity, edits, camera moves, goblin visibility, sky depth, reversible fades and duel platform',result);
 } finally {await browser.close();}

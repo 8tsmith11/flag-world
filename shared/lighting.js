@@ -18,6 +18,8 @@ export class VoxelLighting {
     this.world = world;
     this.buffers = new Map();
     this.rays = [new Map(), new Map(), new Map()];
+    this.extraRegions = [...(world.extraRegions ?? [])];
+    if (world.dragonArena?.bounds) this.extraRegions.push(world.dragonArena.bounds);
     this.emitters = new Map();
     // Chunks holding any block that filters sky light (water, giant leaves).
     this.filterChunks = new Set();
@@ -53,7 +55,7 @@ export class VoxelLighting {
       for (let dz=-1;dz<=1;dz++) for (let dx=-1;dx<=1;dx++) for (let dy=-1;dy<=1;dy++) this.buffers.delete(chunkKey(cx+dx,cy+dy,cz+dz));
     }
     // Vertical rays through the column.
-    for (let z=cz*CHUNK_SIZE;z<(cz+1)*CHUNK_SIZE;z++) for (let x=cx*CHUNK_SIZE;x<(cx+1)*CHUNK_SIZE;x++) this.rays[1].delete(x+w.sizeX*z);
+    for (let z=cz*CHUNK_SIZE;z<(cz+1)*CHUNK_SIZE;z++) for (let x=cx*CHUNK_SIZE;x<(cx+1)*CHUNK_SIZE;x++) this.rays[1].delete(this.rayKey(1,x,0,z));
   }
   key(x,y,z) { return x + this.world.sizeX * (z + this.world.sizeZ * (y - this.world.minY)); }
   buffer(x,y,z) { return this.buffers.get(chunkKey(Math.floor(x/CHUNK_SIZE),Math.floor(y/CHUNK_SIZE),Math.floor(z/CHUNK_SIZE))); }
@@ -64,13 +66,13 @@ export class VoxelLighting {
     // A streamed world doesn't hold far chunks: horizontal rows come from
     // the server's table (shared/worldStream.js), vertical ones from the
     // column, which is always whole.
-    if (axis !== 1 && this.world.lightRows) {
-      const w=this.world;
-      if (x<0||z<0||x>=w.sizeX||z>=w.sizeZ||y<w.minY||y>=w.sizeY) return [Infinity,-Infinity];
+    const w=this.world;
+    if (axis!==1&&(x<0||z<0||x>=w.sizeX||z>=w.sizeZ||y<w.minY||y>=w.sizeY)) return [Infinity,-Infinity];
+    if (axis !== 1 && w.lightRows) {
       const rows=axis===0?w.lightRows.x:w.lightRows.z, i=axis===0?rowIndexX(w,y,z):rowIndexZ(w,x,y);
       return rows[2*i]===RAY_NONE[0]?[Infinity,-Infinity]:[rows[2*i],rows[2*i+1]];
     }
-    const w=this.world, key=axis===1 ? x+w.sizeX*z : axis===0 ? z+w.sizeZ*(y-w.minY) : x+w.sizeX*(y-w.minY);
+    const key=this.rayKey(axis,x,y,z);
     const cache=this.rays[axis];if(cache.has(key))return cache.get(key);
     const lo=axis===1?w.minY:0,hi=[w.sizeX,w.sizeY,w.sizeZ][axis];
     let first=Infinity,last=-Infinity;
@@ -85,7 +87,11 @@ export class VoxelLighting {
     }
     const bounds=[first,last];cache.set(key,bounds);return bounds;
   }
-  rayKey(axis,x,y,z) { const w=this.world;return axis===1?x+w.sizeX*z:axis===0?z+w.sizeZ*(y-w.minY):x+w.sizeX*(y-w.minY); }
+  rayKey(axis,x,y,z) {
+    const w=this.world;
+    if(axis===1) return x>=0&&x<w.sizeX&&z>=0&&z<w.sizeZ ? x+w.sizeX*z : x+','+z;
+    return axis===0 ? z+w.sizeZ*(y-w.minY) : x+w.sizeX*(y-w.minY);
+  }
   // Flood sources that can possibly influence a caller's region. Attenuation
   // caps each BFS, even in empty sky; walls are checked at every edge. Light
   // reaching the box can never pass through a cell more than maxLevel away.
@@ -156,8 +162,10 @@ export class VoxelLighting {
   // fields, read through airAt / fillAir / openAirFlood.
   openAirFields(box) {
     const w=this.world,r=Math.ceil(C.maxLevel/C.openAirLoss)-1,loss=C.openAirLoss;
-    const x0=Math.max(0,box.x0-r),z0=Math.max(0,box.z0-r),y0=Math.max(w.minY,box.y0-r);
-    const x1=Math.min(w.sizeX-1,box.x1+r),z1=Math.min(w.sizeZ-1,box.z1+r),y1=Math.min(w.sizeY-1,box.y1+r);
+    const outside = box.x0-r<0||box.z0-r<0||box.x1+r>=w.sizeX||box.z1+r>=w.sizeZ;
+    const extra = outside&&this.extraRegions.some(b=>b.x0<=box.x1+r&&b.x1>=box.x0-r&&b.z0<=box.z1+r&&b.z1>=box.z0-r);
+    const x0=extra?box.x0-r:Math.max(0,box.x0-r),z0=extra?box.z0-r:Math.max(0,box.z0-r),y0=Math.max(w.minY,box.y0-r);
+    const x1=extra?box.x1+r:Math.min(w.sizeX-1,box.x1+r),z1=extra?box.z1+r:Math.min(w.sizeZ-1,box.z1+r),y1=Math.min(w.sizeY-1,box.y1+r);
     const sx=x1-x0+1,sz=z1-z0+1,sy=y1-y0+1,sxz=sx*sz;
     const length=sx>0&&sz>0&&sy>0?sx*sz*sy:0,sky=new Uint8Array(length),voidLight=new Uint8Array(length),opaque=new Uint8Array(length);
     const fields={x0,y0,z0,sx,sy,sz,sky,voidLight};

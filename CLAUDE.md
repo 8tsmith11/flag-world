@@ -533,14 +533,17 @@ Dragon Lord, the frozen island, Void Eels, the Ancient Monkeys).
   Exposed construction materials and edited solids carry precise spans, so
   the worker can merge coplanar faces and keep walls, roof lines and openings.
   The server rebuilds edited spans from the saved block changes on load.
-  Far faces use linear averages from the actual atlas, detailed face
-  shades, shared day/night lighting and atmospheric fog from the sky. Stars
-  use the background depth so far terrain occludes them.
-- Handoff is per 16³ chunk. A short dither fade overlaps detail and its
-  fallback. The LOD vertex shader uses a packed chunk mask to hide detail
-  coverage and to show boundary skirts beside detailed neighbours. Detail
-  meshes remain usable independently of other heights in their column.
-  Completed masks and geometry are cleared when chunks unload.
+  Ground, broad trunks and leaf canopies are separate height spans. The
+  8×8 pass combines ground and retains vegetation at 4×4 or its original
+  trunk width. Far faces use atlas averages, day/night lighting, weaker
+  face contrast at distance and fog from the sky. LOD vertices store
+  quarter-block positions relative to the region and byte colours and light.
+  Stars use the background depth so far terrain occludes them.
+- Handoff is per 16³ chunk. Detail dithers in as chunks finish and fades
+  back to LOD across `FAR_TERRAIN.fadeDistance` blocks as the camera leaves.
+  Detail meshes stay cached through that band. The packed chunk mask covers
+  extra arena bounds and also controls boundary skirts. Duel offers prefetch
+  the destination platform, and LOD is suspended inside the duel arena.
 - The client skips buried chunks. Worker light caches are trimmed around the
   meshed area and only entity samples are stored on the main thread. The
   creative debug HUD shows recent download, neighbour, lighting, meshing and

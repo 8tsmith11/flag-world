@@ -1,6 +1,6 @@
 // Builds the streamed summaries into one indexed mesh per region.
-import { CHUNK_SIZE as S, LIGHTING as LIGHT } from '/shared/config.js';
-import { LOD_CELL as CELL } from '/shared/worldStream.js';
+import { CHUNK_SIZE as S, FAR_TERRAIN, LIGHTING as LIGHT } from '/shared/config.js';
+import { LOD_CELL as CELL, LOD_FAMILY, lodFamily } from '/shared/worldStream.js';
 import { getBlockDef } from '/shared/blocks.js';
 
 const PER = S / CELL, EMPTY = [];
@@ -105,7 +105,7 @@ function mergeRuns(cells) {
   const result = [];
   let current;
   for (const run of ascending) {
-    if (!current || run.y0 > current.y1 + 6) {
+    if (!current || run.y0 > current.y1 + 1) {
       result.push(current = { ...run });
       continue;
     }
@@ -120,11 +120,16 @@ function mergeRuns(cells) {
 function buildRegion({ rx, rz, coarse }) {
   const positions = [], colors = [], lights = [], owners = [], indices = [];
   const size = regionColumns * PER, x0 = rx * size, z0 = rz * size, stride = size + 2;
+  const originX = x0 * CELL, originZ = z0 * CELL, scale = FAR_TERRAIN.positionScale;
   const samples = new Array(stride * stride);
   const slot = (x, z) => x + 1 + (z + 1) * stride;
   for (let z = -1; z <= size; z++) for (let x = -1; x <= size; x++) {
-    const cell = cellAt(x + x0, z + z0);
-    samples[slot(x,z)] = { runs: cell?.runs ?? EMPTY, span: 1 };
+    const source = cellAt(x + x0, z + z0), occupied = source?.runs ?? EMPTY;
+    const hasVegetation = coarse && occupied.some(run => lodFamily(run.body) !== LOD_FAMILY.TERRAIN);
+    const vegetation = hasVegetation ? occupied.filter(run => lodFamily(run.body) !== LOD_FAMILY.TERRAIN) : EMPTY;
+    const terrain = hasVegetation ? occupied.filter(run => lodFamily(run.body) === LOD_FAMILY.TERRAIN) : occupied;
+    const trunk = coarse ? source?.features.find(f => lodFamily(f.id) === LOD_FAMILY.WOOD) : null;
+    samples[slot(x,z)] = { runs:terrain,vegetation,trunk,occupied,span:1 };
   }
   // Keep fine cells along region boundaries. The opposite mesh sees the same
   // edge profile regardless of which region has switched resolution first.
@@ -133,9 +138,18 @@ function buildRegion({ rx, rz, coarse }) {
     const cells = slots.map(index => samples[index]);
     if (cells.some(c => !c.runs.length)) continue;
     const heights = cells.map(c => c.runs[0].y1);
-    if (Math.max(...heights) - Math.min(...heights) > 1.5 * S) continue;
-    const joined = { runs: mergeRuns(cells), span: 2, first: i };
-    for (const index of slots) samples[index] = joined;
+    const highest = Math.max(...heights);
+    if (highest - Math.min(...heights) > 1.5 * S) continue;
+    // Terrain can cover an elevated neighbour after merging. Keep the
+    // original ground profiles where a join would engulf a nearby trunk.
+    if (cells.some(c => c.vegetation.some(run => run.y0 <= highest) || c.trunk && c.trunk.y0 + 2 <= highest)) continue;
+    const runs = mergeRuns(cells);
+    for (const cell of cells) {
+      cell.runs = runs;
+      cell.span = 2;
+      cell.first = i;
+      cell.occupied = cell.vegetation.length ? [...runs,...cell.vegetation].sort((a,b) => b.y1-a.y1) : runs;
+    }
   }
 
   let cx, cz, minY = Infinity, maxY = -Infinity;
@@ -143,50 +157,35 @@ function buildRegion({ rx, rz, coarse }) {
     const offset = (id * 3 + channel) * 3, alternate = (alt * 3 + channel) * 3;
     const base = positions.length / 3, chunkY = Math.floor(lo / S);
     minY = Math.min(minY, lo); maxY = Math.max(maxY, hi + 1);
-    const r = (palette[offset] + (palette[alternate] - palette[offset]) * mix) * face.shade;
-    const g = (palette[offset+1] + (palette[alternate+1] - palette[offset+1]) * mix) * face.shade;
-    const b = (palette[offset+2] + (palette[alternate+2] - palette[offset+2]) * mix) * face.shade;
+    // Square-root encoding retains dark linear colours in one byte.
+    const r = Math.round(255*Math.sqrt(palette[offset] + (palette[alternate] - palette[offset]) * mix));
+    const g = Math.round(255*Math.sqrt(palette[offset+1] + (palette[alternate+1] - palette[offset+1]) * mix));
+    const b = Math.round(255*Math.sqrt(palette[offset+2] + (palette[alternate+2] - palette[offset+2]) * mix));
+    const shade = Math.round(face.shade*255);
     const light = Math.round(255 * Math.min(block, LIGHT.maxLevel) / LIGHT.maxLevel);
     const skyByte = Math.round(255 * sky), voidByte = Math.round(255 * outside);
     for (const [dx, dy, dz] of face.corners) {
-      positions.push(x + dx * width, dy ? hi + 1 : lo, z + dz * depth);
-      colors.push(Math.round(r*65535), Math.round(g*65535), Math.round(b*65535)); lights.push(light, skyByte, voidByte);
+      positions.push(Math.round((x-originX + dx*width)*scale), (dy ? hi+1 : lo)*scale, Math.round((z-originZ + dz*depth)*scale));
+      colors.push(r,g,b,shade); lights.push(light, skyByte, voidByte);
       owners.push(cx, chunkY, cz, skirt);
     }
     indices.push(base, base+1, base+2, base+2, base+1, base+3);
   }
 
-  for (let z = 0; z < size; z++) for (let x = 0; x < size; x++) {
-    const worldX = (x0 + x) * CELL, worldZ = (z0 + z) * CELL;
-    cx = Math.floor(worldX / S); cz = Math.floor(worldZ / S);
-    const i = slot(x,z), cell = samples[i], span = cell.span;
-
-    // Features keep their coordinates and vertical extent at both resolutions.
-    for (const f of cellAt(x + x0, z + z0)?.features ?? EMPTY) {
-      const width = coarse ? 1.6 : 1, inset = (1 - width) / 2;
-      const fx = cx * S + f.p % S + inset, fz = cz * S + Math.floor(f.p / S) + inset, glow = emission[f.id];
-      quad(TOP, fx, fz, width, width, f.y1, f.y1, 0, f.id, f.id, 0, glow, 1, 0);
-      for (const side of SIDES) for (let lo = f.y0; lo <= f.y1;) {
-        const hi = coarse ? f.y1 : Math.min(f.y1, Math.floor(lo / S) * S + S - 1);
-        quad(side, fx, fz, width, width, lo, hi, 1, f.id, f.id, 0, glow, 0.85, voidLevel);
-        lo = hi + 1;
-      }
-    }
-
-    if (span > 1 && cell.first !== i) continue;
+  function drawRuns(runs, span, x, z, worldX, worldZ) {
     const width = span * CELL;
-    for (const run of cell.runs) {
+    for (const run of runs) {
       const sky = run.sky / 255, mix = run.mix / 255;
       quad(TOP, worldX, worldZ, width, width, run.y1, run.y1, 0, run.top, run.alternate, mix, run.glow, sky, 0);
       quad(BOTTOM, worldX, worldZ, width, width, run.y0, run.y0, 2, run.bottom, run.bottom, 0, emission[run.bottom], 0, voidLevel);
       for (const [index, side] of SIDES.entries()) {
         const [dx,dz] = side.dir;
         const nx = x + (dx > 0 ? span : dx), nz = z + (dz > 0 ? span : dz);
-        const neighbour = samples[slot(nx,nz)], acrossChunk = Math.floor(nx/PER) !== Math.floor(x/PER) || Math.floor(nz/PER) !== Math.floor(z/PER);
-        const split = span === 2 && neighbour !== samples[slot(nx + Math.abs(dz),nz + Math.abs(dx))];
+        const neighbour = samples[slot(nx,nz)].occupied, acrossChunk = Math.floor(nx/PER) !== Math.floor(x/PER) || Math.floor(nz/PER) !== Math.floor(z/PER);
+        const split = span === 2 && neighbour !== samples[slot(nx + Math.abs(dz),nz + Math.abs(dx))].occupied;
         for (let offset = 0; offset < (split ? 2 : 1); offset++) {
           const alongX = offset * Math.abs(dz), alongZ = offset * Math.abs(dx);
-          const runs = samples[slot(nx + alongX,nz + alongZ)].runs;
+          const runs = samples[slot(nx + alongX,nz + alongZ)].occupied;
           const w = split && dz ? CELL : width, d = split && dx ? CELL : width;
           const px = worldX + alongX * CELL, pz = worldZ + alongZ * CELL;
           eachSpan(runs, run.y0, run.y1, (lo, hi, covered) => {
@@ -208,11 +207,31 @@ function buildRegion({ rx, rz, coarse }) {
       }
     }
   }
+  for (let z = 0; z < size; z++) for (let x = 0; x < size; x++) {
+    const worldX = (x0 + x) * CELL, worldZ = (z0 + z) * CELL;
+    cx = Math.floor(worldX / S); cz = Math.floor(worldZ / S);
+    const i = slot(x,z), cell = samples[i];
+
+    // Features keep their coordinates and vertical extent at both resolutions.
+    for (const f of cellAt(x + x0, z + z0)?.features ?? EMPTY) {
+      const trunk = lodFamily(f.id) === LOD_FAMILY.WOOD;
+      const width = coarse && !trunk ? 1.5 : 1, inset = (1 - width) / 2;
+      const fx = cx * S + f.p % S + inset, fz = cz * S + Math.floor(f.p / S) + inset, glow = emission[f.id];
+      quad(TOP, fx, fz, width, width, f.y1, f.y1, 0, f.id, f.id, 0, glow, 1, 0);
+      for (const side of SIDES) for (let lo = f.y0; lo <= f.y1;) {
+        const hi = coarse ? f.y1 : Math.min(f.y1, Math.floor(lo / S) * S + S - 1);
+        quad(side, fx, fz, width, width, lo, hi, 1, f.id, f.id, 0, glow, 0.85, voidLevel);
+        lo = hi + 1;
+      }
+    }
+    if (cell.vegetation.length) drawRuns(cell.vegetation, 1, x, z, worldX, worldZ);
+    if (cell.span === 1 || cell.first === i) drawRuns(cell.runs, cell.span, x, z, worldX, worldZ);
+  }
   for (cz = rz * regionColumns; cz < (rz+1) * regionColumns; cz++) {
     for (cx = rx * regionColumns; cx < (rx+1) * regionColumns; cx++) meshDetails(cx, cz, quad);
   }
   const index = positions.length / 3 > 65535 ? new Uint32Array(indices) : new Uint16Array(indices);
-  return { positions: new Float32Array(positions), colors: new Uint16Array(colors), lights: new Uint8Array(lights),
+  return { positions: new Int16Array(positions), colors: new Uint8Array(colors), lights: new Uint8Array(lights),
     owners: new Int16Array(owners), index, height: [minY,maxY] };
 }
 
