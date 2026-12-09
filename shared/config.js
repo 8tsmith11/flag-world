@@ -735,9 +735,9 @@ export const LOBBY_MEDIA = {
   volumeStep: 0.01, fadeTickHz: 30, audioSampleRate: 44100, audioQuality: 4, audioLoudness: -20, audioTruePeak: -2, audioRange: 7,
   serverProgressWeight: 0.45, localProgressWeight: 0.45, meshProgressWeight: 0.1,
 };
-export const LOBBY_CAPTURE = { seed: 1, teamCount: 2, worldSize: 'large', core: 'greatTree', dayTime: 0.447,
-  width: 1920, height: 1080, cameraOutward: 0.18, cameraOrbit: 0.87, cameraHeight: 145,
-  targetHeight: 66, targetSide: -65, fov: 43, timeoutMs: 180000 };
+export const LOBBY_CAPTURE = { seed: 1, teamCount: 2, worldSize: 'large', core: 'greatTree', dayTime: 0.478,
+  width: 1920, height: 1080, cameraOutward: 1.65, cameraOrbit: 0.08, cameraHeight: 145,
+  targetHeight: 17, targetSide: 0, fov: 43, timeoutMs: 180000 };
 
 // Audio distances are world blocks; all intervals are seconds.
 export const AUDIO = {

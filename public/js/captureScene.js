@@ -48,6 +48,19 @@ async function capture() {
   const sky = new Sky(scene, { ambient, sun });
   const clouds = new Clouds(scene, world, mulberry32(C.seed));
   sky.update(C.dayTime, camera);
+  scene.background.setHex(0xc9afa2);
+  scene.fog.color.copy(scene.background);
+  ambient.intensity *= 1.12;
+  // Keep the low sun in the upper-right of the lobby composition.
+  const towardIsland = camera.getWorldDirection(new THREE.Vector3()).setY(0).normalize();
+  const cameraRight = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+  const sunHeading = towardIsland.addScaledVector(cameraRight, 0.38).normalize();
+  const sunPosition = sky.sun.position;
+  const horizontal = Math.hypot(sunPosition.x, sunPosition.z);
+  sunPosition.set(sunHeading.x * horizontal, sunPosition.y * 0.32, sunHeading.z * horizontal);
+  sky.sun.scale.setScalar(0.76);
+  sky.sun.lookAt(camera.position);
+  sun.position.copy(sunPosition).normalize();
   chunks.daylight.value = LIGHTING.nightSky + (LIGHTING.daySky - LIGHTING.nightSky) * sky.daylight;
   chunks.daylight.tint.value.copy(sky.light.color);
   clouds.setTint(sky.tint);
