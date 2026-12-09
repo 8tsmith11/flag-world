@@ -237,7 +237,7 @@ snapshots at distance cadence.
 | `id` | int | Entity id |
 | `type` | string | `"npc"` |
 | `npc` | string | `"wiseMonkey"`, `"workMonkey"`, `"ancientWaterMonkey"`, `"ancientLightningMonkey"` or `"ancientFireMonkey"` |
-| `name` | string | `"Wise Blue Monkey"`, `"Ancient Water Monkey"`, ... |
+| `name` | string | `"Ancient Wise Blue Monkey"`, `"Ancient Water Monkey"`, ... |
 | `team` | int \| null | A Wise or tamed working monkey's team (`TEAMS` index; its fur color), else `null` |
 | `x`,`y`,`z` | number | Feet (seat) position; box from `NPC_DEFS[npc].box` |
 | `yaw` | number | Body facing (0 looks toward -Z) |
@@ -764,9 +764,9 @@ Match players only, `{action, quest?, chapter?}`.
 
 | Action | Fields | Behavior |
 |--------|--------|----------|
-| `claim` | `quest` | Claims a completed quest's reward for the team (once per team: the first claim is paid, any later one, even in the same tick, is refused), if it fits in your inventory; within 12 blocks of your Wise Monkey. Prerequisites don't matter: a quest completed out of order pays like any. The whole team gets the updated book at once |
+| `claim` | `quest` | Claims a completed quest's reward for the team (once per team: the first claim is paid, any later one, even in the same tick, is refused), if it fits in your inventory; within 12 blocks of your Ancient Wise Monkey. Prerequisites don't matter: a quest completed out of order pays like any. The whole team gets the updated book at once |
 | `seen` | `chapter` | You looked at this open chapter: it and its completed quests stop counting as new for you (clears its "!"). Only while your book is open; any distance |
-| `requestDepot` | — | Gives you a Merchant Depot unless your team has one placed (depot items carried, stored or dropped don't matter: only one can be placed at a time); within 12 blocks of your Wise Monkey |
+| `requestDepot` | — | Gives you a Merchant Depot unless your team has one placed (depot items carried, stored or dropped don't matter: only one can be placed at a time); within 12 blocks of your Ancient Wise Monkey |
 | `close` | — | Closes the book |
 
 ### `ancientAction`
@@ -1323,7 +1323,7 @@ A non-player entity appeared: a block drop, a thrown item, an arrow, or a mob.
 
 A non-player entity was removed: an item was picked up (all of it) or reached
 its 5 minute lifetime; an arrow hit something, had its block broken, stayed
-stuck for 10 s, or fell below `world.voidY`; or a cow, dragon or Wise Monkey died. Cows also
+stuck for 10 s, or fell below `world.voidY`; or a cow, dragon or Ancient Wise Monkey died. Cows also
 despawn if they fall into the void.
 
 | Field | Type | Notes |
@@ -1503,7 +1503,7 @@ never cause `notice` messages.
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `open` | bool | Open the book (right clicking your Wise Monkey) or a reply to your `questAction`; false for updates, which only refresh it |
+| `open` | bool | Open the book (right clicking your Ancient Wise Monkey) or a reply to your `questAction`; false for updates, which only refresh it |
 | `unlocked` | string[] | Chapter ids with an `unlock` goal that your team has opened (by the goal, or by completing any of its quests). Chapters without one are always open; locked chapters aren't shown at all |
 | `completed`, `claimed` | string[] | Quest ids done (whenever their goal was met, prerequisites or not) and rewards claimed |
 | `revealed` | string[] | `hidden` quests whose reveal goal your team has met (others stay off the graph until completed) |
@@ -1516,7 +1516,7 @@ The client derives what to draw with `questStates` (`shared/quests.js`): done
 and open quests (prerequisites done) are readable, the quests right after
 them show a grey title, and unfinished prerequisites a shown quest needs to
 connect back appear as "???". A `secret` quest is "???" until its
-prerequisites are done. A gold "!" floats over your Wise Monkey while any
+prerequisites are done. A gold "!" floats over your Ancient Wise Monkey while any
 chapter is new to you or a reward waits.
 
 ### `damage`
@@ -1987,22 +1987,22 @@ Keyboard Lock is requested when supported; it requires a secure context
 (localhost or HTTPS), so ordinary HTTP LAN clients cannot capture browser
 shortcuts through that API. Browser/OS permissions still govern key capture.
 
-## Wise Monkeys, Ancient Monkeys and dialogue
+## Ancient Wise Monkeys, Ancient Monkeys and dialogue
 
 - World gen (`shared/npcSites.js`) builds a shrine with a large chair on each
   team island, away from its keep, and records NPC seats in `world.npcSites`:
-  a Wise Monkey per team, the Ancient Water Monkey in the gorge's river cave
+  a Ancient Wise Monkey per team, the Ancient Water Monkey in the gorge's river cave
   (in the gorge river if there is no cave; the server logs that) and the
   Ancient Lightning Monkey on the floor of a hollow storm cloud of Storm Cloud
   blocks (id 120) past the highland edge of the central island
   (`world.stormCloud`). The server spawns them at match start; they never
   respawn.
 - Talking (`talk` / `speak`) is private to the player who asked.
-- A Wise Monkey is a calm sage: to its own team it shares a saying
+- A Ancient Wise Monkey is a calm sage: to its own team it shares a saying
   (`WISE_MONKEY_SAYINGS` in `shared/npcLines.js`), never a gameplay tip, a
   hint about the world or a reaction to the match. Other teams get a kind but
   distant line (`WISE_MONKEY_STRANGERS`). The quest book does the teaching.
-- A Wise Monkey can't be hurt or killed (`hp: null`) and never fights back.
+- A Ancient Wise Monkey can't be hurt or killed (`hp: null`) and never fights back.
   Its throne is shrine bricks (block 162), which nothing can break, so it
   can't be dug out from under either. The shrine's floor is ordinary stone
   bricks. Right clicking it also
@@ -2205,7 +2205,7 @@ to the same successful world and record the resolved seed as `world.seed`.
   unfinished prerequisites stay unfinished. Places are checked once a second
   (`Game.noteDiscoveries`). Challenges are feats that exist for their reward
   (no prerequisites). Rewards are small items or loot crates, claimed once
-  per team at the Wise Monkey: the first claim wins, later ones (even in the
+  per team at the Ancient Wise Monkey: the first claim wins, later ones (even in the
   same tick) are refused. No notices are sent. Every team has the same
   quests; progress is separate. Saves keep opened chapters, completions,
   claims, team progress and each player's `seen` marks.

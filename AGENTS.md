@@ -195,7 +195,7 @@ including the host, plays by opening `http://<host-ip>:3000`.
   their own emblems. Members get their copy (team book plus their own
   `seen` marks for the "!") in the join message and a `quests` message
   whenever it changes (`QuestBook.sync`). No quest notices.
-- Wise Monkeys can't be damaged (`hp: null`); their throne is
+- Ancient Wise Monkeys can't be damaged (`hp: null`); their throne is
   `BLOCK.SHRINE_BRICKS` (unbreakable) so they can't be dug out. Any tamed
   adult monkey with a weapon in its tool slot fights back when attacked
   (`holdsWeapon`, self-defense through `guardTick`).
@@ -350,7 +350,7 @@ including the host, plays by opening `http://<host-ip>:3000`.
 
 ## Quest book design rules
 
-Permanent rules for the Wise Monkey's quest book (`shared/quests.js`,
+Permanent rules for the Ancient Wise Monkey's quest book (`shared/quests.js`,
 `server/quests.js`, `public/js/questScreen.js`). Follow them in every update
 that adds or changes gameplay mechanics, quests or chapters, not just quest
 book work. `node scripts/quest-check.js` enforces what it can.
@@ -379,8 +379,8 @@ Dragon Lord, the frozen island, Void Eels, the Ancient Monkeys).
   burns, low beneath the others"), never mapped out.
 - No notices for quests or chapters. The only signs are in the book (a "!"
   on a chapter with something new for that player, a ✓ on finished quests,
-  a 🎁 on a reward waiting) and a gold "!" over the team's Wise Monkey.
-- The Wise Monkey's voice lines are a calm sage's sayings: never gameplay
+  a 🎁 on a reward waiting) and a gold "!" over the team's Ancient Wise Monkey.
+- The Ancient Wise Monkey's voice lines are a calm sage's sayings: never gameplay
   tips, world hints or reactions to the match.
 
 ### Chapters
@@ -420,7 +420,7 @@ Dragon Lord, the frozen island, Void Eels, the Ancient Monkeys).
 ### Rewards and challenges
 
 - Rewards are small: a few useful items, or a loot crate for a random reward.
-  Not every quest needs one. Claimed once per team at the Wise Monkey, by
+  Not every quest needs one. Claimed once per team at the Ancient Wise Monkey, by
   whoever claims first; simultaneous claims must never pay twice (the claim
   checks and marks without yielding).
 - Challenges (`challenge: true`) are feats that exist for their reward:
@@ -575,7 +575,7 @@ server/
   ancients.js                Ancient Monkeys: duels, kneeling, claiming, defense (turret/patrol), raids, saves
   ancientBoss.js             How an Ancient fights: flight, moveset, element abilities, telegraphs
   npcs.js                    NPC entities (Wise/Ancient Monkeys): head turns, sit/stand/stroll, what they say
-  teamProgress.js            Per-team items obtained, crafted and placed, for Wise Monkey hints
+  teamProgress.js            Per-team items obtained, crafted and placed, for Ancient Wise Monkey hints
   worldStream.js             World streaming: metadata, ray table, far-terrain summaries, chunk columns
   flag.js                    A player's flag: home / carried / dropped / captured
   hostility.js               Who turrets, guard/lookout monkeys and monkey arrows may target
@@ -615,9 +615,9 @@ shared/                      Runs on server and client
   torches.js                 Final generated attachment resolution against actual solid faces
   vegetation.js              Seeded biome plants and hanging strands; construction reservations
   npcs.js                    NPC kinds as data: model, box, hp, behavior, voice, dialogue
-  npcSites.js                Worldgen: Wise Monkey shrines, Ancient Monkey seats, the storm cloud
+  npcSites.js                Worldgen: Ancient Wise Monkey shrines, Ancient Monkey seats, the storm cloud
   dialogue.js                Reusable dialogue: voices, subtitle timing, progress conditions, line choice
-  npcLines.js                Wise Monkey hints/clues/stranger lines, Ancient Monkey sound responses
+  npcLines.js                Ancient Wise Monkey hints/clues/stranger lines, Ancient Monkey sound responses
   protocol.js                Message type names, phases, entity type names
   worldStream.js             Streaming formats: world metadata, chunk column RLE, ray table, LOD runs
   pack.js                    Compact binary packing of plain data (typed arrays, Maps, Sets)
@@ -646,7 +646,7 @@ public/
     ancientScreen.js         Ancient Monkey duel offer, countdown, claimed controls and point picking
     ancientMusic.js          Each Ancient's duel song while in its arena
     render/ancientEffects.js Ancient fights: telegraphs, orbs, projectiles, waves, bursts, health bar
-    questScreen.js           Wise Monkey quest book: chapters, graph, details
+    questScreen.js           Ancient Wise Monkey quest book: chapters, graph, details
     challengeEmblems.js      Drawn emblems for quest book challenges
     machinePanels.js         Shared machine/depot screen layout (slots, gauges, recipes, status)
     automationPanels.js      Steam Assembler and Blueprint Workbench screens
@@ -1038,7 +1038,7 @@ PROTOCOL.md                  WebSocket message reference
   "LATER UPDATE": no damage and no abilities yet.
 - Dialogue is reusable: `shared/dialogue.js` holds voices (`speech` via the Web
   Speech API with pitch/rate from `DIALOGUE.voices`, or `sound`) and subtitle
-  timing. Lines are data in `shared/npcLines.js`: Wise Monkeys share calm
+  timing. Lines are data in `shared/npcLines.js`: Ancient Wise Monkeys share calm
   sayings with their own team (never tips, world hints or reactions to the
   match) and polite lines with strangers. The server answers `talk` with a
   private `speak`; `public/js/dialogue.js` shows the subtitle and speaks it at

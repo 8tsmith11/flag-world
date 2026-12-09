@@ -32,7 +32,7 @@ export const NPC_DEFS = {
   },
   [NPC_KIND.WISE_MONKEY]: {
     // Can't be hurt or killed (hp null), and sits on unbreakable shrine bricks.
-    model: 'orangutan', box: NPC.wiseMonkey.box, hp: null,
+    name: 'Ancient Wise Monkey', model: 'orangutan', box: NPC.wiseMonkey.box, hp: null,
     behavior: 'seated', voice: 'wiseMonkey', dialogue: 'wiseMonkey', gravity: true,
   },
   // LATER UPDATE: the Ancient Monkeys cannot be damaged (hp: null) and have
@@ -61,8 +61,7 @@ export const NPC_DEFS = {
   },
 };
 
-// Wise Monkeys are named after their team: "Wise Blue Monkey".
 export function npcName(kind, team = null) {
-  if (kind === NPC_KIND.WISE_MONKEY) return `Wise ${TEAMS[team]?.name ?? 'Grey'} Monkey`;
+  if (kind === NPC_KIND.WISE_MONKEY && TEAMS[team]) return `Ancient Wise ${TEAMS[team].name} Monkey`;
   return NPC_DEFS[kind]?.name ?? 'Monkey';
 }

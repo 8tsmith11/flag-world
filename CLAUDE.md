@@ -198,7 +198,7 @@ including the host, plays by opening `http://<host-ip>:3000`.
   their own emblems. Members get their copy (team book plus their own
   `seen` marks for the "!") in the join message and a `quests` message
   whenever it changes (`QuestBook.sync`). No quest notices.
-- Wise Monkeys can't be damaged (`hp: null`); their throne is
+- Ancient Wise Monkeys can't be damaged (`hp: null`); their throne is
   `BLOCK.SHRINE_BRICKS` (unbreakable) so they can't be dug out. Any tamed
   adult monkey with a weapon in its tool slot fights back when attacked
   (`holdsWeapon`, self-defense through `guardTick`).
@@ -353,7 +353,7 @@ including the host, plays by opening `http://<host-ip>:3000`.
 
 ## Quest book design rules
 
-Permanent rules for the Wise Monkey's quest book (`shared/quests.js`,
+Permanent rules for the Ancient Wise Monkey's quest book (`shared/quests.js`,
 `server/quests.js`, `public/js/questScreen.js`). Follow them in every update
 that adds or changes gameplay mechanics, quests or chapters, not just quest
 book work. `node scripts/quest-check.js` enforces what it can.
@@ -382,8 +382,8 @@ Dragon Lord, the frozen island, Void Eels, the Ancient Monkeys).
   burns, low beneath the others"), never mapped out.
 - No notices for quests or chapters. The only signs are in the book (a "!"
   on a chapter with something new for that player, a ✓ on finished quests,
-  a 🎁 on a reward waiting) and a gold "!" over the team's Wise Monkey.
-- The Wise Monkey's voice lines are a calm sage's sayings: never gameplay
+  a 🎁 on a reward waiting) and a gold "!" over the team's Ancient Wise Monkey.
+- The Ancient Wise Monkey's voice lines are a calm sage's sayings: never gameplay
   tips, world hints or reactions to the match.
 
 ### Chapters
@@ -423,7 +423,7 @@ Dragon Lord, the frozen island, Void Eels, the Ancient Monkeys).
 ### Rewards and challenges
 
 - Rewards are small: a few useful items, or a loot crate for a random reward.
-  Not every quest needs one. Claimed once per team at the Wise Monkey, by
+  Not every quest needs one. Claimed once per team at the Ancient Wise Monkey, by
   whoever claims first; simultaneous claims must never pay twice (the claim
   checks and marks without yielding).
 - Challenges (`challenge: true`) are feats that exist for their reward:
@@ -635,7 +635,7 @@ public/
     ancientScreen.js         Ancient Monkey duel offer, countdown, claimed controls and point picking
     ancientMusic.js          Each Ancient's duel song while in its arena
     render/ancientEffects.js Ancient fights: telegraphs, orbs, projectiles, waves, bursts, health bar
-    questScreen.js           Wise Monkey quest book: chapters, graph, details
+    questScreen.js           Ancient Wise Monkey quest book: chapters, graph, details
     challengeEmblems.js      Drawn emblems for quest book challenges
     machinePanels.js         Shared machine/depot screen layout (slots, gauges, recipes, status)
     automationPanels.js      Steam Assembler and Blueprint Workbench screens

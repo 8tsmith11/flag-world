@@ -2,7 +2,7 @@
 // creative recipe. The server also needs a constructor for its behavior.
 import { ITEM } from './itemIds.js';
 import { ENTITY_TYPE } from './protocol.js';
-import { NPC_KIND } from './npcs.js';
+import { NPC_KIND, npcName } from './npcs.js';
 
 export const MOB_EGGS = [
   { item: ITEM.COW_EGG, type: ENTITY_TYPE.COW, name: 'Cow', color: 0xe9e4d7, spots: 0x25272b },
@@ -15,7 +15,7 @@ export const MOB_EGGS = [
   })),
   ...[
     [ITEM.MONKEY_EGG, NPC_KIND.WORK_MONKEY, 'Monkey', 0x80502f],
-    [ITEM.WISE_MONKEY_EGG, NPC_KIND.WISE_MONKEY, 'Wise Monkey', 0xc86b2a],
+    [ITEM.WISE_MONKEY_EGG, NPC_KIND.WISE_MONKEY, npcName(NPC_KIND.WISE_MONKEY), 0xc86b2a],
     [ITEM.ANCIENT_WATER_MONKEY_EGG, NPC_KIND.ANCIENT_WATER_MONKEY, 'Ancient Water Monkey', 0x3d8f8a],
     [ITEM.ANCIENT_LIGHTNING_MONKEY_EGG, NPC_KIND.ANCIENT_LIGHTNING_MONKEY, 'Ancient Lightning Monkey', 0xd8cff5],
     [ITEM.ANCIENT_FIRE_MONKEY_EGG, NPC_KIND.ANCIENT_FIRE_MONKEY, 'Ancient Fire Monkey', 0xf46a26],

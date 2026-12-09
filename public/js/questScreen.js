@@ -47,7 +47,7 @@ export class QuestScreen {
     this.screen = el('div', 'screen hidden'); this.screen.id = 'quests';
     const panel = el('div', 'panel card quest-panel');
     const head = el('div', 'quest-head');
-    head.append(el('h1', '', 'The Wise Monkey\'s Book'));
+    head.append(el('h1', '', 'The Ancient Wise Monkey\'s Book'));
     this.depotBox = el('div', 'quest-depot');
     this.depotButton = el('button', '', 'Request a Merchant Depot'); this.depotButton.type = 'button';
     this.depotButton.title = 'One placed depot per team. Ask for another whenever none is placed.';

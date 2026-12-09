@@ -128,7 +128,7 @@ export class QuestBook {
     if (msg.action === 'close') { player.questViewing = false; return; }
     if (!player.questViewing) return;
     if (msg.action === 'seen') { this.markSeen(player, msg.chapter); return; }
-    if (!this.nearWiseMonkey(player)) { this.send(player, this.view(player, 'Stand by your Wise Monkey to do that.')); return; }
+    if (!this.nearWiseMonkey(player)) { this.send(player, this.view(player, 'Stand by your Ancient Wise Monkey to do that.')); return; }
     if (msg.action === 'claim') this.claim(player, msg.quest);
     else if (msg.action === 'requestDepot') {
       const error = this.game.merchants.requestDepot(player);
