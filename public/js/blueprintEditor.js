@@ -17,10 +17,11 @@ import { getItemDef } from '/shared/items.js';
 import { signalInfo } from '/shared/signals.js';
 import { BLUEPRINT } from '/shared/config.js';
 import { BLUEPRINT_SAVE_COST } from '/shared/recipes.js';
-import { cellIndex, decodeCells, encodeCells, turnBlock, blueprintName } from '/shared/blueprints.js';
+import { cellIndex, decodeCells, encodeCells, turnBlock, blueprintName, blueprintTop } from '/shared/blueprints.js';
 import { blueprintType, paletteBlock, paletteItems, typesIn, resized, shifted, turned, blueprintWarnings } from '/shared/blueprintEdit.js';
 import { itemIcon } from './itemIcon.js';
 import { BlueprintPreview } from './render/blueprintPreview.js';
+import { drawTop } from './blueprintTops.js';
 
 const TOOLS = [
   ['paint', 'Paint', 'Click or drag to put the chosen block (B)'],
@@ -187,9 +188,11 @@ export class BlueprintEditor {
     turnRow.append(button('⟳ Rotate', () => this.apply(turned(this.state.size, this.state.cells, 1, false)), 'Turn the whole blueprint a quarter turn clockwise'),
       button('Mirror', () => this.apply(turned(this.state.size, this.state.cells, 0, true)), 'Flip the whole blueprint west to east'),
       button('Clear all', () => this.apply({ size: this.state.size, cells: new Uint8Array(this.state.cells.length) }), 'Empty every cell'));
+    this.minimap = el('canvas', 'bp-ed-minimap');
+    this.minimap.title = 'The whole blueprint seen from above';
     this.warnings = el('ul', 'bp-ed-warnings');
     this.status = el('div', 'bp-ed-status', '');
-    right.append(view, sizeRow, shiftRow, turnRow, this.warnings, this.status);
+    right.append(view, sizeRow, shiftRow, turnRow, el('div', 'bp-ed-label', 'From above'), this.minimap, this.warnings, this.status);
 
     const body = el('div', 'bp-ed-body');
     body.append(left, middle, right);
@@ -379,6 +382,18 @@ export class BlueprintEditor {
     }
   }
 
+  // The whole blueprint from above, as tooltips and the Library show it.
+  drawMinimap() {
+    const m = this.minimap, [sx, , sz] = this.state.size, side = 160;
+    const px = Math.max(1, Math.floor(side / Math.max(sx, sz)));
+    m.width = side; m.height = side;
+    const ctx = m.getContext('2d');
+    ctx.clearRect(0, 0, side, side);
+    const ox = Math.floor((side - sx * px) / 2), oy = Math.floor((side - sz * px) / 2);
+    ctx.strokeStyle = 'rgba(255,255,255,0.15)'; ctx.strokeRect(ox - 0.5, oy - 0.5, sx * px + 1, sz * px + 1);
+    drawTop(ctx, this.state.size, blueprintTop(this.state.size, this.state.cells), px, ox, oy);
+  }
+
   // ---- Everything that shows the state ----
   refresh() {
     if (!this.open && !this.root) return;
@@ -388,6 +403,7 @@ export class BlueprintEditor {
     this.sizeInputs.forEach((input, i) => { if (document.activeElement !== input) input.value = s.size[i]; });
     this.updateButtons(); this.updatePalette();
     this.drawGrid();
+    this.drawMinimap();
     // The 3D view rebuilds once per frame at most.
     if (!this.previewQueued) {
       this.previewQueued = true;

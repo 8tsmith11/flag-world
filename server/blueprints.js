@@ -38,7 +38,7 @@ import { BLOCK } from '../shared/blocks.js';
 import { ITEM } from '../shared/itemIds.js';
 import { getItemDef } from '../shared/items.js';
 import { BLUEPRINT_SAVE_COST } from '../shared/recipes.js';
-import { blueprintBlock, encodeCells, decodeCells, cellIndex, blueprintMaterials, cleanText, blueprintName, jobBox, cleanRepeat }
+import { blueprintBlock, encodeCells, decodeCells, cellIndex, blueprintMaterials, cleanText, blueprintName, jobBox, cleanRepeat, blueprintTop }
   from '../shared/blueprints.js';
 
 // Whether the world box (x0..x1, z0..z1, inclusive) touches an island or a
@@ -86,6 +86,7 @@ export class BlueprintSystem {
     bp.key = entry.key;
     bp.cost = validCost(entry.cost) ? entry.cost : BLUEPRINT_SAVE_COST;
     this.library.set(entry.key, bp);
+    this.tops?.delete(`premade:${entry.key}`);
     return bp;
   }
   get(id) {
@@ -127,6 +128,15 @@ export class BlueprintSystem {
     writeFileSync(LIBRARY_FILE, `${JSON.stringify(data, null, 1)}\n`);
     this.addLibrary(entry);
     return key;
+  }
+  // A blueprint's top-down picture data, { size, top } (blueprintTop, base64),
+  // made once per id (blueprints never change) or null.
+  topView(id) {
+    const bp = this.get(id);
+    if (!bp) return null;
+    this.tops ??= new Map();
+    if (!this.tops.has(id)) this.tops.set(id, { size: bp.size, top: encodeCells(blueprintTop(bp.size, decodeCells(bp.blocks))) });
+    return this.tops.get(id);
   }
   // What the workbench's Library tab lists.
   libraryView() {

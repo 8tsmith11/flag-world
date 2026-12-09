@@ -13,6 +13,7 @@ import { turnedSize, repeatSize } from '/shared/blueprints.js';
 import { RECIPES, BLUEPRINT_SAVE_COST } from '/shared/recipes.js';
 import { ASSEMBLER, BLUEPRINT } from '/shared/config.js';
 import { itemIcon, renderStack } from './itemIcon.js';
+import { topImage, rememberTop } from './blueprintTops.js';
 
 const name = (item) => getItemDef(item).name;
 // FLUID_FACES order (server/assembler.js SIDE_NAMES).
@@ -272,7 +273,8 @@ export function buildBlueprintBench(mv) {
     }
     const bp = view.blueprint, job = view.job, repeat = job?.repeat ?? { count: [1, 1, 1], gap: [0, 0, 0] };
     const copies = repeat.count[0] * repeat.count[1] * repeat.count[2];
-    bpInfo.replaceChildren(...(bp ? [el('strong', '', bp.name),
+    if (bp) rememberTop(bp.id, bp.size, bp.blocks);
+    bpInfo.replaceChildren(...(bp ? [topImage(bp.id), el('strong', '', bp.name),
       el('span', 'machine-note', ` ${turnedSize(repeatSize(bp, job?.repeat), job?.rot ?? 0).join('×')}${copies > 1 ? ` · ${copies} copies` : ''}`),
       el('div', 'machine-note', `${copies > 1 ? 'Takes' : 'Each copy takes'}: ${bp.materials.map(({ item, count }) => `${count * copies} ${name(item)}`).join(', ') || 'nothing'}`)]
       : [el('span', 'machine-note', 'No Blueprint')]));
@@ -299,7 +301,7 @@ export function buildBlueprintBench(mv) {
         info.append(el('strong', '', bp.name), el('span', 'machine-note', ` ${bp.size.join('×')}`),
           el('div', 'machine-note', bp.tip ?? ''),
           el('div', 'machine-note', `Builds with: ${bp.materials.map(({ item, count }) => `${count} ${name(item)}`).join(', ')}`));
-        li.append(info, chips(bp.cost), button('Make', () => mv.sendAction('craft', bp.key), 'drawbridge-go', `Costs ${costText(bp.cost)}`));
+        li.append(topImage(`premade:${bp.key}`), info, chips(bp.cost), button('Make', () => mv.sendAction('craft', bp.key), 'drawbridge-go', `Costs ${costText(bp.cost)}`));
         return li;
       }));
       if (!library.children.length) library.append(el('li', 'machine-note', 'The library is empty.'));

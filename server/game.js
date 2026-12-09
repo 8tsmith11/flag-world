@@ -335,6 +335,11 @@ export class Game {
       case C2S.MACHINE_ACTION:
         if (session.player) this.machineAction(session.player, msg);
         break;
+      case C2S.BLUEPRINT_TOP: {
+        const top = session.player && this.blueprints.topView(msg.id);
+        if (top) this.send(session.player, { type: S2C.BLUEPRINT_TOP, id: msg.id, ...top });
+        break;
+      }
       case C2S.FISHING_BAIT:
         // The bait this player's rods use (kept with their inventory).
         if (session.player && isBait(msg.item)) {

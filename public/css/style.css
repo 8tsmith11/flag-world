@@ -1517,3 +1517,6 @@ body.scoped #hotbar, body.scoped #health { opacity: 0.35; }
 .bp-ed-status { min-height: 1.3em; font-size: 13px; }
 .bp-ed-status.ok { color: #7fe08f; }
 .bp-ed-status.warn { color: #ff8a80; }
+/* Blueprint pictures from above (blueprintTops.js). */
+img.blueprint-top { width: 48px; height: 48px; object-fit: contain; image-rendering: pixelated; flex: none; margin-right: 6px; vertical-align: middle; }
+img.item-tooltip-top { display: block; max-width: 120px; max-height: 120px; margin-top: 6px; image-rendering: pixelated; }

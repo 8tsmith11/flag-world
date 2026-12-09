@@ -285,7 +285,10 @@ including the host, plays by opening `http://<host-ip>:3000`.
   `render/blueprintPreview.js`: the chunk mesher on a small World) saves
   through the bench's `edit` control: a new id, the save cost, and new
   block types must be held (`editProblem`, operations and warnings in
-  `shared/blueprintEdit.js`). Builders place through `Game.placeBuilt`, which does
+  `shared/blueprintEdit.js`). Blueprints' top-down pictures (tooltips,
+  Library and Build tabs, the editor's minimap) are drawn by
+  `public/js/blueprintTops.js` from `blueprintTop` data, made once per id
+  on the server (`topView`) and cached by id on clients. Builders place through `Game.placeBuilt`, which does
   everything placing by hand does (containers, fluids, turrets, spikes,
   teams, both door halves): use it for anything else that places blocks for
   a team.
@@ -546,6 +549,7 @@ public/
     machinePanels.js         Shared machine/depot screen layout (slots, gauges, recipes, status)
     automationPanels.js      Steam Assembler and Blueprint Workbench screens
     blueprintEditor.js       Full-screen blueprint editor: layer grid, tools, palette, whole-blueprint operations
+    blueprintTops.js         Blueprints seen from above: pictures cached by id (tooltips, library, editor minimap)
     lobby.js                 Lobby and match-in-progress screens, remembered name
     dialogue.js              Subtitles (bottom center), speech synthesis and sound-only NPC voices
     spectator.js             Free-fly camera for eliminated players

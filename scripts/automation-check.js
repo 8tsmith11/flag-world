@@ -905,6 +905,14 @@ let custom;
   wc[cellIndex([3, 3, 1], 0, 0, 0)] = BLOCK.STONE; wc[cellIndex([3, 3, 1], 1, 0, 0)] = doorBlock(0, false, false);
   wc[cellIndex([3, 3, 1], 2, 2, 0)] = BLOCK.TORCH;
   assert.deepEqual(blueprintWarnings([3, 3, 1], wc), { unsupported: 1, doorHalves: 1, floating: 1 });
+  // Top-down pictures: each column's highest block and its height, made once per id.
+  const top = game.blueprints.topView(src);
+  const data = decodeCells(top.top);
+  assert.deepEqual(top.size, size);
+  assert.deepEqual([...data.subarray(0, 6)], [BLOCK.STONE, BLOCK.PLANKS, facedBlock(BLOCK.FURNACE, 1), 0, 0, 0], 'wrong top blocks');
+  assert.deepEqual([...data.subarray(6)], [1, 1, 1, 0, 0, 0], 'wrong top heights');
+  assert.equal(game.blueprints.topView(src), top, 'a top view was made twice');
+  assert.equal(game.blueprints.topView('c999999'), null);
   host.inventory.slots.fill(null);
   world.tileEntities.delete(`${benchAt.x},${benchAt.y},${benchAt.z}`);
   world.setBlock(benchAt.x, benchAt.y, benchAt.z, BLOCK.AIR);
@@ -1103,7 +1111,7 @@ let custom;
 }
 
 console.log('OK: wire (32-block range, gates restart it, two inputs on one line, same tick, cuts, no relays), doors (both halves, doorway, reinforced teams), TNT, powered blocks (through a wall, gates, team, no relay or fresh range, glass/chests/furnaces/leaves, plates, support removal), gates (AND, OR, XOR, NOT, '
-  + 'one tick late, delay keeping pulse length, latch, extender hold, retrigger, setting and save, looped NOT), button, pressure plate, day sensor, clock, builders sharing a job in lots (own supplies, one lot of materials a trip, hammerless builders leaving the clearing, lot repair), blueprint editor saves (rearranged types kept, new types must be held, creative infinite, source check, operations, warnings), repeats (gap 0 and gaps, turned and mirrored, a far copy built, footprint cap), Blueprint Workbench (team lock, job range, never an enemy island or keep, remote placement, saved job), Steam Assembler (chests, output side, steam, no signals; a furnace feeding it, two chained, output side never an input, buffer into a furnace\'s ports, buffer dropped), '
+  + 'one tick late, delay keeping pulse length, latch, extender hold, retrigger, setting and save, looped NOT), button, pressure plate, day sensor, clock, builders sharing a job in lots (own supplies, one lot of materials a trip, hammerless builders leaving the clearing, lot repair), blueprint editor saves (rearranged types kept, new types must be held, creative infinite, source check, operations, warnings, top views), repeats (gap 0 and gaps, turned and mirrored, a far copy built, footprint cap), Blueprint Workbench (team lock, job range, never an enemy island or keep, remote placement, saved job), Steam Assembler (chests, output side, steam, no signals; a furnace feeding it, two chained, output side never an input, buffer into a furnace\'s ports, buffer dropped), '
   + 'Monkey Signal (sitting at home, guards still defend, rounds: courier load and one-pulse round, operator lap, farmer ripe crops, lumberjack tree, quarry batch, collector, fisherman line, rancher pair, builder trip), Operator (lever, door, harvest to deposit, whitelist, lighter, buckets), calves, '
   + 'Rancher (breeds to size, culls the oldest, spares calves), blueprints (saving, cost, chests, turning, library), Builder (materials, waiting at home, '
   + 'repairs, one per placement, clearing), saves');
