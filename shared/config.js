@@ -694,7 +694,7 @@ export const LIGHTING = {
   faceShades: [0.8, 0.8, 0.55, 1, 0.7, 0.7],
   // Sky light lost per block of these it passes down through (a block def's
   // skyFilter): deep water goes dark; the Great Tree's leaves shade, not black out.
-  skyFilter: { water: 0.18, giantLeaves: 0.75 },
+  skyFilter: { water: 0.18, giantLeaves: 0.5 },
   blockStrength: 1.25, blockTint: [1, 0.72, 0.4], aoStrength: 0.18,
   // Finished chunk meshes installed per frame (and no more than buildBudgetMs
   // of work) and combined lighting/mesh jobs in flight per worker.
