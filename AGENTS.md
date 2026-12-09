@@ -481,6 +481,11 @@ Dragon Lord, the frozen island, Void Eels, the Ancient Monkeys).
   `world.core` records kind, centre, radius and `data` (e.g. the Void Pit's
   orb and lightning anchors). Every core leaves `center`: the spot for a
   future boss or control point. Cores do nothing yet.
+- The Great Tree (`shared/cores/greatTree.js`) has tapering, split boughs
+  supporting an overlapping, uneven crown with openings for skylight.
+  Separate lower limbs keep their tips and forks entirely below the canopy.
+  `node scripts/great-tree-check.js` checks the canopy, skylight openings,
+  exposed limbs and walk-in chamber at Small and Large scales.
 - Core blocks: crystal (light, not a signal source), meteorite, void stone,
   moss, giant leaves (the Great Tree: sky light filters through them
   instead of stopping) and ancient wise wood (the Great Tree's trunk and
