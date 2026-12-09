@@ -9,7 +9,7 @@ import { tileCanvas } from './blockTiles.js';
 
 import * as THREE from 'three';
 import { litMaterial } from './voxelLighting.js';
-import { CHUNK_SIZE, LIGHTING as C, GLASS_SETTINGS, FAR_TERRAIN } from '/shared/config.js';
+import { CHUNK_SIZE, LIGHTING as C, GLASS_SETTINGS, FAR_TERRAIN, MESH_COLUMN_REACH as COLUMN_REACH } from '/shared/config.js';
 import { chunkKey } from '/shared/world.js';
 import { MeshWorkerClient, restoreGeometries } from './meshWorkerClient.js';
 import { LodRenderer } from './lodRenderer.js';
@@ -93,10 +93,6 @@ function blockAtlas(renderer) {
   texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
   return texture;
 }
-
-// Streamed worlds: how many chunk columns around a chunk must be loaded
-// before it is lit and meshed.
-const COLUMN_REACH = 2;
 
 export class ChunkRenderer {
   constructor(scene, world, viewDistance, renderer, { includeChunk = null, plantFade = true } = {}) {
@@ -231,9 +227,7 @@ export class ChunkRenderer {
       for (let dz = -reach; dz <= reach; dz++) for (let dx = -reach; dx <= reach; dx++) fn(chunkKey(cx + dx, cy, cz + dz),cx+dx,cz+dz);
   }
 
-  // A mesh samples its neighbours' light, which depends on blocks up to two
-  // columns away: those must all be here (always true for a world generated
-  // here, which has every column).
+  // A mesh samples neighbouring light buffers, which need their full source halo.
   columnsReady(chunk) {
     const ready = this.world.columnReady;
     if (!ready) return true;

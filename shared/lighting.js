@@ -1,6 +1,6 @@
 // Exact bounded flood fills, used by the lighting worker and focused checks.
 // Only chunks requested for rendering own light buffers. No server tick work.
-import { CHUNK_SIZE, LIGHTING as C } from './config.js';
+import { CHUNK_SIZE, LIGHTING as C, LIGHT_CHUNK_REACH, OPEN_AIR_REACH } from './config.js';
 import { getBlockDef } from './blocks.js';
 import { Chunk, chunkKey } from './world.js';
 import { addOpaque, rowIndexX, rowIndexZ, RAY_NONE } from './worldStream.js';
@@ -21,6 +21,7 @@ export class VoxelLighting {
     this.extraRegions = [...(world.extraRegions ?? [])];
     if (world.dragonArena?.bounds) this.extraRegions.push(world.dragonArena.bounds);
     this.emitters = new Map();
+    this.opaqueChunks = new Set();
     // Chunks holding any block that filters sky light (water, giant leaves).
     this.filterChunks = new Set();
     for (const [key, chunk] of world.chunks) this.indexChunk(key, chunk);
@@ -28,8 +29,10 @@ export class VoxelLighting {
   indexChunk(key, chunk) {
     const sources = new Map();
     this.filterChunks.delete(key); this.emitters.delete(key);
+    let allOpaque = true;
     for (let i = 0; i < chunk.blocks.length; i++) {
       const id = chunk.blocks[i];
+      allOpaque &&= LIGHT_OPAQUE[id] !== 0;
       if (SKY_FILTER[id]) this.filterChunks.add(key);
       const level = EMISSION[id];
       if (!level) continue;
@@ -39,6 +42,8 @@ export class VoxelLighting {
       sources.set(this.key(x,y,z), {x,y,z,level});
     }
     if (sources.size) this.emitters.set(key, sources);
+    if (allOpaque) this.opaqueChunks.add(key);
+    else this.opaqueChunks.delete(key);
   }
   // A streamed world (world.lightRows set) gets whole chunk columns as they
   // arrive and loses them when dropped. Light buffers of the column and its
@@ -51,8 +56,8 @@ export class VoxelLighting {
   dropColumn(cx, cz) {
     const w=this.world;
     for (let cy=Math.floor(w.minY/CHUNK_SIZE);cy<=Math.floor((w.sizeY-1)/CHUNK_SIZE);cy++) {
-      const key=chunkKey(cx,cy,cz); w.dropChunk(cx,cy,cz); this.emitters.delete(key); this.filterChunks.delete(key);
-      for (let dz=-1;dz<=1;dz++) for (let dx=-1;dx<=1;dx++) for (let dy=-1;dy<=1;dy++) this.buffers.delete(chunkKey(cx+dx,cy+dy,cz+dz));
+      const key=chunkKey(cx,cy,cz); w.dropChunk(cx,cy,cz); this.emitters.delete(key); this.filterChunks.delete(key); this.opaqueChunks.delete(key);
+      for (let dz=-LIGHT_CHUNK_REACH;dz<=LIGHT_CHUNK_REACH;dz++) for (let dx=-LIGHT_CHUNK_REACH;dx<=LIGHT_CHUNK_REACH;dx++) for (let dy=-1;dy<=1;dy++) this.buffers.delete(chunkKey(cx+dx,cy+dy,cz+dz));
     }
     // Vertical rays through the column.
     for (let z=cz*CHUNK_SIZE;z<(cz+1)*CHUNK_SIZE;z++) for (let x=cx*CHUNK_SIZE;x<(cx+1)*CHUNK_SIZE;x++) this.rays[1].delete(this.rayKey(1,x,0,z));
@@ -161,7 +166,7 @@ export class VoxelLighting {
   // Sky and void light over a box (plus the reach of their floods): the raw
   // fields, read through airAt / fillAir / openAirFlood.
   openAirFields(box) {
-    const w=this.world,r=Math.ceil(C.maxLevel/C.openAirLoss)-1,loss=C.openAirLoss;
+    const w=this.world,r=OPEN_AIR_REACH;
     const outside = box.x0-r<0||box.z0-r<0||box.x1+r>=w.sizeX||box.z1+r>=w.sizeZ;
     const extra = outside&&this.extraRegions.some(b=>b.x0<=box.x1+r&&b.x1>=box.x0-r&&b.z0<=box.z1+r&&b.z1>=box.z0-r);
     const x0=extra?box.x0-r:Math.max(0,box.x0-r),z0=extra?box.z0-r:Math.max(0,box.z0-r),y0=Math.max(w.minY,box.y0-r);
@@ -178,43 +183,74 @@ export class VoxelLighting {
         for(let cx=Math.floor(x0/S);cx<=Math.floor(x1/S);cx++) {
           const blocks=w.getChunk(cx,cy,cz)?.blocks;
           if(!blocks)continue;
+          const solid=this.opaqueChunks.has(chunkKey(cx,cy,cz));
           const bx=cx*S,by=cy*S,bz=cz*S, xa=Math.max(x0,bx),xb=Math.min(x1,bx+S-1);
           for(let y=Math.max(y0,by);y<=Math.min(y1,by+S-1);y++)
             for(let z=Math.max(z0,bz);z<=Math.min(z1,bz+S-1);z++) {
               let target=xa-x0+sx*(z-z0+sz*(y-y0)), source=xa-bx+S*(z-bz+S*(y-by));
-              for(let x=xa;x<=xb;x++)opaque[target++]=LIGHT_OPAQUE[blocks[source++]];
+              if(solid)opaque.fill(1,target,target+xb-xa+1);
+              else for(let x=xa;x<=xb;x++)opaque[target++]=LIGHT_OPAQUE[blocks[source++]];
             }
         }
-    // Rays along x (by y, z) and z (by y, x) are shared by whole rows.
-    const raysX=new Array(sy*sz),raysZ=new Array(sy*sx);
-    for(let y=0;y<sy;y++){for(let z=0;z<sz;z++)raysX[z+sz*y]=this.rayBounds(0,x0,y+y0,z+z0);for(let x=0;x<sx;x++)raysZ[x+sx*y]=this.rayBounds(2,x+x0,y+y0,z0);}
+    // Sources outside the Manhattan halo cannot reach a requested cell.
+    const yDistance = new Uint8Array(sy), zDistance = new Uint8Array(sz), xDistance = new Uint8Array(sx);
+    for(let y=0;y<sy;y++) yDistance[y]=Math.max(0,box.y0-y-y0,y+y0-box.y1);
+    for(let z=0;z<sz;z++) zDistance[z]=Math.max(0,box.z0-z-z0,z+z0-box.z1);
+    for(let x=0;x<sx;x++) xDistance[x]=Math.max(0,box.x0-x-x0,x+x0-box.x1);
+    const vertical = new Array(sx*sz);
     for(let z=0;z<sz;z++)for(let x=0;x<sx;x++) {
-      const vertical=this.rayBounds(1,x+x0,y0,z+z0),wx=x+x0,wz=z+z0,filter=this.columnFilter(wx,wz,y0,y1);
-      for(let y=0;y<sy;y++) {
-        const i=x+sx*(z+sz*y),wy=y+y0;
-        if(opaque[i])continue;
-        if(wy>vertical[1])sky[i]=filter?Math.max(0,Math.round(C.maxLevel-filter[y])):C.maxLevel;
-        const a=raysX[z+sz*y],b=raysZ[x+sx*y];
-        const sideOpen=wx<a[0]||wx>a[1]||wz<b[0]||wz>b[1];
-        // Roof-and-floor-enclosed air is a cavity, rather than exterior
-        // void. An open horizontal axis still admits glow between stacked
-        // islands. Slits receive a short flood from the exterior, so long
-        // straight fortress galleries do not become direct light sources.
-        const exterior=wy>vertical[1]||!Number.isFinite(a[0])||!Number.isFinite(b[0]);
-        if(wy<vertical[0]||sideOpen&&exterior)voidLight[i]=C.voidLevel;
+      const yr=r-xDistance[x]-zDistance[z];
+      if(yr<0)continue;
+      const wx=x+x0,wz=z+z0, ray=this.rayBounds(1,wx,y0,wz);
+      vertical[x+sx*z]=ray;
+      const start=Math.max(y0,box.y0-yr,ray[1]+1),end=Math.min(y1,box.y1+yr);
+      if(start>end)continue;
+      const filter=this.columnFilter(wx,wz,y0,y1);
+      for(let y=start-y0,i=x+sx*z+sxz*y;y<=end-y0;y++,i+=sxz) {
+        if(!opaque[i])sky[i]=filter?Math.max(0,Math.round(C.maxLevel-filter[y])):C.maxLevel;
       }
     }
-    for(const values of [sky,voidLight]) {
-      const bucket=Array.from({length:C.maxLevel+1},()=>[]);
-      // Sources only need a queue entry where they border darker air.
-      for(let i=0;i<length;i++) {
-        const v=values[i];if(v<=loss)continue;
-        const x=i%sx,y=Math.floor(i/sxz),z=Math.floor(i/sx)%sz,dim=v-loss;
-        if(x+1<sx&&!opaque[i+1]&&values[i+1]<dim||x>0&&!opaque[i-1]&&values[i-1]<dim
-          ||y+1<sy&&!opaque[i+sxz]&&values[i+sxz]<dim||y>0&&!opaque[i-sxz]&&values[i-sxz]<dim
-          ||z+1<sz&&!opaque[i+sx]&&values[i+sx]<dim||z>0&&!opaque[i-sx]&&values[i-sx]<dim)bucket[v].push(i);
+    // Void light retains its shorter halo. Roof-and-floor-enclosed air is a
+    // cavity unless an open horizontal axis admits glow between islands.
+    const vr = Math.ceil(C.voidLevel / C.voidAirLoss) - 1;
+    const vx0=Math.max(0,box.x0-vr-x0),vx1=Math.min(sx-1,box.x1+vr-x0);
+    const vz0=Math.max(0,box.z0-vr-z0),vz1=Math.min(sz-1,box.z1+vr-z0);
+    const vy0=Math.max(0,box.y0-vr-y0),vy1=Math.min(sy-1,box.y1+vr-y0);
+    const raysZ=new Array(sx);
+    for(let y=vy0;y<=vy1;y++) {
+      const wy=y+y0;
+      for(let x=vx0;x<=vx1;x++)raysZ[x]=this.rayBounds(2,x+x0,wy,z0);
+      for(let z=vz0;z<=vz1;z++) {
+        const wz=z+z0, xr=vr-yDistance[y]-zDistance[z];
+        if(xr<0)continue;
+        const lo=Math.max(vx0,box.x0-xr-x0),hi=Math.min(vx1,box.x1+xr-x0);
+        const a=this.rayBounds(0,x0,wy,wz);
+        for(let x=lo,i=lo+sx*(z+sz*y);x<=hi;x++,i++) {
+          if(opaque[i])continue;
+          const ray=vertical[x+sx*z], b=raysZ[x], wx=x+x0;
+          const sideOpen=wx<a[0]||wx>a[1]||wz<b[0]||wz>b[1];
+          const exterior=wy>ray[1]||!Number.isFinite(a[0])||!Number.isFinite(b[0]);
+          if(wy<ray[0]||sideOpen&&exterior)voidLight[i]=C.voidLevel;
+        }
       }
-      for(let v=C.maxLevel;v>loss;v--)for(const i of bucket[v]) {
+    }
+    for(const [values, loss, max] of [[sky,C.openAirLoss,C.maxLevel],[voidLight,C.voidAirLoss,C.voidLevel]]) {
+      const bucket=Array.from({length:max+1},()=>[]);
+      // Sources only need a queue entry where they border darker air.
+      const reach = Math.ceil(max / loss) - 1;
+      for(let y=0;y<sy;y++)for(let z=0;z<sz;z++) {
+        const xr=reach-yDistance[y]-zDistance[z];
+        if(xr<0)continue;
+        const lo=Math.max(0,box.x0-xr-x0), hi=Math.min(sx-1,box.x1+xr-x0);
+        for(let x=lo,i=lo+sx*(z+sz*y);x<=hi;x++,i++) {
+          const v=values[i];if(v<=loss)continue;
+          const dim=v-loss;
+          if(x+1<sx&&!opaque[i+1]&&values[i+1]<dim||x>0&&!opaque[i-1]&&values[i-1]<dim
+            ||y+1<sy&&!opaque[i+sxz]&&values[i+sxz]<dim||y>0&&!opaque[i-sxz]&&values[i-sxz]<dim
+            ||z+1<sz&&!opaque[i+sx]&&values[i+sx]<dim||z>0&&!opaque[i-sx]&&values[i-sx]<dim)bucket[v].push(i);
+        }
+      }
+      for(let v=max;v>loss;v--)for(const i of bucket[v]) {
         if(values[i]!==v)continue;
         const x=i%sx,y=Math.floor(i/sxz),z=Math.floor(i/sx)%sz;
         for(const [dx,dy,dz] of LIGHT_DIRS) {
@@ -238,7 +274,9 @@ export class VoxelLighting {
   // Writes the open-air light of the chunk at x0, y0, z0 into its buffer;
   // `changed` (if given) hears of each cell that changes.
   fillAir(data,x0,y0,z0,changed=null) {
-    const w=this.world,f=this.openAirFields({x0,y0,z0,x1:x0+CHUNK_SIZE-1,y1:y0+CHUNK_SIZE-1,z1:z0+CHUNK_SIZE-1});
+    const w=this.world;
+    if (this.opaqueChunks.has(chunkKey(x0/CHUNK_SIZE,y0/CHUNK_SIZE,z0/CHUNK_SIZE))) return;
+    const f=this.openAirFields({x0,y0,z0,x1:x0+CHUNK_SIZE-1,y1:y0+CHUNK_SIZE-1,z1:z0+CHUNK_SIZE-1});
     const voidOut=AIR_BYTE[C.voidLevel];
     for(let bz=0;bz<CHUNK_SIZE;bz++)for(let by=0;by<CHUNK_SIZE;by++)for(let bx=0;bx<CHUNK_SIZE;bx++) {
       const x=x0+bx,y=y0+by,z=z0+bz,i=Chunk.index(bx,by,bz);
@@ -278,7 +316,7 @@ export class VoxelLighting {
   editMany(edits) {
     this.lastDirty=new Set();
     const w=this.world, changed=new Set(), r=C.maxLevel, regions=new Map(), airBoxes=[];
-    const ra=Math.ceil(C.maxLevel/C.openAirLoss)-1;
+    const ra=OPEN_AIR_REACH;
     for (const {x,y,z,id,oldId} of edits) {
       const newDef=getBlockDef(id), oldDef=getBlockDef(oldId);
       const opaqueChanged=newDef.lightOpaque!==oldDef.lightOpaque;
@@ -293,6 +331,7 @@ export class VoxelLighting {
       // server's bounds (it alone sees the whole row).
       if (w.lightRows && newDef.lightOpaque && !oldDef.lightOpaque) addOpaque(w,w.lightRows,x,y,z);
       const ck=chunkKey(Math.floor(x/CHUNK_SIZE),Math.floor(y/CHUNK_SIZE),Math.floor(z/CHUNK_SIZE));
+      if (!newDef.lightOpaque) this.opaqueChunks.delete(ck);
       if (newDef.emission!==oldDef.emission) {
         let sources=this.emitters.get(ck); if (!sources) this.emitters.set(ck,sources=new Map());
         sources.delete(this.key(x,y,z));

@@ -4,7 +4,7 @@
 // nearest first, installs them as they arrive and drops far ones, so a
 // client holds only what it draws (plus a margin), never the whole world.
 import { World, Chunk, chunkKey } from '/shared/world.js';
-import { CHUNK_SIZE } from '/shared/config.js';
+import { CHUNK_SIZE, LIGHTING, MESH_COLUMN_REACH } from '/shared/config.js';
 import { unpack } from '/shared/pack.js';
 import { FRAME, decodeColumns, decodeLod } from '/shared/worldStream.js';
 import { C2S } from '/shared/protocol.js';
@@ -54,8 +54,9 @@ export class WorldReceiver {
 
 // Columns asked for at once, how far past the view distance columns are
 // fetched (so edge chunks have their neighbours) and when they are dropped.
-// (ChunkRenderer meshes a chunk once the columns two around it are in.)
-const IN_FLIGHT = 64, PER_REQUEST = 16, FETCH_MARGIN = 3 * CHUNK_SIZE, DROP_MARGIN = 96;
+const IN_FLIGHT = 64, PER_REQUEST = 16;
+const FETCH_MARGIN = Math.ceil(Math.SQRT2 * MESH_COLUMN_REACH) * CHUNK_SIZE;
+const DROP_MARGIN = Math.max(96, FETCH_MARGIN + LIGHTING.unloadMargin);
 
 export class ChunkStream {
   constructor(world, conn) {

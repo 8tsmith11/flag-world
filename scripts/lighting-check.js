@@ -24,7 +24,7 @@ assert.equal(l.light(33,24,24),0,'closing wall did not remove light');
 // A thick island has exterior glow below it and a sealed, dark interior.
 const islandWorld=new World(2,80,80,{sizeY:96,minY:-32});
 for(let x=8;x<=71;x++)for(let z=8;z<=71;z++)for(let y=16;y<=64;y++)islandWorld.setBlock(x,y,z,BLOCK.STONE);
-for(let x=28;x<=52;x++)for(let z=28;z<=52;z++)for(let y=30;y<=42;y++)islandWorld.setBlock(x,y,z,BLOCK.AIR);
+for(let x=28;x<=56;x++)for(let z=28;z<=52;z++)for(let y=30;y<=42;y++)islandWorld.setBlock(x,y,z,BLOCK.AIR);
 const islandLight=new VoxelLighting(islandWorld);
 const airAt=(lighting,x,y,z)=>{const b=lighting.load(Math.floor(x/CHUNK_SIZE),Math.floor(y/CHUNK_SIZE),Math.floor(z/CHUNK_SIZE));const i=((x%16+16)%16)+16*(((z%16+16)%16)+16*((y%16+16)%16));return [b.sky[i],b.void[i]];};
 assert.deepEqual(airAt(islandLight,40,15,40),[0,Math.round(255*C.voidLevel/C.maxLevel)],'underside lacks void light');
@@ -44,9 +44,26 @@ assert.deepEqual(airAt(tunnel,40,35,40),[0,0],'straight cave became a direct ext
 // Remove a roof column: direct sky sources change well below the edit.
 for(let y=43;y<=64;y++)islandLight.edit(40,y,40,BLOCK.AIR,BLOCK.STONE);
 assert.equal(airAt(islandLight,40,31,40)[0],255,'roof opening did not update distant source cells');
-assert.equal(airAt(islandLight,46,35,40)[0],0,'open-air flood exceeded configured reach');
+// Sample independent light buffers on both sides of the x=48 chunk border.
+for (let x=40; x<=56; x++) {
+  const expected = Math.round(255 * Math.max(0, C.maxLevel - (x-40)*C.openAirLoss) / C.maxLevel);
+  assert.equal(airAt(islandLight,x,35,40)[0],expected,`skylight falloff at x=${x}`);
+}
 islandLight.edit(40,64,40,BLOCK.STONE,BLOCK.AIR);
 assert.deepEqual(airAt(islandLight,40,31,40),[0,0],'closing the roof left stale open-air light');
+// Dropping and reinstalling a streamed roof column must invalidate lighting
+// in the retained chunk next to it, including the dense worker chunk index.
+const streamed = new World(3,64,64,{sizeY:48,minY:0});
+streamed.indexChunks();
+for (let x=16; x<64; x++) for (let z=0; z<64; z++) streamed.setBlock(x,16,z,BLOCK.STONE);
+const streamedLight = new VoxelLighting(streamed);
+const roof = streamed.getChunk(1,1,2);
+assert.equal(airAt(streamedLight,32,12,40)[0],0);
+streamedLight.dropColumn(1,2);
+assert.equal(streamed.getBlock(31,16,40),BLOCK.AIR,'dropped roof remained in the dense index');
+assert.equal(airAt(streamedLight,32,12,40)[0],Math.round(255*(C.maxLevel-C.openAirLoss)/C.maxLevel));
+streamedLight.setColumn(1,2,[roof]);
+assert.equal(airAt(streamedLight,32,12,40)[0],0,'reinstalled roof left stale light across the chunk border');
 // Dirty loaded buffers must agree with a clean solve after boundary changes.
 const fresh=new VoxelLighting(islandWorld);
 for(const b of islandLight.buffers.values()){const expected=fresh.load(b.cx,b.cy,b.cz);assert.deepEqual(b.sky,expected.sky);assert.deepEqual(b.void,expected.void);}
@@ -60,7 +77,8 @@ game.world.setBlock(15,16,16,FACED[BLOCK.TORCH][1]);
 game.world.onBlockChanged=(x,y,z,id,oldId)=>{if(isSolid(oldId)&&!isSolid(id))game.dropUnsupported(x,y,z);};
 game.breakBlock(16,16,16);
 assert.equal(game.world.getBlock(16,17,16),BLOCK.AIR);assert.equal(game.world.getBlock(15,16,16),BLOCK.AIR);assert.deepEqual(drops,[BLOCK.TORCH,BLOCK.TORCH,BLOCK.STONE]);
-const player={state:{x:16,y:16,z:16,yaw:0},inventory:{get:()=>({item:BLOCK.TORCH,count:10}),takeOne:()=>{}},selected:0};game.swing=()=>{};
+game.signals={placed() {}};
+const player={useOne() {},state:{x:16,y:16,z:16,yaw:0},inventory:{get:()=>({item:BLOCK.TORCH,count:10}),takeOne:()=>{}},selected:0};game.swing=()=>{};
 game.world.setBlock(16,16,16,BLOCK.STONE);
 game.stepPlace(player,{x:16,y:17,z:16,nx:0,ny:1,nz:0},0);assert.equal(game.world.getBlock(16,17,16),BLOCK.TORCH);
 game.stepPlace(player,{x:15,y:16,z:16,nx:-1,ny:0,nz:0},0);assert.equal(game.world.getBlock(15,16,16),FACED[BLOCK.TORCH][1]);

@@ -99,7 +99,7 @@ export class World {
     const key = chunkKey(cx, cy, cz), chunk = this.chunks.get(key);
     if (!chunk) return;
     this.chunks.delete(key);
-    this.gridChunk(chunk, undefined);
+    this.gridChunk(chunk, null);
   }
 
   transferables() {

@@ -2,16 +2,26 @@
 // mesh worker and renderer across edits, camera moves and entity visibility.
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
-import { LOOK_CAPTURE as C } from '../shared/config.js';
+import { GRAPHICS, FAR_TERRAIN, LOOK_CAPTURE as C } from '../shared/config.js';
 
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE?pathToFileURL(process.env.PLAYWRIGHT_MODULE).href:'playwright');
 const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true,args:['--enable-unsafe-swiftshader']});
 const errors=[];
-try {
+async function run() {
   const page=await browser.newPage({viewport:{width:C.width,height:C.height}});
   page.on('pageerror',e=>errors.push(e.message));
   page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
-  await page.goto(`${process.env.BASE_URL??'http://localhost:3000'}/look.html?seed=1&size=${process.argv.includes('--large')?'large':'small'}`);
+  const url = `${process.env.BASE_URL ?? 'http://localhost:3000'}/look.html?seed=1&size=${process.argv.includes('--large') ? 'large' : 'small'}`;
+  if (process.argv.includes('--low')) {
+    const low = GRAPHICS.presets.low;
+    await page.goto(`${url}&stream=1&benchmark&detail=${low.viewDistance}&lod=${FAR_TERRAIN.distance}&pixelRatio=${low.pixelRatio}`);
+    await page.waitForFunction(() => window.lookReady, {}, { timeout: C.timeoutMs });
+    const benchmark = await page.evaluate(() => window.look.benchmark());
+    assert.deepEqual(errors, [], 'Browser errors');
+    console.log('Low preset', JSON.stringify(benchmark));
+    return;
+  }
+  await page.goto(url);
   await page.waitForFunction(()=>window.lookReady,{},{timeout:C.timeoutMs});
   const result=await page.evaluate(async()=>{
     const THREE=await import('three');
@@ -158,6 +168,7 @@ try {
       check(performance.now()-started<10000,'Duel platform did not load');
       await new Promise(requestAnimationFrame);
     }
+    platform.finishFrame(platformEye);
     const arenaMesh=platform.meshes.get(platformKey).draws[0];
     check(platform.fade.texture.image.data.includes(255),'Off-map platform is missing from the fade mask');
     check(streamed.lightChunks.get(platformKey).sky[Chunk.index(8,6,8)]===255,'Platform is missing open skylight');
@@ -179,4 +190,6 @@ try {
   });
   assert.deepEqual(errors,[],'Browser errors');
   console.log('OK: worker parity, edits, camera moves, goblin visibility, sky depth, reversible fades and duel platform',result);
-} finally {await browser.close();}
+}
+
+try { await run(); } finally { await browser.close(); }

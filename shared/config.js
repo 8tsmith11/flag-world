@@ -686,7 +686,7 @@ export const BLOCK_TEXTURE = { tileSize: 64, tileStride: 128, atlasColumns: 4 };
 
 // Baked voxel illumination. Runtime edits are bounded by maxLevel.
 export const LIGHTING = {
-  maxLevel: ELEMENTAL.lavaEmission, torchEmission: 12, openAirLoss: 3, voidLevel: 5,
+  maxLevel: ELEMENTAL.lavaEmission, torchEmission: 12, openAirLoss: 1, voidLevel: 5, voidAirLoss: 3,
   voidTint: [0.65, 0.77, 1], voidDay: 0.3, voidNight: 0.045, ambientFloor: 0.008, nightSky: 0.035, daySky: 1,
   // Extra night light under fully open sky only: scaled by skylight^4, so
   // forest shade and caves stay as dark as before.
@@ -707,6 +707,15 @@ export const LIGHTING = {
   torchCraftCount: 4, torchCraftPlanks: 1,
   torch: { width: 0.12, height: 0.65, headHeight: 0.18, wallOffset: 0.06, wallHeight: 0.22, wallLean: 0.48 },
 };
+
+// Maximum nonzero spread and its streamed chunk halo. Meshing samples the
+// neighbouring light buffers as well as the light buffer of its own chunk.
+export const OPEN_AIR_REACH = Math.max(
+  Math.ceil(LIGHTING.maxLevel / LIGHTING.openAirLoss) - 1,
+  Math.ceil(LIGHTING.voidLevel / LIGHTING.voidAirLoss) - 1,
+);
+export const LIGHT_CHUNK_REACH = Math.ceil(Math.max(LIGHTING.maxLevel - 1, OPEN_AIR_REACH) / CHUNK_SIZE);
+export const MESH_COLUMN_REACH = LIGHT_CHUNK_REACH + 1;
 
 export const SKY_SETTINGS = {
   dayColor: 0x9fd4ff, nightColor: 0x02040a, dawnColor: 0xcdd5ed, duskColor: 0xe9aa68,

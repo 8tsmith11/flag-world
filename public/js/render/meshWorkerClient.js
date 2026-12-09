@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { chunkKey } from '/shared/world.js';
-import { CHUNK_SIZE as S, LIGHTING as C } from '/shared/config.js';
+import { CHUNK_SIZE as S, LIGHTING as C, LIGHT_CHUNK_REACH, MESH_COLUMN_REACH } from '/shared/config.js';
 import { getBlockDef } from '/shared/blocks.js';
 
 // Workers keep block mirrors and light their own mesh samples on demand.
@@ -62,7 +62,7 @@ export class MeshWorkerClient {
   sample(cx,cy,cz) {
     const key=chunkKey(cx,cy,cz),w=this.world;
     if(w.lightChunks.has(key)||this.pending.has(key)||this.samples.has(key)||this.samples.size>=this.workers.length)return;
-    if(w.columnReady)for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++)if(!w.columnReady(cx+dx,cz+dz))return;
+    if(w.columnReady)for(let dz=-LIGHT_CHUNK_REACH;dz<=LIGHT_CHUNK_REACH;dz++)for(let dx=-LIGHT_CHUNK_REACH;dx<=LIGHT_CHUNK_REACH;dx++)if(!w.columnReady(cx+dx,cz+dz))return;
     const worker=this.select(cx,cz);
     if(!worker||worker.jobs)return;
     worker.jobs++;
@@ -72,10 +72,10 @@ export class MeshWorkerClient {
   invalidateColumn(cx,cz) {
     const near = (x,z,r) => Math.abs(x-cx)<=r&&Math.abs(z-cz)<=r;
     const lights=this.world.lightChunks,w=this.world;
-    for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++)
+    for(let dz=-LIGHT_CHUNK_REACH;dz<=LIGHT_CHUNK_REACH;dz++)for(let dx=-LIGHT_CHUNK_REACH;dx<=LIGHT_CHUNK_REACH;dx++)
       for(let cy=Math.floor(w.minY/S)-1;cy<=Math.floor((w.sizeY-1)/S)+1;cy++)lights.delete(chunkKey(cx+dx,cy,cz+dz));
-    for(const job of this.pending.values())if(near(job.chunk.cx,job.chunk.cz,2))job.stale=true;
-    for(const job of this.samples.values())if(near(job.cx,job.cz,1))job.stale=true;
+    for(const job of this.pending.values())if(near(job.chunk.cx,job.chunk.cz,MESH_COLUMN_REACH))job.stale=true;
+    for(const job of this.samples.values())if(near(job.cx,job.cz,LIGHT_CHUNK_REACH))job.stale=true;
   }
   setColumn(cx,cz,chunks) {
     this.invalidateColumn(cx,cz);
