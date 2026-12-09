@@ -14,8 +14,9 @@ import { MONKEY_ROLES, ROLE_INFO, MONKEY_FIELDS, QUARRY_OPTIONS, CAST_DIRECTIONS
   GATHERING_ROLES, SLOT_OPTIONS, SLOT_MODES } from '/shared/monkeys.js';
 import { getItemDef } from '/shared/items.js';
 import { getBlockDef } from '/shared/blocks.js';
-import { RANCHER, BLUEPRINT } from '/shared/config.js';
-import { placementCells, blueprintMatches, buildReplaceable, decodeCells, turnedSize } from '/shared/blueprints.js';
+import { RANCHER } from '/shared/config.js';
+import { turnedSize } from '/shared/blueprints.js';
+import { JobGhosts } from './render/ghostBlocks.js';
 import { renderStack } from './itemIcon.js';
 
 const clone=data=>JSON.parse(JSON.stringify(data));
@@ -214,52 +215,23 @@ export class MonkeyScreen {
     input.onchange=()=>{d.herdSize=Number(input.value);this.saveDraft();};
     label.append(input);return label;
   }
-  // Builder: the blueprint it carries and where it goes. Moving the
-  // placement takes the confirmation back; Confirm starts the build.
+  // Builder: the workbench's job it works on (the Blueprint and its
+  // placement are set at the workbench; this screen shows them).
   buildPanel() {
-    const d=this.draft,bp=this.data.blueprint,box=element('div','monkey-options monkey-build');
-    if(!bp){box.append(element('span','monkey-field-value missing','Put a Blueprint in its inventory'));return box;}
-    const size=turnedSize(bp.size,d.build?.rot??0);
+    const bp=this.data.blueprint,box=element('div','monkey-options monkey-build');
+    if(!bp?.name){box.append(element('span','monkey-field-value missing',bp?.problem??'Select a blueprint workbench'));return box;}
+    const size=turnedSize(bp.size,bp.job?.rot??0);
     const name=element('div','monkey-field-name',`${bp.name} · ${size.join('×')}`);name.dataset.tip=bp.tip||bp.name;
-    box.append(name);
-    const move=(change)=>{if(!d.build)return;change(d.build);d.build.confirmed=false;this.renderDraft();this.saveDraft();};
-    const row=element('div','row');
-    row.append(button(d.build?'Move':'Place',()=>this.pick('build'),'Click the block the blueprint\'s lowest corner should stand on.'));
-    if(d.build) {
-      row.append(button('⟲',()=>move(b=>b.rot=(b.rot+3)%4),'Turn a quarter turn left'),button('⟳',()=>move(b=>b.rot=(b.rot+1)%4),'Turn a quarter turn right'),
-        button('Mirror',()=>move(b=>b.mirror=!b.mirror),'Flip it east to west'));
-      box.append(row);
-      const nudge=element('div','row');nudge.dataset.tip='Nudge the placement one block';
-      for(const [label,dx,dy,dz]of [['W',-1,0,0],['E',1,0,0],['N',0,0,-1],['S',0,0,1],['Down',0,-1,0],['Up',0,1,0]])
-        nudge.append(button(label,()=>move(b=>{b.x+=dx;b.y+=dy;b.z+=dz;})));
-      box.append(nudge);
-      const confirm=button(d.build.confirmed?'Confirmed ✓ (click to pause)':'Confirm and build',()=>{d.build.confirmed=!d.build.confirmed;this.renderDraft();this.saveDraft();},
-        'Ghost blocks show the plan while this screen is open: blue still to build, red blocked, green built.');
-      box.append(confirm);
-      if(bp.clear&&!bp.canClear)box.append(element('span','monkey-field-value','Clear empty space: give it a hammer to clear the box'));
-    } else box.append(row);
+    box.append(name,element('span',`monkey-field-value${bp.problem?' missing':''}`,bp.problem??'Building the workbench\'s job (change it at the workbench).'));
+    if(bp.clear&&!bp.canClear)box.append(element('span','monkey-field-value','Clear empty space: give it a hammer to clear the box'));
     return box;
   }
-  // Ghost blocks for a Builder's placement, from the world as it is now:
-  // [{x,y,z,color}] (the same array while nothing changed), or null.
-  ghosts(world) {
-    const d=this.draft,bp=this.data?.blueprint;
-    if(d?.role!=='builder'||!bp||!d.build)return null;
-    const now=performance.now(),sig=JSON.stringify([bp.id,bp.canClear,d.build]);
-    if(this.ghostCache&&this.ghostCache.sig===sig&&now-this.ghostCache.at<300)return this.ghostCache.cells;
-    this.ghostBlocks??=new Map();
-    if(!this.ghostBlocks.has(bp.id))this.ghostBlocks.set(bp.id,decodeCells(bp.blocks));
-    const out=[];
-    for(const c of placementCells(bp,d.build,this.ghostBlocks.get(bp.id))) {
-      const cur=world.getBlock(c.x,c.y,c.z);
-      if(c.id===0){if(!buildReplaceable(cur))out.push({x:c.x,y:c.y,z:c.z,color:bp.canClear?BLUEPRINT.placeColor:BLUEPRINT.blockedColor});continue;}
-      const color=blueprintMatches(cur,c.id)?BLUEPRINT.builtColor:buildReplaceable(cur)||bp.canClear?BLUEPRINT.placeColor:BLUEPRINT.blockedColor;
-      out.push({x:c.x,y:c.y,z:c.z,color});
-    }
-    const key=out.map(c=>c.color).join();
-    if(this.ghostCache?.sig===sig&&this.ghostCache.key===key){this.ghostCache.at=now;return this.ghostCache.cells;}
-    this.ghostCache={sig,key,at:now,cells:out};
-    return out;
+  // Ghost blocks of its workbench's job while this screen is open.
+  ghosts(world,viewer) {
+    const bp=this.data?.blueprint;
+    if(this.draft?.role!=='builder'||!bp?.job)return null;
+    this.jobGhosts??=new JobGhosts();
+    return this.jobGhosts.cells(world,bp,bp.job,bp.canClear,viewer);
   }
   // Fisherman: which way it casts from its fishing spot (drawn as a line on
   // the spot while selecting).
@@ -430,7 +402,6 @@ export class MonkeyScreen {
     this.picking=field;this.open=false;this.cursorEl.hidden=true;this.onPick?.(this.pickPrompt());
   }
   pickPrompt() {
-    if(this.picking==='build')return 'Placing the blueprint: left click the block its lowest corner stands on · Esc: back to panel';
     const info=MONKEY_FIELDS[this.picking],d=this.draft,name=fieldName(d,this.picking);
     const n=info.list?` (${d[this.picking].length}/${info.max})`:'',next=this.nextField();
     return `Selecting ${name}${n}: left click a block${info.list?' · right click a selected one to remove it':''}`
@@ -452,10 +423,6 @@ export class MonkeyScreen {
   // Left click on a block while selecting.
   choose(p) {
     const field=this.picking,info=MONKEY_FIELDS[field],d=this.draft,point={x:p.x,y:p.y,z:p.z};
-    if(field==='build') {
-      d.build={x:p.x,y:p.y+1,z:p.z,rot:d.build?.rot??0,mirror:!!d.build?.mirror,confirmed:false};
-      this.saveDraft();this.finishPick();return;
-    }
     if(info.list) {
       if(d[field].some(s=>same(s,point))||d[field].length>=info.max)return;
       d[field].push(point);

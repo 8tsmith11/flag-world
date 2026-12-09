@@ -8,15 +8,14 @@ function send(type, buffers, extra = {}) {
 self.onmessage=({data})=>{
   try {
     if(data.type==='init') {
-      const world=Object.assign(Object.create(World.prototype),data.world);
-      for(const chunk of world.chunks.values())Object.setPrototypeOf(chunk,Chunk.prototype);
+      const world=World.fromData(data.world);
       lighting=new VoxelLighting(world);
     } else if(data.type==='load') {
+      // Exactly the chunks asked for (the page asks for each neighbourhood).
       const buffers=[];
-      for(const [cx,cy,cz] of data.chunks)for(let dy=-1;dy<=1;dy++)for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++) {
-        const k=chunkKey(cx+dx,cy+dy,cz+dz);
-        if(lighting.buffers.has(k))continue;
-        buffers.push(lighting.load(cx+dx,cy+dy,cz+dz));
+      for(const [cx,cy,cz] of data.chunks) {
+        if(lighting.buffers.has(chunkKey(cx,cy,cz)))continue;
+        buffers.push(lighting.load(cx,cy,cz));
       }
       send('load',buffers,{chunks:data.chunks,seq:data.seq});
     } else if(data.type==='column') {

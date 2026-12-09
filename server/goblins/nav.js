@@ -72,11 +72,17 @@ export class GoblinNav {
     let index = area.volumeIndex;
     if (!index || index.count !== area.volumes.length) {
       index = area.volumeIndex = new Map(); index.count = area.volumes.length;
+      // The volumes' bounding box: most edits are nowhere near most areas.
+      index.box = { x0: Infinity, y0: Infinity, z0: Infinity, x1: -Infinity, y1: -Infinity, z1: -Infinity };
+      for (const v of area.volumes) for (const k of ['x', 'y', 'z']) {
+        index.box[`${k}0`] = Math.min(index.box[`${k}0`], v[`${k}0`]); index.box[`${k}1`] = Math.max(index.box[`${k}1`], v[`${k}1`]);
+      }
       for (const v of area.volumes) for (let z = v.z0; z <= v.z1; z++) for (let x = v.x0; x <= v.x1; x++) {
         const k = cellKey(x, z); if (!index.has(k)) index.set(k, []);
         index.get(k).push(v);
       }
     }
+    if (!insideBox(index.box, p)) return false;
     return !!index.get(cellKey(Math.floor(p.x), Math.floor(p.z)))?.some(v => insideBox(v, p));
   }
   // Edits are coalesced per area until the next tick; see refresh().

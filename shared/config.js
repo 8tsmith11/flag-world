@@ -219,7 +219,7 @@ export const CENTRAL_TERRAIN = {
 export const CORE = {
   radiusFraction: 0.2, buffer: 10, seedSalt: 0x5c0e1d27,
   // Never renumber (block ids are bytes).
-  blockIds: { crystal: 219, meteorite: 220, voidStone: 221, moss: 222, giantLeaves: 223, ancientWood: 224, ancientPlanks: 225 },
+  blockIds: { crystal: 221, meteorite: 222, voidStone: 223, moss: 224, giantLeaves: 225, ancientWood: 226, ancientPlanks: 227 },
   voidPit: { wallMargin: 3, edgeNoise: 2.5, rimRise: 3, orbFraction: 0.33, orbShell: 2, windows: 9,
     windowRadius: [2.6, 4.2], ruins: { rooms: 11, ledges: 24, arches: 10 }, daisRadius: 3,
     arcs: { interval: [0.15, 0.9], life: 0.22, segments: 14, jitter: 1.6, reach: 1.1, volume: 0.32 },
@@ -598,11 +598,21 @@ export const MONKEY_WORK = {
   failBackoff: [30, 300],
   // Arm swing (ticks) for using things: chests, planting, picking up.
   gestureTicks: 6,
-  // A standing spot it couldn't path to is skipped this long; quarries scan
-  // at most quarryScan cells per think and restart a finished pass after
-  // quarryWrapTicks; farmers rescan their area every farmScanTicks.
-  // Quarries of at most quickQuarryCells cells recheck every think.
-  badSpotTicks: 200, quarryScan: 600, quarryWrapTicks: 200, quickQuarryCells: 64, farmScanTicks: 100,
+  // A standing spot it couldn't path to is skipped this long; a quarry with
+  // nothing to dig looks again after quarryWrapTicks (one of at most
+  // quickQuarryCells cells every think); farmers rescan every farmScanTicks.
+  badSpotTicks: 200, quarryWrapTicks: 200, quickQuarryCells: 64, farmScanTicks: 100,
+  // Quarry monkeys share their areas in lots: world-aligned size x size
+  // squares across the dig face, one block deep (Single blocks: a lot per
+  // block). A monkey claims a lot (only the cells its tool can break) for
+  // leaseTicks, renewed while it digs there. It picks the lot with the
+  // lowest score: walking distance (height counted climbWeight times), plus
+  // layerWeight per layer, plus up to claimPenalty for each other monkey's
+  // claim within claimRange, less onlyMineBonus if the lot holds blocks only
+  // its tool can break, less lastLotBonus for its own last lot. It never
+  // digs a block with another monkey on it or below it within safeBelow.
+  quarryLot: { size: 4, leaseTicks: 200, climbWeight: 2, layerWeight: 8, claimPenalty: 8, claimRange: 6,
+    onlyMineBonus: 10, lastLotBonus: 3, safeBelow: 8 },
   // Farmers keep this many seeds per crop for replanting, lumberjacks this
   // many saplings; with Seeds/Saplings: Discard the rest is deleted.
   // Lumberjacks chop connected wood up to treeRadius from the trunk
@@ -681,7 +691,12 @@ export const LIGHTING = {
   // skyFilter): deep water goes dark; the Great Tree's leaves shade, not black out.
   skyFilter: { water: 0.18, giantLeaves: 0.75 },
   blockStrength: 1.25, blockTint: [1, 0.72, 0.4], aoStrength: 0.18,
-  buildsPerFrame: 2, buildBudgetMs: 4, unloadMargin: 32, workerBatch: 4, meshWorkerBatch: 2,
+  // Finished chunk meshes installed per frame (and no more than buildBudgetMs
+  // of work), light and mesh jobs in flight per worker.
+  buildsPerFrame: 8, buildBudgetMs: 4, unloadMargin: 32, workerBatch: 4, meshWorkerBatch: 2,
+  // Lighting workers and mesh workers (at most this many of each, and no more
+  // than the cores the page can spare).
+  workers: 4,
   entitySmoothSeconds: 0.16, entityUpShade: 1, entityDownShade: 0.75,
   entityPlayerSample: 0.9, entityCrouchSampleScale: 0.85, entityTallThreshold: 2, entityHeadFraction: 0.8,
   entityItemSample: 0.125,
@@ -1036,31 +1051,39 @@ export const ANCIENT = {
 export const AUTOMATION_IDS = {
   blocks: { wire: 173, lever: 175, button: 185, plate: 195, daySensor: 197, clock: 199, lamp: 201,
     gateAnd: 203, gateOr: 205, gateXor: 207, gateNot: 209, gateDelay: 211, gateLatch: 213,
-    monkeySignal: 215, assembler: 217, blueprintBench: 218 },
+    monkeySignal: 215, assembler: 217, blueprintBench: 218, gateExtender: 219 },
   items: { blueprint: 345 },
 };
 
-// Signals (server/signals.js, shared/signals.js). Wire networks have
-// unlimited range and update the same tick (one flood fill when wires are
-// added or removed, never per tick); gates answer one tick later (delay
-// gates after their delay), which is what keeps loops from locking up.
+// Signals (server/signals.js, shared/signals.js). Each power input (a
+// source, or a gate's top and bottom) lights wire up to wireRange blocks
+// away along the wire, the same tick (reaches are flood filled when wire or
+// signal blocks come or go, never per tick); gates answer one tick later
+// (delay gates after their delay), which is what keeps loops from locking
+// up, and every gate starts a fresh range.
 //   buttonTicks: how long a button stays on; clockPulseTicks: how long a
 //   clock's pulse lasts; clockPeriods / delayTicks: the settings right
-//   clicking cycles through (seconds / ticks); barrelFuseSeconds: a powered
-//   explosive barrel's fuse; retrySeconds: how often a door, drawbridge or
-//   other reactor that couldn't follow its power (blocked, moving, out of
-//   steam) tries again; maxGateChangesPerTick: a runaway circuit stalls
-//   (its gates wait a tick) past this many gate changes in one tick.
+//   clicking cycles through (seconds / ticks); extenderTicks: a Signal
+//   Extender's hold times (ticks) right clicking cycles through, with
+//   defaultExtender; a powered explosive barrel
+//   burns the lighter's fuse (EXPLOSIVES.barrel.fuseSeconds); retrySeconds:
+//   how often a door, drawbridge or other reactor that couldn't follow its
+//   power (blocked, moving, out of steam) tries again; maxGateChangesPerTick:
+//   a runaway circuit stalls (its gates wait a tick) past this many gate
+//   changes in one tick; maxCellsPerTick: at most this many blocks re-read
+//   their power in one tick (the rest wait).
 export const SIGNALS = {
-  buttonTicks: 20, clockPulseTicks: 5, clockPeriods: [1, 2, 3, 5, 10, 15, 30, 60], defaultClock: 2,
-  delayTicks: [1, 2, 4, 10, 20, 40, 100], defaultDelay: 10, barrelFuseSeconds: 1, retrySeconds: 1,
+  wireRange: 32, buttonTicks: 20, clockPulseTicks: 5, clockPeriods: [1, 2, 3, 5, 10, 15, 30, 60], defaultClock: 2,
+  delayTicks: [1, 2, 4, 10, 20, 40, 100], defaultDelay: 10, retrySeconds: 1,
+  extenderTicks: [2, 4, 10, 20, 40, 100, 200], defaultExtender: 20,
   maxGateChangesPerTick: 4096, maxCellsPerTick: 20000,
   wireColor: 0x6b2a1e, wirePowered: 0xff5a2e, wireEmission: 4, gateEmission: 5, lampEmission: 13,
   craft: { wirePerCopper: 5, gateCopper: 1, gateStone: 2 },
 };
 
 // Steam Assembler (server/assembler.js): crafts its chosen recipe from the
-// chests touching it into the chest on its output side. Each craft takes
+// inventories touching it into a one-stack buffer that feeds the inventory
+// on its output side. Each craft takes
 // craftSeconds and steamPerCraft steam (paid when it starts); it keeps up
 // to steamStorage steam of its own, filling at fillPerSecond.
 export const ASSEMBLER = {
@@ -1094,7 +1117,14 @@ export const MONKEY_SIGNAL = { alertRange: 4 };
 // at most maxSize blocks on each side; saving one at a Blueprint Workbench
 // costs saveCost. Builders place one block per think (MONKEY_WORK.thinkTicks)
 // and look the finished build over again every recheckSeconds.
+// jobRange: how far (horizontally, to the nearest column of the job) a
+// workbench's build job may be from the workbench.
+// Builders share a job in lots of lot x lot columns, one block tall.
+// Repeats: up to maxRepeat copies per axis, gaps up to maxGap, the whole
+// job at most maxFootprint across and maxJobHeight tall. Ghost blocks are
+// drawn only within ghostRadius of the viewer.
 export const BLUEPRINT = {
+  jobRange: 48, lot: 4, maxRepeat: 16, maxGap: 16, maxFootprint: 128, maxJobHeight: 64, ghostRadius: 24,
   maxSize: 32, maxName: 32, maxTip: 160, defaultSize: [5, 4, 5], defaultOffset: [1, 0, 1],
   recheckSeconds: 5, placeColor: 0x3d8bff, blockedColor: 0xff3b30, builtColor: 0x30d158,
 };

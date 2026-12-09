@@ -1,7 +1,7 @@
 import { BLOCK, FACING_DIRS } from '../blocks.js';
 import { ISLAND_SHAPE, STRUCTURE_GEN } from '../config.js';
 import { mulberry32 } from '../structures.js';
-import { cellKey } from '../structures/buildability.js';
+import { cellKey, cellAt } from '../structures/buildability.js';
 import { createJigsaw, connectedRoute, rotate } from '../structures/jigsaw.js';
 import { fortressContent } from './fortressPieces.js';
 
@@ -12,7 +12,7 @@ export function fortressFits(map, p, C) {
   for (let z = p.box.z0 - C.rockMargin; z <= p.box.z1 + C.rockMargin; z++) for (let x = p.box.x0 - C.rockMargin; x <= p.box.x1 + C.rockMargin; x++) {
     const rx=x-map.reserved.x,rz=z-map.reserved.z;
     if (rx*rx+rz*rz <= reservedSquared) return false;
-    const c = map.at(x, z);
+    const c = cellAt(map, x, z);
     if (c?.keepOut) return false;
     if (!c) { if (!protruding) return false; continue; }
     // A sealed cliff gallery is allowed to bridge the tapered outer shell;
@@ -33,7 +33,7 @@ export function nearestCliff(map, site) {
     let clear=true;
     const steps=Math.ceil(d/STRUCTURE_GEN.siteStride);
     for(let i=1;i<=steps;i++) {
-      const n=map.cells.get(cellKey(Math.round(site.x+(c.x-site.x)*i/steps),Math.round(site.z+(c.z-site.z)*i/steps)));
+      const n=cellAt(map, Math.round(site.x+(c.x-site.x)*i/steps),Math.round(site.z+(c.z-site.z)*i/steps));
       if(!n||n.keepOut||n.reserved){clear=false;break;}
     }
     if(clear){closest=c;distance=d;}
@@ -116,7 +116,7 @@ export function generateFortress(map, site, floor, seed, C) {
         const length = C.corridorLength[0] + Math.floor(random() * (C.corridorLength[1] - C.corridorLength[0] + 1));
         const distance = C.roomWidth + length;
         const at = { x: parent.position.x + dx * distance, z: parent.position.z + dz * distance, y };
-        const cell = map.at(at.x, at.z);
+        const cell = cellAt(map, at.x, at.z);
         const targetEdge = C.rockMargin + C.roomWidth + (floor - y) * C.midFraction;
         const cliffDistance = Math.hypot(at.x - cliff.x, at.z - cliff.z);
         choices.push({ at, priority: random() - (Math.abs((cell?.edge ?? 0) - targetEdge)
@@ -194,7 +194,7 @@ export function generateFortress(map, site, floor, seed, C) {
     plan.branches = branches; plan.protrusions = [protrusion.id]; plan.buttresses = [];
     const [dx, dz] = FACING_DIRS[toward];
     for (const b of protrusion.blocks.filter(b => b.y === protrusion.position.y)) {
-      const cell = map.at(b.x, b.z);
+      const cell = cellAt(map, b.x, b.z);
       if (cell && cell.edge > C.buttressDepth) continue;
       let outside = 0;
       while (outside <= C.protrusionLength && !map.cells.has(cellKey(b.x - dx * outside, b.z - dz * outside))) outside++;

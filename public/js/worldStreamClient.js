@@ -76,10 +76,10 @@ export class ChunkStream {
       this.pending.delete(key);
       // Asked for, then left behind before it came: drop it.
       if (!this.wanted(cx, cz, this.radius + DROP_MARGIN)) continue;
-      for (let cy = Math.floor(w.minY / CHUNK_SIZE); cy <= Math.floor((w.sizeY - 1) / CHUNK_SIZE); cy++) w.chunks.delete(chunkKey(cx, cy, cz));
+      for (let cy = Math.floor(w.minY / CHUNK_SIZE); cy <= Math.floor((w.sizeY - 1) / CHUNK_SIZE); cy++) w.dropChunk(cx, cy, cz);
       const installed = chunks.map(({ cy, blocks }) => {
         const chunk = new Chunk(cx, cy, cz); chunk.blocks = blocks;
-        w.chunks.set(chunkKey(cx, cy, cz), chunk);
+        w.putChunk(chunk);
         return chunk;
       });
       this.loaded.add(key);
@@ -108,7 +108,7 @@ export class ChunkStream {
         const [cx, cz] = key.split(',').map(Number);
         if (this.wanted(cx, cz, radius + DROP_MARGIN)) continue;
         this.loaded.delete(key);
-        for (let cy = Math.floor(this.world.minY / CHUNK_SIZE); cy <= Math.floor((this.world.sizeY - 1) / CHUNK_SIZE); cy++) this.world.chunks.delete(chunkKey(cx, cy, cz));
+        for (let cy = Math.floor(this.world.minY / CHUNK_SIZE); cy <= Math.floor((this.world.sizeY - 1) / CHUNK_SIZE); cy++) this.world.dropChunk(cx, cy, cz);
         this.onDrop?.(cx, cz);
       }
     }

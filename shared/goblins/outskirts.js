@@ -1,4 +1,4 @@
-import { cellKey, CARDINAL } from '../structures/buildability.js';
+import { cellKey, cellAt, CARDINAL } from '../structures/buildability.js';
 import { makeGraph, components, nodeKey, surfaceVolumes, walkable } from './areas.js';
 import { LIFE as C } from './life.js';
 import { BLOCK, doorBlock } from '../blocks.js';
@@ -66,7 +66,7 @@ export function recomputeOutskirts(world, plan = world.goblinPlan, { runtime = f
   const roads = new Map(plan.surface.roads.map(r => [cellKey(r.x, r.z), r.y]));
   for (const [k, n] of graph) {
     const ground = roads.get(cellKey(n.x, n.z))
-      ?? plan.buildability.at(n.x, n.z)?.ground;
+      ?? cellAt(plan.buildability, n.x, n.z)?.ground;
     // Trees/roofs overhead are not island ground and are never patrol space.
     if (n.y !== ground + 1) graph.delete(k);
   }

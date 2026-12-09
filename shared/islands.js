@@ -529,50 +529,41 @@ const VOID_HOLE_MAX = 12;
 const SKY_LAYER = { fraction: 0.4, height: [30, 55], salt: 0x5a7c1e3b };
 const HOLE_FILL = new Set([BLOCK.GRASS, BLOCK.DIRT, BLOCK.STONE, BLOCK.SAND, BLOCK.IRON_ORE, BLOCK.COPPER_ORE,
   BLOCK.TIN_ORE, BLOCK.SNOW, BLOCK.ASH, BLOCK.BASALT, BLOCK.PACKED_ICE, BLOCK.ICE, BLOCK.COBBLE, BLOCK.MAGMA]);
-// Lowest solid block's y in a column (at most `top`), skipping empty chunks.
-function lowestSolid(world, x, z, top) {
-  const cx = Math.floor(x / CHUNK_SIZE), cz = Math.floor(z / CHUNK_SIZE);
-  const offset = x % CHUNK_SIZE + CHUNK_SIZE * (z % CHUNK_SIZE);
-  for (let cy = Math.floor(world.minY / CHUNK_SIZE); cy * CHUNK_SIZE <= top; cy++) {
-    const chunk = world.getChunk(cx, cy, cz);
-    if (!chunk) continue;
-    for (let y = Math.max(world.minY, cy * CHUNK_SIZE); y < Math.min(top, (cy + 1) * CHUNK_SIZE); y++)
-      if (isSolid(chunk.blocks[offset + CHUNK_SIZE * CHUNK_SIZE * (y - cy * CHUNK_SIZE)])) return y;
+const SOLID_IDS = Uint8Array.from({ length: 256 }, (_, id) => isSolid(id) ? 1 : 0);
+const NO_TOP = -2147483648;
+// The highest solid block of every column in the map (NO_TOP if none), from
+// one pass over the stored chunks.
+function columnTops(world) {
+  const tops = new Int32Array(world.sizeX * world.sizeZ).fill(NO_TOP), S = CHUNK_SIZE, S2 = S * S;
+  for (const chunk of world.chunks.values()) {
+    const blocks = chunk.blocks, x0 = chunk.cx * S, z0 = chunk.cz * S, y0 = chunk.cy * S;
+    for (let lz = 0; lz < S; lz++) {
+      const z = z0 + lz;
+      if (z < 0 || z >= world.sizeZ) continue;
+      for (let lx = 0; lx < S; lx++) {
+        const x = x0 + lx;
+        if (x < 0 || x >= world.sizeX) continue;
+        const k = x + world.sizeX * z;
+        for (let ly = S - 1, i = lx + S * lz + S2 * ly; ly >= 0 && y0 + ly > tops[k]; ly--, i -= S2)
+          if (SOLID_IDS[blocks[i]]) { tops[k] = y0 + ly; break; }
+      }
+    }
   }
-  return top;
+  return tops;
 }
 function fillVoidHoles(world, islands) {
-  const cache = new Map();
-  // Each chunk column's chunks, highest first: column tops never look up
-  // empty sky chunk by chunk.
-  const stacks = new Map();
-  for (const chunk of world.chunks.values()) {
-    const key = chunk.cx + 4096 * chunk.cz;
-    if (!stacks.has(key)) stacks.set(key, []);
-    stacks.get(key).push(chunk);
-  }
-  for (const list of stacks.values()) list.sort((a, b) => b.cy - a.cy);
-  const surfaceY = (x, z) => {
-    const list = stacks.get(Math.floor(x / CHUNK_SIZE) + 4096 * Math.floor(z / CHUNK_SIZE));
-    if (!list) return -Infinity;
-    const offset = x % CHUNK_SIZE + CHUNK_SIZE * (z % CHUNK_SIZE);
-    for (const chunk of list) {
-      const base = chunk.cy * CHUNK_SIZE;
-      for (let ly = Math.min(CHUNK_SIZE - 1, world.sizeY - 1 - base); ly >= 0 && base + ly >= world.minY; ly--)
-        if (isSolid(chunk.blocks[offset + CHUNK_SIZE * CHUNK_SIZE * ly])) return base + ly;
-    }
-    return -Infinity;
-  };
+  const cache = new Map(), tops = columnTops(world);
+  // A column's solid range, or null if it has none. Most columns only need
+  // to be known solid: the bottom is found when a hole's wall is copied.
   const solidRange = (x, z) => {
     const k = x + world.sizeX * z;
-    if (cache.has(k)) return cache.get(k);
-    let range = null;
-    const top = surfaceY(x, z);
-    // The bottom is only needed for walls that fill a hole: found on demand.
-    if (top >= world.minY && isSolid(world.getBlock(x, top, z))) range = { top, get bottom() { return lowestSolid(world, x, z, top); } };
+    let range = cache.get(k);
+    if (range !== undefined) return range;
+    range = tops[k] === NO_TOP ? null : { top: tops[k], x, z, bottom: undefined };
     cache.set(k, range);
     return range;
   };
+  const bottomOf = (range) => range.bottom ??= world.getBottomY(range.x, range.z, isSolid, range.top);
   const seen = new Set();
   for (const island of islands) {
     const r = Math.ceil(island.radius * 1.3);
@@ -602,21 +593,14 @@ function fillVoidHoles(world, islands) {
         for (const [hx, hz] of group) {
           // The solid neighbour nearest this column (any wall of the group).
           const wall = walls.reduce((a, b) => Math.hypot(b.x - hx, b.z - hz) < Math.hypot(a.x - hx, a.z - hz) ? b : a);
-          const bottom = wall.range.bottom;
-          for (let y = bottom; y <= wall.range.top; y++) {
+          for (let y = bottomOf(wall.range); y <= wall.range.top; y++) {
             const id = world.getBlock(wall.x, y, wall.z);
             if (id === BLOCK.AIR) continue;
             world.setBlock(hx, y, hz, HOLE_FILL.has(id) ? id : BLOCK.STONE);
-            // A fill can create a chunk: keep the column stacks current.
-            const chunk = world.getChunk(Math.floor(hx / CHUNK_SIZE), Math.floor(y / CHUNK_SIZE), Math.floor(hz / CHUNK_SIZE));
-            const stackKey = chunk && chunk.cx + 4096 * chunk.cz;
-            if (chunk && !stacks.get(stackKey)?.includes(chunk)) {
-              if (!stacks.has(stackKey)) stacks.set(stackKey, []);
-              stacks.get(stackKey).push(chunk);
-              stacks.get(stackKey).sort((a, b) => b.cy - a.cy);
-            }
           }
           cache.delete(hx + world.sizeX * hz);
+          const top = world.getSurfaceY(hx, hz, isSolid);
+          tops[hx + world.sizeX * hz] = top !== -1 || isSolid(world.getBlock(hx, top, hz)) ? top : NO_TOP;
         }
       }
   }

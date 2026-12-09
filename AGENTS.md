@@ -59,6 +59,8 @@ including the host, plays by opening `http://<host-ip>:3000`.
   within the view distance (a client setting, `VIEW_DISTANCE`), nearest first,
   with fog ending at that distance (or at the far-terrain LOD distance,
   past which nothing is drawn).
+  Light and meshes are built by several workers each (`LIGHTING.workers`,
+  `public/js/render/voxelLighting.js`, `meshWorkerClient.js`).
 - Block changes made after generation go through `world.setBlock`;
   the server records them (for saves) and broadcasts `blockChange`; streamed
   chunks already include them.
@@ -164,6 +166,18 @@ including the host, plays by opening `http://<host-ip>:3000`.
   (`config.destSlots`, `SLOT_OPTIONS`) and courier/collector destination item
   lists (`config.destFilters`, `routes`) in `server/monkeyWorkers.js`. New
   config fields must default when a saved config lacks them (`parseConfig`).
+  Quarry monkeys of a team share their areas in world-aligned lots
+  (`quarryLots` in `shared/monkeys.js`; claims in `server/workLots.js`,
+  `MonkeyWorkers.lots`, leased, never saved): strict layer order, a claim
+  reserves only the cells its tool can break. Builders of one workbench job
+  share it the same way (4x4x1 lots, each lot column bottom-up, claims only
+  on cells they can do; `builderWork`). Anything new that several monkeys
+  share should use `WorkLots`.
+  Monkey Signal rounds: tasks that begin a unit of work carry `starts: true`
+  and role work checks `m.mayStart`; `nextTask` refuses them while
+  switched off unless `m.wake` (set when the signal comes on, read only
+  there, cleared at the next think) lets one round start. Anything new a
+  monkey does must mark where its rounds begin.
   Babies (`m.baby`, `growAt`) start wild (tamed by their game, which each wild
   monkey picks once: `m.tameGame`) and take no job but Idle until grown.
   Monkeys work from close by (`spotsNear`, `workReach`), swing an arm when
@@ -213,26 +227,44 @@ including the host, plays by opening `http://<host-ip>:3000`.
 - Signals: block kinds and their id encoding in `shared/signals.js` (the
   on/off state and lever/button attachment live in the block id, so state
   changes are ordinary block changes), simulation in `server/signals.js`
-  (`game.signals`), tuning `SIGNALS`, ids `AUTOMATION_IDS` (blocks 173-218).
-  Wire networks are flood-filled only when wire (or a signal block beside
-  it) comes or goes, never per tick, so range is unlimited and updates are
-  the same tick; no Signal Extender exists. Gates answer a tick later (that
+  (`game.signals`), tuning `SIGNALS`, ids `AUTOMATION_IDS` (blocks 173-220).
+  Each power input (a source, or a gate's top and bottom) reaches wire up
+  to `SIGNALS.wireRange` (32) blocks away along the wire, with no strength
+  levels; every gate starts a fresh range. Each input's reach is
+  flood-filled only when wire or a source or gate comes or goes, never per
+  tick; at runtime a wire is on while its count of on inputs reaching it
+  is above 0, so a flip walks only that input's reach and updates arrive
+  the same tick (`maxCellsPerTick` guards runaways). To go further, put a
+  gate on the line: the Signal Extender (an off-delay gate: on a tick after
+  any side is powered, off once its sides have been off for its hold time;
+  stale offs carry an old `gen` and are ignored) is the one meant for it.
+  Gates answer a tick later (that
   step is what keeps loops from locking up; `maxGateChangesPerTick` caps a
-  runaway). Gates output only from top and bottom. Powered blocks (like
-  Minecraft's strong power): an ordinary full block (`conducts`) with an
-  attached lever or button that's on, a pressed plate on top, or a lit
-  gate's top or bottom facing it powers everything touching it, wire
-  included. Only sources and gates power blocks (wire never does, and a
-  block never powers the next), so power still flows one way in a tick. Reactors (doors, drawbridges via `Drawbridge.command`, barrels via
+  runaway). Ordinary blocks never relay; gates output only from top and
+  bottom, and only lever/button/plate supports become powered blocks.
+  Reactors (doors, drawbridges via `Drawbridge.command`, barrels via
   `Explosives.ignite`, lamps, Monkey Signals) act on power edges and retry
   when blocked; anything new that reacts to power goes in
   `SignalSystem.evaluate`. Reinforced doors and drawbridges only count
   signal blocks of their own team (`signals.placed`). Settings (clock
-  periods, delays, latches, teams) are `signals.save()`d.
-- Steam Assembler (`server/assembler.js`, `ASSEMBLER`): a slotless
-  container and steam machine (fluid kind `assembler`, ticked by
-  `FluidSystem.tick` like the drawbridge). Chests touching it are its
-  inputs, the chest on its chosen side its output; it uses the ordinary
+  periods, delays, extender holds and holds in progress, latches, teams)
+  are `signals.save()`d.
+  Powered blocks: a lever, button or plate powers the block it's attached
+  to (its def's `support`) when `conductsPower(id)` (shared/blocks.js:
+  solid full-cube building blocks only), with the source's team. That
+  block powers everything touching it as part of the source's reach
+  (touching wire is at distance 1); it never relays (wire and gate outputs
+  never power blocks, a powered block never powers another). A source's
+  support changing (`supportOf`) rebuilds the reaches.
+- Steam Assembler (`server/assembler.js`, `ASSEMBLER`): a container and
+  steam machine (fluid kind `assembler`, ticked by `FluidSystem.tick` like
+  the drawbridge). Every inventory touching it except the one on its
+  output side is an input; it crafts into a one-stack buffer that pushes
+  into the output side each tick. Which slots automation takes from and
+  puts into is one module, `server/containerPorts.js` (`takeSlots`,
+  `insertSlots`), shared with monkeys: use it for anything new that moves
+  items between containers. `takeSlots(assembler)` is just the buffer, so
+  assemblers chain. It uses the ordinary
   recipes, so commerce-check's no-arbitrage rule covers it. It never reacts
   to signals. It replaced the Craftsman role (saved Craftsmen load as Idle in
   `parseConfig`).
@@ -242,7 +274,19 @@ including the host, plays by opening `http://<host-ip>:3000`.
   layout id in its one `mods` entry, so every stack path keeps it. The
   built-in library is `server/blueprintLibrary.json` (creative "Save to
   Library" writes it; `node scripts/make-blueprint-library.js` regenerates
-  the starter set). Builders place through `Game.placeBuilt`, which does
+  the starter set). The workbench (team-locked) hosts the build job: a
+  Blueprint in its slot and a placement (`job`, within `BLUEPRINT.jobRange`);
+  Builders target a workbench (`config.bench`) and keep their own supply.
+  Captures and jobs never touch another team's island or keep
+  (`enemyGround`). A job may repeat the blueprint along its own axes
+  (`job.repeat`, caps in `BLUEPRINT`); code reads a job through `jobPlan`
+  (the wanted block at a world cell), never a list of its cells, and ghost
+  blocks draw only lots near the viewer. The workbench's full-screen
+  editor (`public/js/blueprintEditor.js`, 3D view in
+  `render/blueprintPreview.js`: the chunk mesher on a small World) saves
+  through the bench's `edit` control: a new id, the save cost, and new
+  block types must be held (`editProblem`, operations and warnings in
+  `shared/blueprintEdit.js`). Builders place through `Game.placeBuilt`, which does
   everything placing by hand does (containers, fluids, turrets, spikes,
   teams, both door halves): use it for anything else that places blocks for
   a team.
@@ -528,7 +572,9 @@ server/
   monkeyGuard.js             Guard (patrol, pursuit, melee/bow) and lookout (reports) monkeys
   monkeyAutomation.js        Operator, Rancher and Builder roles, Monkey Signal switch (mixed into MonkeyWorkers)
   signals.js                 Signal wire networks, sources, gates and reactors
-  assembler.js               Steam Assembler container: recipe from adjacent chests on steam
+  assembler.js               Steam Assembler container: recipe from adjacent inventories on steam, output buffer
+  containerPorts.js          Which container slots automation takes from and puts into (monkeys, assembler)
+  workLots.js                Shared work lots: leased claims (quarry pits, builder jobs) and the lot score
   blueprints.js              Blueprint registry and library, Blueprint Workbench container
   blueprintLibrary.json      Built-in premade blueprints (data; creative Save to Library writes it)
   quests.js                  Team quest books: completion, rewards, seen marks, depot requests
@@ -569,6 +615,7 @@ shared/                      Runs on server and client
   spikeGeometry.js           Spike barricade caltrop boxes (four body diagonals)
   signals.js                 Signal block kinds, on/off and attachment encoded in block ids
   blueprints.js              Blueprint layouts: encoding, turning, placement cells, materials
+  blueprintEdit.js           Blueprint editing: palette, save check, resize/shift/turn, warnings
 public/
   index.html                 Page shell and import map
   css/style.css
@@ -592,6 +639,7 @@ public/
     challengeEmblems.js      Drawn emblems for quest book challenges
     machinePanels.js         Shared machine/depot screen layout (slots, gauges, recipes, status)
     automationPanels.js      Steam Assembler and Blueprint Workbench screens
+    blueprintEditor.js       Full-screen blueprint editor: layer grid, tools, palette, whole-blueprint operations
     lobby.js                 Lobby and match-in-progress screens, remembered name
     dialogue.js              Subtitles (bottom center), speech synthesis and sound-only NPC voices
     spectator.js             Free-fly camera for eliminated players
@@ -622,6 +670,7 @@ public/
       defenseParts.js        Box models for barrels, spikes, drawbridges and bridge deck
       signalParts.js         Box models for signal blocks (connected wire, gate name plates), the assembler and blueprint bench
       ghostBlocks.js         A Builder's blueprint as translucent blue/red/green cubes
+      blueprintPreview.js    The blueprint editor's 3D view (chunk mesher on a small World)
       explosionEffects.js    Explosion fireballs, smoke and debris, fuse sparks, grenade beeps
       drawbridgeEffects.js   Drawbridge sections sliding out and in, and an obstructed bridge's jog
       monkeyModels.js        Orangutan and gorilla NPC models on one rig; pose blending and idle animation
@@ -629,7 +678,7 @@ public/
 scripts/
   check.js                   `npm run check`
   worldgen-benchmark.js      Generation time and memory per world size
-  automation-check.js        Signals, gates, assembler, Monkey Signal, operator/rancher/builder, calves, blueprints
+  automation-check.js        Signals, gates, assembler, Monkey Signal rounds, operator/rancher/builder, calves, blueprints, quarry lots
   make-blueprint-library.js  Regenerates the premade blueprints in server/blueprintLibrary.json
 PROTOCOL.md                  WebSocket message reference
 ```

@@ -173,18 +173,20 @@ export const ITEM_TIPS = {
   [BLOCK.SPIKE_BARRICADE]: ['Hurts and throws back enemies and hostile creatures that touch it',
     'Enemies breaking it by hand get hurt; explosions and arrows wear it down', 'Never hurts your own team or monkeys'],
   [BLOCK.STEAM_ASSEMBLER]: ['Crafts one recipe of your choice on steam: right click to choose it',
-    'Takes the ingredients from chests touching it and puts what it makes in the chest on its output side',
+    'Takes ingredients from the chests, furnaces and assemblers touching it, and passes what it makes to the inventory on its output side',
     'Pipe steam into it from a boiler. It runs on its own, with or without a signal'],
   [BLOCK.BLUEPRINT_BENCH]: ['Right click to save the blocks in a box beside it as a Blueprint',
-    'Its library crafts ready-made blueprints', 'Give a blueprint to a Builder monkey to build it'],
-  [ITEM.BLUEPRINT]: ['Give it to a Builder monkey, with a supply chest, to build it'],
+    'Its library crafts ready-made blueprints', 'Put a Blueprint in its Build tab and place it: Builder monkeys that work for it build it',
+    'Its Editor changes a copy of a Blueprint block by block'],
+  [ITEM.BLUEPRINT]: ['Put it in a Blueprint Workbench\'s Build tab and place it: Builder monkeys that work for that workbench build it'],
   [BLOCK.DRAWBRIDGE]: ['Steam-powered: pipe steam from a boiler into it', 'Right click to set direction and length, add planks, and extend or retract',
     'Place it at the edge of a platform', 'Signals extend it while powered and retract it after'],
 };
 for (const [id, kind] of [[BLOCK.SIGNAL_WIRE, 'wire'], [BLOCK.LEVER, 'lever'], [BLOCK.BUTTON, 'button'],
   [BLOCK.PRESSURE_PLATE, 'plate'], [BLOCK.DAY_SENSOR, 'daySensor'], [BLOCK.CLOCK, 'clock'], [BLOCK.LAMP, 'lamp'],
   [BLOCK.GATE_AND, 'and'], [BLOCK.GATE_OR, 'or'], [BLOCK.GATE_XOR, 'xor'], [BLOCK.GATE_NOT, 'not'],
-  [BLOCK.GATE_DELAY, 'delay'], [BLOCK.GATE_LATCH, 'latch'], [BLOCK.MONKEY_SIGNAL, 'monkeySignal']]) ITEM_TIPS[id] = SIGNAL_TIPS[kind];
+  [BLOCK.GATE_DELAY, 'delay'], [BLOCK.GATE_LATCH, 'latch'], [BLOCK.GATE_EXTENDER, 'extender'],
+  [BLOCK.MONKEY_SIGNAL, 'monkeySignal']]) ITEM_TIPS[id] = SIGNAL_TIPS[kind];
 
 const blockItems = new Map();
 

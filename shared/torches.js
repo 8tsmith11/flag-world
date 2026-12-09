@@ -9,8 +9,9 @@ export function generatedTorch(world,x,y,z) {
 }
 export function attachGeneratedTorches(world) {
   let count=0,removed=0;
+  const torch=new Uint8Array(256);torch[BLOCK.TORCH]=1;for(const id of FACED[BLOCK.TORCH])torch[id]=1;
   for(const chunk of world.chunks.values())for(let i=0;i<chunk.blocks.length;i++) {
-    const id=chunk.blocks[i];if(id!==BLOCK.TORCH&&!FACED[BLOCK.TORCH].includes(id))continue;
+    const id=chunk.blocks[i];if(!torch[id])continue;
     const x=chunk.cx*CHUNK_SIZE+i%CHUNK_SIZE,y=chunk.cy*CHUNK_SIZE+Math.floor(i/CHUNK_SIZE**2),z=chunk.cz*CHUNK_SIZE+Math.floor(i/CHUNK_SIZE)%CHUNK_SIZE;
     const attached=generatedTorch(world,x,y,z);world.setBlock(x,y,z,attached);count++;if(attached===BLOCK.AIR)removed++;
   }

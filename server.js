@@ -19,7 +19,6 @@ app.use('/shared', express.static(path.join(root, 'shared')));
 // Browser copies of npm packages, resolved through the import map in index.html.
 app.use('/vendor/three', express.static(path.join(root, 'node_modules/three/build')));
 app.use('/vendor/simplex-noise', express.static(path.join(root, 'node_modules/simplex-noise/dist/esm')));
-
 // PORT env var overrides the default, e.g. to run a second server alongside.
 const port = Number(process.env.PORT) || PORT;
 const server = http.createServer(app);

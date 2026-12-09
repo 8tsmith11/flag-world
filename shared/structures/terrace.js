@@ -1,15 +1,15 @@
 import { BLOCK, isSolid } from '../blocks.js';
 import { STRUCTURE_GEN } from '../config.js';
-import { cellKey } from './buildability.js';
+import { cellKey, cellAt } from './buildability.js';
 
 export function assessTerrace(map, box, budget, waterCrossing = false, clearance = 0) {
   const cells = [];
   for (let z = box.z0 - clearance; z <= box.z1 + clearance; z++) for (let x = box.x0 - clearance; x <= box.x1 + clearance; x++) {
-    const c = map.at(x, z);
+    const c = cellAt(map, x, z);
     if (!c || c.keepOut || c.reserved || c.water === 'lake' && !waterCrossing) return null;
   }
   for (let z = box.z0; z <= box.z1; z++) for (let x = box.x0; x <= box.x1; x++) {
-    const c = map.at(x, z);
+    const c = cellAt(map, x, z);
     if (!c || c.keepOut || c.reserved || c.water === 'lake' && !waterCrossing) return null;
     cells.push(c);
   }
@@ -23,7 +23,7 @@ export function assessTerrace(map, box, budget, waterCrossing = false, clearance
 export function terraceBlocks(world, map, piece, config = STRUCTURE_GEN, occupied = new Set()) {
   const blocks = [], b = piece.box, template = new Map(piece.blocks.map(a => [`${a.x},${a.y},${a.z}`, a.id]));
   for (let z = b.z0; z <= b.z1; z++) for (let x = b.x0; x <= b.x1; x++) {
-    const c = map.at(x, z), level = piece.levels?.[cellKey(x, z)] ?? piece.padHeight;
+    const c = cellAt(map, x, z), level = piece.levels?.[cellKey(x, z)] ?? piece.padHeight;
     if (piece.waterCrossing && c.water === 'lake') continue;
     for (let y = c.ground + 1; y <= Math.max(c.ground, level) + config.treeClearance; y++) {
       if (world.getBlock(x, y, z) !== BLOCK.AIR) blocks.push({ x, y, z, id: BLOCK.AIR });

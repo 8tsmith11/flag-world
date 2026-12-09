@@ -103,16 +103,44 @@ export function components(graph, removed = new Set()) {
   }
   return result;
 }
+// The sizes of components(graph, removed) (in no particular order), for a
+// graph that doesn't change between calls: build once, then call with the
+// keys to remove.
+function componentSizer(graph) {
+  const keys = [...graph.keys()], index = new Map(keys.map((k, i) => [k, i]));
+  const start = new Int32Array(keys.length + 1), to = [];
+  keys.forEach((k, i) => {
+    start[i] = to.length;
+    for (const e of graph.get(k).edges) { const j = index.get(e.to); if (j !== undefined) to.push(j); }
+  });
+  start[keys.length] = to.length;
+  const links = Int32Array.from(to), seen = new Uint8Array(keys.length), queue = new Int32Array(keys.length);
+  return (removed) => {
+    seen.fill(0);
+    for (const k of removed) { const i = index.get(k); if (i !== undefined) seen[i] = 1; }
+    const sizes = [];
+    for (let first = 0; first < keys.length; first++) {
+      if (seen[first]) continue;
+      let head = 0, tail = 0; queue[tail++] = first; seen[first] = 1;
+      while (head < tail) {
+        const i = queue[head++];
+        for (let e = start[i]; e < start[i + 1]; e++) { const j = links[e]; if (!seen[j]) { seen[j] = 1; queue[tail++] = j; } }
+      }
+      sizes.push(tail);
+    }
+    return sizes;
+  };
+}
 export function surfaceVolumes(plan, columns) {
   const pieces = [...plan.surface.pieces, ...plan.surface.gatehouses, ...(plan.surface.guardRooms ?? [])];
   const contained = pieces.filter(p => columns.has(cellKey(p.position?.x ?? p.x, p.position?.z ?? p.z)));
   const highest = Math.max(-Infinity, ...contained.map(p => p.box.y1));
-  // First road per column (the order find() would see).
+  // The first road on each cell.
   const roads = new Map();
   for (const r of plan.surface.roads) { const k = cellKey(r.x, r.z); if (!roads.has(k)) roads.set(k, r); }
   return [...columns].flatMap(k => {
     const c = plan.buildability.cells.get(k); if (!c) return [];
-    const ground = roads.get(k)?.y
+    const ground = roads.get(cellKey(c.x, c.z))?.y
       ?? pieces.find(p => c.x >= p.box.x0 && c.x <= p.box.x1 && c.z >= p.box.z0 && c.z <= p.box.z1)?.padHeight ?? c.ground;
     return [{ x0: c.x, x1: c.x, z0: c.z, z1: c.z, y0: ground - C.surfaceDepth,
       y1: Math.max(ground, highest) + C.structureHeadroom }];
@@ -150,12 +178,10 @@ function regions(graph, gates, kind, plan) {
     const id = `${kind === 'surface' ? 'S' : 'U'}${index + 1}`;
     const keys = new Set(nodes.map(n => n.key));
     const cols = new Set(nodes.map(n => cellKey(n.x, n.z)));
-    // Nodes grouped by column, in node order.
     const byColumn = new Map();
     if (kind !== 'surface') for (const n of nodes) {
       const k = cellKey(n.x, n.z);
-      if (!byColumn.has(k)) byColumn.set(k, []);
-      byColumn.get(k).push(n);
+      let list = byColumn.get(k); if (!list) byColumn.set(k, list = []); list.push(n);
     }
     const volumes = kind === 'surface' ? surfaceVolumes(plan, cols) : [...cols].map(k => {
       const inColumn = byColumn.get(k), p = inColumn[0];
@@ -226,16 +252,16 @@ export function computeAreas(world, plan) {
     return { id: `gU${i}`, kind: 'underground', cells, piece: p.id, alongX };
   });
   const target = Math.max(C.undergroundAreas[0], Math.min(C.undergroundAreas[1], Math.ceil(f.pieces.filter(p => p.tags.includes('room')).length / C.roomsPerArea)));
-  const cuts = [];
+  const cuts = [], sizes = componentSizer(ug);
   for (;;) {
-    const groups = components(ug, new Set(cuts.flatMap(g => g.cells.map(nodeKey))));
+    const groups = sizes(cuts.flatMap(g => g.cells.map(nodeKey)));
     if (groups.length >= C.undergroundAreas[1]) break;
-    if (groups.length >= target && Math.max(...groups.map(g => g.length)) <= C.maxUndergroundArea) break;
+    if (groups.length >= target && Math.max(...groups) <= C.maxUndergroundArea) break;
     let best = null;
     for (const g of candidates.filter(g => !cuts.includes(g))) {
-      const next = components(ug, new Set([...cuts, g].flatMap(g => g.cells.map(nodeKey))));
-      if (next.length <= groups.length || next.some(a => a.length < C.minArea)) continue;
-      const score = Math.max(...next.map(a => a.length));
+      const next = sizes([...cuts, g].flatMap(g => g.cells.map(nodeKey)));
+      if (next.length <= groups.length || next.some(n => n < C.minArea)) continue;
+      const score = Math.max(...next);
       if (!best || score < best.score) best = { g, score };
     }
     if (!best) break;
@@ -254,10 +280,16 @@ export function computeAreas(world, plan) {
   const spawnTypes = new Set(['home', 'longhouse', 'castle', 'gatehouse', 'barracks', 'guardroom', 'totemHall']);
   for (const a of plan.areas) {
     const pieces = a.kind === 'surface' ? [...s.pieces, ...s.gatehouses] : f.pieces;
+    // The area's nodes by height, in their order.
+    const byHeight = new Map();
+    for (const k of a.nodes) {
+      const n = plan.graph.get(k); if (!n) continue;
+      let list = byHeight.get(n.y); if (!list) byHeight.set(n.y, list = []); list.push(n);
+    }
     for (const p of pieces) {
       const floor = p.padHeight ?? p.position?.y ?? p.y ?? p.box.y0;
       const cx = p.position?.x ?? p.x ?? (p.box.x0 + p.box.x1) / 2, cz = p.position?.z ?? p.z ?? (p.box.z0 + p.box.z1) / 2;
-      const n = [...a.nodes].map(k => plan.graph.get(k)).filter(n => n && n.x > p.box.x0 && n.x < p.box.x1 && n.z > p.box.z0 && n.z < p.box.z1
+      const n = (byHeight.get(floor + 1) ?? []).filter(n => n && n.x > p.box.x0 && n.x < p.box.x1 && n.z > p.box.z0 && n.z < p.box.z1
         && n.y === floor + 1 && !isClimbable(world.getBlock(n.x, n.y - 1, n.z)))
         .sort((a, b) => Math.hypot(a.x - cx, a.z - cz) - Math.hypot(b.x - cx, b.z - cz))[0];
       if (!n) continue;

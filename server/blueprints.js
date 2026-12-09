@@ -9,21 +9,49 @@
 // { id: 'blueprint', value: id, name, tip, size } (see shared/items.js), so
 // dropping, trading, stealing or chesting it keeps it.
 //
-// BlueprintBench is the workbench's container: a selection box (offset from
-// the bench and size, each side 1..maxSize), a name, a hover tip and the
-// "clear empty space" flag, all shared by whoever has it open. Its controls
-// (machineAction): box { offset, size }, name, tip, clear, save (pays
-// BLUEPRINT_SAVE_COST, gives the Blueprint), craft <library key> (pays that
-// entry's cost) and, creative only, library (writes the selection into the
-// built-in library file).
+// BlueprintBench is the workbench's container. It belongs to the team that
+// placed it (only that team can open or use it). Capture: a selection box
+// (offset from the bench and size, each side 1..maxSize), a name, a hover tip
+// and the "clear empty space" flag, all shared by whoever has it open. Build:
+// one slot for a Blueprint and a build job, the placement { x, y, z, rot,
+// mirror, repeat, confirmed } of that Blueprint, which Builder monkeys that
+// target this bench build (server/monkeyAutomation.js). The job's nearest
+// column must be within BLUEPRINT.jobRange of the bench. Neither a capture
+// nor a job may touch another team's island or keep.
+//
+// Controls (machineAction): box { offset, size }, name, tip, clear, save
+// (pays BLUEPRINT_SAVE_COST, gives the Blueprint), craft <library key> (pays
+// that entry's cost), library (creative only: writes the selection into the
+// built-in library file), job { x, y, z, rot, mirror, repeat? } (moves the
+// job and takes back its confirmation), repeat { count, gap } (copies side
+// by side, see cleanRepeat in shared/blueprints.js; the whole job at most
+// BLUEPRINT.maxFootprint across), confirm <bool>, cancel (no job), edit
+// { source, name, tip, clear, size, blocks } (the editor's save: a new
+// blueprint from the one in the slot, `source` its id, or from nothing;
+// pays BLUEPRINT_SAVE_COST; see editProblem in shared/blueprintEdit.js).
 import { readFileSync, writeFileSync } from 'node:fs';
+import { editProblem } from '../shared/blueprintEdit.js';
 import { BLUEPRINT } from '../shared/config.js';
+import { KEEP_REACH } from '../shared/structures.js';
+import { clickSlot } from './inventory.js';
 import { BLOCK } from '../shared/blocks.js';
 import { ITEM } from '../shared/itemIds.js';
 import { getItemDef } from '../shared/items.js';
 import { BLUEPRINT_SAVE_COST } from '../shared/recipes.js';
-import { blueprintBlock, encodeCells, decodeCells, cellIndex, blueprintMaterials, cleanText, blueprintName }
+import { blueprintBlock, encodeCells, decodeCells, cellIndex, blueprintMaterials, cleanText, blueprintName, jobBox, cleanRepeat }
   from '../shared/blueprints.js';
+
+// Whether the world box (x0..x1, z0..z1, inclusive) touches an island or a
+// keep of a team other than `team`: blueprints can't copy them or build on them.
+export function enemyGround(game, team, box) {
+  const teams = game.occupiedTeams ?? [], w = game.world;
+  const enemy = (index) => teams[index] !== undefined && teams[index] !== team;
+  const near = (x, z, r) => Math.hypot(Math.max(box.x0 - x, 0, x - box.x1), Math.max(box.z0 - z, 0, z - box.z1)) <= r;
+  for (const island of w.islands ?? []) if (island.kind === 'team' && enemy(island.teamIndex) && near(island.x, island.z, island.radius + 4)) return true;
+  return (w.keeps ?? []).some((keep, i) => enemy(i) && box.x1 >= keep.cx - KEEP_REACH && box.x0 <= keep.cx + KEEP_REACH
+    && box.z1 >= keep.cz - KEEP_REACH && box.z0 <= keep.cz + KEEP_REACH);
+}
+export const ENEMY_GROUND = 'Can\'t copy another team\'s island';
 
 const LIBRARY_FILE = new URL('./blueprintLibrary.json', import.meta.url);
 
@@ -50,6 +78,7 @@ export class BlueprintSystem {
     this.library = new Map();
     for (const entry of readLibrary().blueprints ?? []) this.addLibrary(entry);
     BlueprintBench.library = () => this.libraryView();
+    BlueprintBench.system = this;
   }
   addLibrary(entry) {
     const bp = cleanBlueprint(entry);
@@ -120,18 +149,55 @@ const clampInt = (v, lo, hi, fallback) => Number.isInteger(v) ? Math.max(lo, Mat
 export class BlueprintBench {
   constructor() {
     this.kind = 'blueprintBench';
-    this.slots = [];
+    this.slots = [null];
     this.offset = [...BLUEPRINT.defaultOffset];
     this.size = [...BLUEPRINT.defaultSize];
     this.name = '';
     this.tip = '';
     this.clear = false;
+    this.job = null;
+    this.team = null;
     this.dirty = true;
+  }
+  // Saves from before the bench held a Blueprint and a job.
+  migrate() {
+    if (!Array.isArray(this.slots) || this.slots.length !== 1) this.slots = [this.slots?.[0] ?? null];
+    this.job ??= null; this.team ??= null;
   }
   // Nothing runs on its own (Game.updateContainers ticks every container).
   tick() { return false; }
   // The selection's lowest corner in the world.
   corner(node) { return [node.x + this.offset[0], node.y + this.offset[1], node.z + this.offset[2]]; }
+  // The Blueprint in its slot: { id, bp } or null.
+  blueprint() {
+    const system = BlueprintBench.system, id = system?.idOf(this.slots[0]);
+    return id ? { id, bp: system.get(id) } : null;
+  }
+  // Why a job at `place` can't be built from this bench (at node), or null.
+  jobProblem(game, node, place, bp) {
+    const box = jobBox(bp, place);
+    if (Math.max(box.x1 - box.x0, box.z1 - box.z0) + 1 > BLUEPRINT.maxFootprint) return `Too big: at most ${BLUEPRINT.maxFootprint} blocks across`;
+    if (box.y1 - box.y0 + 1 > BLUEPRINT.maxJobHeight) return `Too tall: at most ${BLUEPRINT.maxJobHeight} blocks`;
+    const dx = Math.max(box.x0 - node.x, 0, node.x - box.x1), dz = Math.max(box.z0 - node.z, 0, node.z - box.z1);
+    if (Math.max(dx, dz) > BLUEPRINT.jobRange) return `Too far from the workbench: build within ${BLUEPRINT.jobRange} blocks of it`;
+    if (box.y0 < (game.world.minY ?? 0) || box.y1 >= game.world.sizeY) return 'Out of the world';
+    if (enemyGround(game, this.team, box)) return ENEMY_GROUND;
+    return null;
+  }
+  // The job builders may build right now: { id, bp, job } or why not.
+  activeJob() {
+    const found = this.blueprint();
+    if (!found) return 'Put a Blueprint in the workbench';
+    if (!this.job) return 'Place the blueprint at the workbench';
+    if (!this.job.confirmed) return 'Confirm the placement at the workbench';
+    return { ...found, job: this.job };
+  }
+  // A new Blueprint in the slot takes the confirmation back.
+  slotChanged(before) {
+    const after = BlueprintBench.system?.idOf(this.slots[0]) ?? null;
+    if (after !== before && this.job) this.job.confirmed = false;
+    this.dirty = true;
+  }
   pay(player, cost) {
     if (player.creative && player.infiniteItems) return true;
     if (!player.inventory.has(cost)) return false;
@@ -146,6 +212,7 @@ export class BlueprintBench {
 
   command(game, node, action, value, player) {
     const max = BLUEPRINT.maxSize;
+    if (player && this.team === null) this.team = player.team;
     if (action === 'box') {
       const size = value?.size, offset = value?.offset;
       if (Array.isArray(size) && size.length === 3) this.size = size.map((n, i) => clampInt(n, 1, max, this.size[i]));
@@ -156,6 +223,7 @@ export class BlueprintBench {
     else if (action === 'save' || action === 'library') {
       if (!player) return 'No one to give it to';
       const [x, y, z] = this.corner(node);
+      if (enemyGround(game, player.team, { x0: x, z0: z, x1: x + this.size[0] - 1, z1: z + this.size[2] - 1 })) return ENEMY_GROUND;
       const bp = game.blueprints.capture(x, y, z, this.size, this.name, this.tip, this.clear);
       if (!decodeCells(bp.blocks).some((id) => id !== BLOCK.AIR)) return 'The box is empty';
       if (action === 'library') {
@@ -167,21 +235,81 @@ export class BlueprintBench {
       if (!this.pay(player, BLUEPRINT_SAVE_COST)) return `Saving takes ${this.costText(BLUEPRINT_SAVE_COST)}`;
       this.give(game, player, game.blueprints.stack(game.blueprints.addCustom(bp)));
       return `Saved "${bp.name}"`;
+    } else if (action === 'edit') {
+      if (!player) return 'No one to give it to';
+      const slotted = this.blueprint();
+      const source = value?.source ?? null;
+      if (source !== null && source !== slotted?.id) return 'Put the Blueprint you edited back in the workbench';
+      const bp = cleanBlueprint(value);
+      if (!bp) return 'Invalid blueprint';
+      const cells = decodeCells(bp.blocks);
+      const held = player.creative && player.infiniteItems ? null
+        : new Set(player.inventory.slots.filter((s) => s?.count > 0).map((s) => s.item));
+      const why = editProblem(cells, source ? decodeCells(slotted.bp.blocks) : null, held);
+      if (why?.problem === 'empty') return 'The blueprint is empty';
+      if (why?.problem === 'bad') return 'A blueprint can\'t hold that block';
+      if (why?.problem === 'missing') return `New blocks must be ones you hold: ${getItemDef(why.item).name}`;
+      if (!this.pay(player, BLUEPRINT_SAVE_COST)) return `Saving takes ${this.costText(BLUEPRINT_SAVE_COST)}`;
+      this.give(game, player, game.blueprints.stack(game.blueprints.addCustom(bp)));
+      this.dirty = true;
+      return `Saved "${bp.name}"`;
     } else if (action === 'craft') {
       const bp = game.blueprints.library.get(value);
       if (!bp || !player) return 'Unknown blueprint';
       if (!this.pay(player, bp.cost)) return `It takes ${this.costText(bp.cost)}`;
       this.give(game, player, game.blueprints.stack(`premade:${bp.key}`));
       return `Made "${bp.name}"`;
-    } else return 'Unknown control';
+    } else if (action === 'job') {
+      const found = this.blueprint();
+      if (!found) return 'Put a Blueprint in the workbench first';
+      const ok = (v) => Number.isInteger(v) && Math.abs(v) < 1e6;
+      if (!value || !ok(value.x) || !ok(value.y) || !ok(value.z)) return 'Invalid placement';
+      const place = { x: value.x, y: value.y, z: value.z, rot: clampInt(value.rot, 0, 3, 0), mirror: !!value.mirror,
+        repeat: value.repeat === undefined ? this.job?.repeat ?? null : cleanRepeat(value.repeat), confirmed: false };
+      const problem = this.jobProblem(game, node, place, found.bp);
+      if (problem) return problem;
+      this.job = place;
+    } else if (action === 'repeat') {
+      const found = this.blueprint();
+      if (!this.job || !found) return 'Place the blueprint first';
+      const place = { ...this.job, repeat: cleanRepeat(value), confirmed: false };
+      const problem = this.jobProblem(game, node, place, found.bp);
+      if (problem) return problem;
+      this.job = place;
+    } else if (action === 'confirm') {
+      if (!this.job) return 'Place the blueprint first';
+      const found = this.blueprint();
+      if (value && !found) return 'Put a Blueprint in the workbench first';
+      const problem = value && this.jobProblem(game, node, this.job, found.bp);
+      if (problem) return problem;
+      this.job.confirmed = !!value;
+    } else if (action === 'cancel') this.job = null;
+    else return 'Unknown control';
     this.dirty = true;
     return null;
   }
-  click() { return false; }
-  insert() { return false; }
-  takeAll() { return []; }
+  // The Blueprint slot: only Blueprints go in.
+  click(slot, button, holder) {
+    if (slot !== 0) return false;
+    const before = BlueprintBench.system?.idOf(this.slots[0]) ?? null;
+    const moved = clickSlot(this.slots, 0, holder, button, { accepts: (item) => item === ITEM.BLUEPRINT });
+    if (moved) this.slotChanged(before);
+    return moved;
+  }
+  insert(stack) {
+    if (stack.item !== ITEM.BLUEPRINT || this.slots[0]) return false;
+    this.slots[0] = { ...stack, mods: stack.mods?.map((m) => ({ ...m })) };
+    stack.count = 0;
+    this.slotChanged(null);
+    return true;
+  }
+  takeAll() { const stacks = this.slots.filter(Boolean); this.slots = [null]; return stacks; }
   view() {
-    return { kind: this.kind, slots: [], offset: this.offset, size: this.size, name: this.name, tip: this.tip, clear: this.clear,
-      maxSize: BLUEPRINT.maxSize, saveCost: BLUEPRINT_SAVE_COST, library: BlueprintBench.library?.() ?? [] };
+    const found = this.blueprint();
+    return { kind: this.kind, slots: this.slots, offset: this.offset, size: this.size, name: this.name, tip: this.tip, clear: this.clear,
+      maxSize: BLUEPRINT.maxSize, saveCost: BLUEPRINT_SAVE_COST, library: BlueprintBench.library?.() ?? [],
+      job: this.job, team: this.team, jobRange: BLUEPRINT.jobRange,
+      blueprint: found ? { id: found.id, name: found.bp.name, tip: found.bp.tip, size: found.bp.size, clear: found.bp.clear,
+        blocks: found.bp.blocks, materials: blueprintMaterials(found.bp) } : null };
   }
 }

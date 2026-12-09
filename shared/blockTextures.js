@@ -4,7 +4,7 @@ export const TEXTURE_TILES = ['ore', 'copperOre', 'tinOre', 'bricks', 'mossyBric
   'grassTop', 'dirt', 'stone', 'lamp', 'lampLit',
   'sand', 'leaves', 'giantLeaves', 'scorchedEarth', 'basalt', 'ash', 'magma', 'snow', 'packedIce', 'ice', 'cobble',
   'obsidian', 'crystal', 'meteorite', 'voidStone', 'moss', 'ancientWood', 'ancientPlanks',
-  'gateAnd', 'gateOr', 'gateXor', 'gateNot', 'gateDelay', 'gateLatch'];
+  'gateAnd', 'gateOr', 'gateXor', 'gateNot', 'gateDelay', 'gateLatch', 'gateExtender'];
 // A gate's name plate (render/signalParts.js): its tile, and the plate's
 // width over its height, which the tile's lettering is drawn for.
 export const gateLabelTile = (kind) => `gate${kind[0].toUpperCase()}${kind.slice(1)}`;

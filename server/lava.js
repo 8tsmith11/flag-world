@@ -31,11 +31,26 @@ export class LavaSimulation {
     this.pending.set(`${x},${y},${z}`, { x, y, z });
   }
 
+  // A change at x, y, z rechecks it and its six neighbours, skipping cells
+  // updateCell would leave alone: anything but lava or air, and air with no
+  // lava above or beside it (explosions break hundreds of dry blocks at once).
+  // Everything it looks at is within two blocks, so a change with no liquid
+  // in the chunks there is skipped outright.
   enqueueAround(x, y, z) {
+    if (!this.world.liquidNear(x, y, z, 2)) return;
+    this.enqueueIfLive(x, y, z);
+    this.enqueueIfLive(x, y - 1, z);
+    this.enqueueIfLive(x, y + 1, z);
+    for (const [dx, dz] of HORIZONTAL) this.enqueueIfLive(x + dx, y, z + dz);
+  }
+
+  enqueueIfLive(x, y, z) {
+    const world = this.world, id = world.getBlock(x, y, z);
+    if (!isLava(id)) {
+      if (id !== BLOCK.AIR || !(isLava(world.getBlock(x, y + 1, z))
+        || HORIZONTAL.some(([dx, dz]) => isLava(world.getBlock(x + dx, y, z + dz))))) return;
+    }
     this.enqueue(x, y, z);
-    this.enqueue(x, y - 1, z);
-    this.enqueue(x, y + 1, z);
-    for (const [dx, dz] of HORIZONTAL) this.enqueue(x + dx, y, z + dz);
   }
 
   // Short breadth-first search along one level. A path may pass through air or

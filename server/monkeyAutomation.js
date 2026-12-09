@@ -5,9 +5,13 @@
 //
 // Monkey Signal: a monkey whose home block (or the cell above it) touches a
 // Monkey Signal only works while one of those signals is powered. Switched
-// off it finishes its current task, walks home and sits; a guard still
-// fights whatever hurts it or comes within MONKEY_SIGNAL.alertRange, then
-// sits down again.
+// off it starts no new round of work but finishes the one it's on (the rest
+// of an Operator's lap, a Rancher's feeding pair or cull, everything a
+// Builder's supply trip brought), delivers or deposits, then walks home and
+// sits. Tasks that begin a round are marked `starts` (see nextTask in
+// server/monkeyWorkers.js; a pulse between thinks wakes it for one round).
+// A guard still fights whatever hurts it or comes within
+// MONKEY_SIGNAL.alertRange, then sits down again.
 //
 // Operator: walks its targets in order and right clicks each with its tool
 // (operatorTool: the whitelist), pausing OPERATOR.pauseSeconds at each.
@@ -19,13 +23,17 @@
 // many grown cows: it culls the oldest (Cow.born) with its tool, keeping the
 // drops for its deposit. It never targets a calf.
 //
-// Builder: builds the Blueprint in its inventory at its confirmed placement
-// (config.build), one layer at a time from the bottom: in a layer it first
-// breaks what doesn't belong (only with a hammer and the blueprint's clear
-// flag), then places what it has materials for. Materials come from its
-// supply chest; when the layer's are missing everywhere it waits at home and
-// looks again. Done, it rechecks the build every BLUEPRINT.recheckSeconds
-// and repairs it. What it breaks goes back into its supply chest.
+// Builder: builds the confirmed job of the Blueprint Workbench it targets
+// (config.bench; the Blueprint and its placement live in the bench, see
+// server/blueprints.js; only its own team's bench). Builders on one job
+// share it in lots (see "Build lots" below): each claims the lot it scores
+// best (the quarry's score), reserving only the cells it can do itself:
+// breaks with a hammer when the blueprint clears, placements of materials
+// it carries or its own supply chest holds. In its lot it breaks first,
+// then places, fetching from its supply chest only what the lot needs.
+// With nothing it can do it waits at home and looks again. Done, the job's
+// lots are rechecked every BLUEPRINT.recheckSeconds and repaired. What it
+// breaks goes back into its supply chest.
 import { BLOCK, getBlockDef, isDoor, doorState, doorBlock, isMatureCrop, isLiquid, isSolid, isCrop, canBreak }
   from '../shared/blocks.js';
 import { ITEM, getItemDef } from '../shared/items.js';
@@ -33,7 +41,8 @@ import { OPERATOR, RANCHER, BLUEPRINT, MONKEY_SIGNAL, MONKEY_WORK as C, TICK_RAT
 import { penBox } from '../shared/monkeys.js';
 import { signalInfo } from '../shared/signals.js';
 import { attackStats, breakingStats } from '../shared/tools.js';
-import { placementCells, blueprintMatches, blueprintMaterial, buildReplaceable } from '../shared/blueprints.js';
+import { blueprintMatches, blueprintMaterial, buildReplaceable, jobPlan } from '../shared/blueprints.js';
+import { lotScore } from './workLots.js';
 import { hostileCandidates } from './hostility.js';
 import { canSee } from './provocation.js';
 
@@ -43,6 +52,8 @@ const cellOf = (e) => ({ x: Math.floor(e.state.x), y: Math.floor(e.state.y + 0.0
 const cloneStack = (s, count = s.count) => ({ ...s, count, ...(s.mods ? { mods: s.mods.map((m) => ({ ...m })) } : {}) });
 const PAUSE_TICKS = Math.round(OPERATOR.pauseSeconds * TICK_RATE);
 const RECHECK_TICKS = Math.round(BLUEPRINT.recheckSeconds * TICK_RATE);
+// Build lots are BUILD_LOT x BUILD_LOT x 1, world-aligned.
+const BUILD_LOT = BLUEPRINT.lot;
 
 // The Operator's whitelist: what it does with the item in its tool slot.
 //   hand        (empty) doors, levers, buttons, your drawbridges, ripe crops
@@ -131,13 +142,17 @@ export const automationRoles = {
     if (!operatorTool(m.tool)) { m.status = `Can't operate anything with a ${getItemDef(m.tool.item).name}`; return null; }
     for (let i = 0; i < targets.length; i++) {
       const index = ((m.opIndex ?? 0) + i) % targets.length;
-      if (this.tryable(m, targets[index])) return { kind: 'operate', at: targets[index], index, what: 'its target', going: 'Going to its next target' };
+      if (!this.tryable(m, targets[index])) continue;
+      // Wrapping round to an earlier target begins a new lap (a round).
+      const starts = m.opLast === undefined || index <= m.opLast;
+      if (starts && !m.mayStart) return null;
+      return { kind: 'operate', at: targets[index], index, what: 'its target', going: 'Going to its next target', starts };
     }
     return null;
   },
   act_operate(m, t) {
     if (t.waitUntil !== undefined) return this.game.tick >= t.waitUntil;
-    m.opIndex = (t.index + 1) % Math.max(1, m.config.targets.length);
+    m.opIndex = (t.index + 1) % Math.max(1, m.config.targets.length); m.opLast = t.index;
     m.status = this.operate(m, t.at);
     this.gesture(m);
     this.game.teamProgress?.discover(m.team, 'operatorUsed');
@@ -228,21 +243,23 @@ export const automationRoles = {
     m.herdTrend = want && m.herdTrend?.want === want ? { want, n: m.herdTrend.n + 1 } : { want, n: 1 };
     const sure = m.herdTrend.n >= RANCHER.settleThinks || m.task?.kind === 'feed';
     if (want && !sure) { m.status = 'Counting the herd'; return deposit; }
-    if (adults.length > target) {
+    if (adults.length > target && m.mayStart) {
       const oldest = adults.filter((c) => this.tryable(m, cellOf(c))).sort((a, b) => a.born - b.born || a.id - b.id)[0];
-      if (oldest) return { kind: 'cull', id: oldest.id, at: cellOf(oldest), what: 'a cow', going: 'Going to cull the oldest cow' };
+      if (oldest) return { kind: 'cull', id: oldest.id, at: cellOf(oldest), what: 'a cow', going: 'Going to cull the oldest cow', starts: true };
     }
-    if (adults.length + calves + Math.floor(loving / 2) < target) {
+    // Feeding a pair: the first cow starts a round, its partner finishes it.
+    const pairStart = loving % 2 === 0;
+    if (adults.length + calves + Math.floor(loving / 2) < target && (m.mayStart || !pairStart)) {
       const ready = adults.filter((c) => g.canFeedCow(c) && this.tryable(m, cellOf(c)));
       if (ready.length >= (loving % 2 ? 1 : 2)) {
         if (m.count((i) => i === ITEM.WHEAT)) {
           const cow = ready.sort((a, b) => near(a) - near(b))[0];
-          return { kind: 'feed', id: cow.id, at: cellOf(cow), what: 'a cow', going: 'Bringing wheat to a cow' };
+          return { kind: 'feed', id: cow.id, at: cellOf(cow), what: 'a cow', going: 'Bringing wheat to a cow', starts: pairStart };
         }
         for (const at of [m.config.supply, m.config.deposit]) {
           const c = this.container(at);
           if (c && this.tryable(m, at) && this.sourceSlots(c).some((j) => c.slots[j]?.item === ITEM.WHEAT && !c.slots[j].mods?.length))
-            return { kind: 'fetch', at, item: ITEM.WHEAT, count: RANCHER.wheatFetch, what: 'its wheat supply', going: 'Fetching wheat' };
+            return { kind: 'fetch', at, item: ITEM.WHEAT, count: RANCHER.wheatFetch, what: 'its wheat supply', going: 'Fetching wheat', starts: pairStart };
         }
         if (deposit) return deposit;
         m.status = m.config.supply ? 'Needs wheat in its supply' : 'Select a wheat supply';
@@ -287,13 +304,23 @@ export const automationRoles = {
 
   // ---- Builder ----
 
-  // The blueprint it carries: { id, bp } or null.
-  blueprintOf(m) {
-    for (const s of m.inventory.slots) {
-      const id = this.game.blueprints?.idOf(s);
-      if (id) return { id, bp: this.game.blueprints.get(id) };
+  // A workbench changed: its Builders' screens show the new job.
+  benchChanged(benchKey) {
+    for (const p of this.game.players.values()) {
+      const m = p.monkeyViewing != null && this.game.npcs.get(p.monkeyViewing);
+      if (m?.config?.role === 'builder' && m.config.bench && key(m.config.bench) === benchKey) this.view(p, m);
     }
-    return null;
+  },
+  // The workbench it targets, if it is still there and its team's.
+  benchOf(m) {
+    const c = m.config.bench && this.container(m.config.bench);
+    return c?.kind === 'blueprintBench' && (c.team == null || c.team === m.team) ? c : null;
+  },
+  // The job it builds: { id, bp, job } or why it can't (a status).
+  benchJob(m) {
+    if (!m.config.bench) return 'Select a blueprint workbench';
+    const bench = this.benchOf(m);
+    return bench ? bench.activeJob() : 'Its blueprint workbench is missing';
   },
   canClear(m, bp) { return !!bp.clear && getItemDef(m.tool?.item).tool === 'hammer'; },
   // Whether a block may be built over (air, liquids, loose plants).
@@ -305,61 +332,168 @@ export const automationRoles = {
     const id = this.game.world.getBlock(cell.x + s[0], cell.y + s[1], cell.z + s[2]);
     return isSolid(id) && !isDoor(id);
   },
-  // What the build still needs: the lowest layer with work, as
-  // { y, breaks: [cell], places: [cell] }, plus every remaining material.
-  buildPlan(m, bp, cells) {
-    const w = this.game.world, clear = this.canClear(m, bp), strength = breakingStats(m.tool).strength;
-    const needs = new Map();
-    let layer = null;
-    for (const cell of cells) {
-      const cur = w.getBlock(cell.x, cell.y, cell.z);
-      let action = null;
-      if (cell.id === BLOCK.AIR) {
-        if (!this.replaceable(cur) && clear && canBreak(cur, strength) && !getBlockDef(cur).tileEntity) action = 'break';
-      } else if (!blueprintMatches(cur, cell.id)) {
-        if (this.replaceable(cur)) action = blueprintMaterial(cell.id) === null ? null : 'place';
-        else if (clear && canBreak(cur, strength) && !getBlockDef(cur).tileEntity) action = 'break';
-      }
-      if (!action) continue;
-      if (action === 'place') { const item = blueprintMaterial(cell.id); needs.set(item, (needs.get(item) ?? 0) + 1); }
-      if (!layer || cell.y < layer.y) layer = { y: cell.y, breaks: [], places: [] };
-      if (cell.y === layer.y) layer[action === 'break' ? 'breaks' : 'places'].push(cell);
+  // ---- Build lots ----
+  // A workbench job is split into lots of BUILD_LOT x BUILD_LOT columns one
+  // block tall (world-aligned), shared by every Builder targeting the bench
+  // (server/workLots.js, one table per job). Each column of lots goes
+  // bottom-up: only its lowest lot with work its crew can do is open (the
+  // column's frontier), and the frontiers drop back to the bottom every
+  // BLUEPRINT.recheckSeconds, which is how finished lots get repaired.
+
+  // The bench's job with its columns, shared by its builders; rebuilt when
+  // the Blueprint or placement changes (confirmation doesn't count).
+  buildJob(found, benchKey) {
+    this.buildJobs ??= new Map();
+    const { x, y, z, rot, mirror, repeat } = found.job, sig = JSON.stringify([found.id, x, y, z, rot, mirror, repeat ?? null]);
+    let j = this.buildJobs.get(benchKey);
+    if (j?.sig === sig) return j;
+    const plan = jobPlan(found.bp, found.job), b = plan.box, columns = [];
+    for (let lx = Math.floor(b.x0 / BUILD_LOT); lx <= Math.floor(b.x1 / BUILD_LOT); lx++)
+      for (let lz = Math.floor(b.z0 / BUILD_LOT); lz <= Math.floor(b.z1 / BUILD_LOT); lz++)
+        columns.push({ lx, lz, x0: Math.max(lx * BUILD_LOT, b.x0), x1: Math.min(lx * BUILD_LOT + BUILD_LOT - 1, b.x1),
+          z0: Math.max(lz * BUILD_LOT, b.z0), z1: Math.min(lz * BUILD_LOT + BUILD_LOT - 1, b.z1), y: b.y0 });
+    this.jobSerial = (this.jobSerial ?? 0) + 1;
+    j = { sig, scope: `build:${benchKey}:${this.jobSerial}`, bp: found.bp, plan, columns, rescanAt: this.game.tick + RECHECK_TICKS };
+    this.buildJobs.set(benchKey, j);
+    return j;
+  },
+  lotKey(col, y) { return `${col.lx}:${col.lz}:${y}`; },
+  // The work a cell of the job needs now: null, { kind: 'break', cur } or
+  // { kind: 'place', item } (a door's upper half comes with its lower half).
+  cellWork(want, cur, clear) {
+    if (want === BLOCK.AIR) return !this.replaceable(cur) && !getBlockDef(cur).tileEntity ? { kind: 'break', cur } : null;
+    if (blueprintMatches(cur, want)) return null;
+    if (this.replaceable(cur)) { const item = blueprintMaterial(want); return item === null ? null : { kind: 'place', item }; }
+    return clear && !getBlockDef(cur).tileEntity ? { kind: 'break', cur } : null;
+  },
+  // Every cell of the job in lot (col, y): fn(cell, work) for those with work.
+  eachLotCell(j, col, y, fn) {
+    const w = this.game.world, clear = !!j.bp.clear;
+    for (let x = col.x0; x <= col.x1; x++) for (let z = col.z0; z <= col.z1; z++) {
+      const want = j.plan.want(x, y, z);
+      if (want === null) continue;
+      const work = this.cellWork(want, w.getBlock(x, y, z), clear);
+      if (work && fn({ x, y, z, id: want }, work) === false) return;
     }
-    return { layer, needs };
+  },
+  // The builders on this bench's job and what they can do between them
+  // (the strongest hammer, if it clears; every material carried or in their
+  // supply chests). Once per tick per job.
+  buildCrew(j, benchKey, team) {
+    const tick = this.game.tick;
+    if (j.crewTick === tick) return j.crew;
+    let hammer = -1;
+    const materials = new Set();
+    for (const o of this.game.npcs.values()) {
+      if (o.dead || o.baby || o.team !== team || o.config?.role !== 'builder' || !o.config.bench || key(o.config.bench) !== benchKey) continue;
+      if (this.canClear(o, j.bp)) hammer = Math.max(hammer, breakingStats(o.tool).strength);
+      for (const s of o.inventory.slots) if (s && !s.mods?.length) materials.add(s.item);
+      const supply = o.config.supply && this.container(o.config.supply);
+      for (const s of supply?.slots ?? []) if (s && !s.mods?.length) materials.add(s.item);
+    }
+    j.crew = { hammer, materials }; j.crewTick = tick;
+    return j.crew;
+  },
+  // The lowest lot of a column with work its crew can do, or null. Lots it
+  // passes that still have work no one can do (missing materials, no
+  // hammer, no support yet) leave a note in col.unmet: an item id, or
+  // 'clear' for blocks in the way; they come back at the next recheck.
+  frontier(j, col, crew) {
+    const top = j.plan.box.y1;
+    while (col.y <= top) {
+      let holds = false;
+      this.eachLotCell(j, col, col.y, (cell, work) => {
+        holds = work.kind === 'break' ? crew.hammer >= 0 && canBreak(work.cur, crew.hammer)
+          : crew.materials.has(work.item) && this.supported(cell);
+        if (!holds) col.unmet ??= work.kind === 'break' ? 'clear' : crew.materials.has(work.item) ? 'support' : work.item;
+        return !holds;
+      });
+      if (holds) return col.y;
+      col.y++;
+    }
+    return null;
+  },
+  // A build claim counts while its monkey still builds this bench's job with
+  // the same tool (death, a role, team, bench or tool change end it).
+  liveBuildClaim(benchKey, team, id, c) {
+    const o = this.game.npcs.get(id);
+    return !!o && !o.dead && o.team === team && o.config?.role === 'builder' && !!o.config.bench && key(o.config.bench) === benchKey
+      && breakingStats(o.tool).strength === c.strength;
   },
   builderWork(m) {
-    const found = this.blueprintOf(m), place = m.config.build, g = this.game;
-    if (!found) { m.status = 'Give it a Blueprint'; m.buildNeeds = null; return null; }
-    if (!place) { m.status = 'Place the blueprint'; return null; }
-    if (!place.confirmed) { m.status = 'Confirm the placement'; return null; }
+    const found = this.benchJob(m), g = this.game, tick = g.tick;
+    if (typeof found === 'string') { m.status = found; m.buildNeeds = null; this.releaseClaim(m); return null; }
     if (!m.config.supply) { m.status = 'Select a supply chest'; return null; }
-    const sig = JSON.stringify([found.id, place]);
-    if (m.build?.sig !== sig) m.build = { sig, cells: placementCells(found.bp, place) };
-    const { layer, needs } = this.buildPlan(m, found.bp, m.build.cells);
+    const benchKey = key(m.config.bench), j = this.buildJob(found, benchKey), crew = this.buildCrew(j, benchKey, m.team);
+    if (tick >= j.rescanAt) { for (const col of j.columns) { col.y = j.plan.box.y0; col.unmet = null; } j.rescanAt = tick + RECHECK_TICKS; }
+    const strength = breakingStats(m.tool).strength, clears = this.canClear(m, j.bp) && m.mayStart;
+    const supply = this.container(m.config.supply);
+    const inSupply = new Set(m.mayStart ? (supply?.slots ?? []).filter((s) => s && !s.mods?.length).map((s) => s.item) : []);
+    const carries = (item) => m.count((i) => i === item) > 0;
+    const { reserved, claimed } = this.lots.others(j.scope, m, (id, c) => this.liveBuildClaim(benchKey, m.team, id, c));
+    let best = null, anyWork = false, lacking = null, needsHammer = false;
+    for (const col of j.columns) {
+      const y = this.frontier(j, col, crew);
+      if (col.unmet != null) {
+        anyWork = true;
+        if (col.unmet === 'clear') needsHammer = true; else if (col.unmet !== 'support') lacking ??= col.unmet;
+      }
+      if (y === null) continue;
+      anyWork = true;
+      const mine = [];
+      this.eachLotCell(j, col, y, (cell, work) => {
+        if (reserved.has(key(cell))) return;
+        if (work.kind === 'break') {
+          if (!clears || !canBreak(work.cur, strength)) { needsHammer ||= !this.canClear(m, j.bp); return; }
+          if (g.entityIn(cell.x, cell.y, cell.z) || !this.tryable(m, cell)) return;
+          mine.push({ ...cell, kind: 'break' });
+        } else {
+          if (!carries(work.item) && !inSupply.has(work.item)) { lacking ??= work.item; return; }
+          if (!this.supported(cell) || g.entityIn(cell.x, cell.y, cell.z) || !this.tryable(m, cell)) return;
+          mine.push({ ...cell, kind: 'place', item: work.item });
+        }
+      });
+      if (!mine.length) continue;
+      const k = this.lotKey(col, y);
+      const score = lotScore(m.state, mine[0], y - j.plan.box.y0, claimed, { last: k === m.lastBuildLot });
+      if (!best || score < best.score) best = { k, mine, score };
+    }
+    // The materials its lot needs stay with it; anything else (what it
+    // broke, leftovers) goes back to the supply chest.
+    const needs = new Map();
+    for (const c of best?.mine ?? []) if (c.kind === 'place') needs.set(c.item, (needs.get(c.item) ?? 0) + 1);
     m.buildNeeds = new Set(needs.keys());
-    // What it broke goes back to the supply chest.
     const junk = this.deliverable(m);
-    if (junk.length && (!this.room(m) || !layer)) {
+    if (junk.length && (!this.room(m) || !best)) {
       const d = this.depositTask(m, m.config.supply, 'its supply');
       if (d) return d;
     }
-    if (!layer) { m.status = 'Built; watching for damage'; m.idleUntil = g.tick + RECHECK_TICKS; return null; }
+    if (!best) {
+      this.releaseClaim(m);
+      m.status = !anyWork ? 'Built; watching for damage' : lacking !== null ? `Waiting for materials: ${getItemDef(lacking).name}`
+        : needsHammer ? (j.bp.clear ? 'Leaving the clearing to a Builder with a hammer' : 'Blocked: something is in the way')
+          : 'Waiting for room to build';
+      m.idleUntil = tick + (anyWork ? C.idleRecheckTicks : RECHECK_TICKS);
+      return null;
+    }
+    // Claim the lot: only the cells it can do itself.
+    const { k, mine } = best;
+    this.lots.claim(m, j.scope, k, { strength, cells: new Set(mine.map(key)), at: mine[0] });
+    m.lastBuildLot = k;
     const near = (c) => Math.hypot(c.x + 0.5 - m.state.x, c.y - m.state.y, c.z + 0.5 - m.state.z);
-    const free = (c) => this.tryable(m, c) && !g.entityIn(c.x, c.y, c.z);
-    const breakCell = layer.breaks.filter(free).sort((a, b) => near(a) - near(b))[0];
-    if (breakCell) return { kind: 'break', at: breakCell, cells: [breakCell], what: 'a block in the way', going: 'Clearing the site',
+    // Clearing and supply trips start rounds; placing what it carries
+    // finishes one (switched off, it still places everything it fetched).
+    const breaks = mine.filter((c) => c.kind === 'break').sort((a, b) => near(a) - near(b));
+    if (breaks.length) return { kind: 'break', at: breaks[0], cells: breaks.filter((c) => Math.hypot(c.x - breaks[0].x, c.y - breaks[0].y, c.z - breaks[0].z) <= 2).slice(0, 8).reverse(),
+      lot: k, what: 'a block in the way', going: 'Clearing the site', starts: true,
       check: (c, id) => !this.replaceable(id) && !blueprintMatches(id, c.id ?? BLOCK.AIR) };
-    const placeable = layer.places.filter((c) => free(c) && this.supported(c));
-    const ready = placeable.filter((c) => m.count((i) => i === blueprintMaterial(c.id)) > 0).sort((a, b) => near(a) - near(b))[0];
-    if (ready) return { kind: 'build', at: ready, cell: ready, what: 'the build', going: 'Building' };
-    // Fetch this layer's materials (and whatever else of the build fits).
-    const supply = this.container(m.config.supply);
-    const want = new Map(layer.places.map((c) => [blueprintMaterial(c.id), 0]));
-    if (supply && this.tryable(m, m.config.supply) && this.room(m)
-      && supply.slots.some((s) => s && !s.mods?.length && (want.has(s.item) || needs.has(s.item))))
-      return { kind: 'fetchMaterials', at: m.config.supply, needs, what: 'its supply chest', going: 'Fetching materials' };
-    const name = getItemDef([...want.keys()].find((item) => !m.count((i) => i === item)) ?? [...want.keys()][0]).name;
-    m.status = !supply ? 'Its supply chest is missing' : placeable.length ? `Waiting for materials: ${name}` : 'Waiting for room to build';
+    const ready = mine.filter((c) => c.kind === 'place' && carries(c.item)).sort((a, b) => near(a) - near(b))[0];
+    if (ready) return { kind: 'build', at: ready, cell: ready, lot: k, what: 'the build', going: 'Building' };
+    // Fetch only what this lot needs (and that the chest has).
+    if (supply && m.mayStart && this.tryable(m, m.config.supply) && this.room(m))
+      return { kind: 'fetchMaterials', at: m.config.supply, needs, lot: k, what: 'its supply chest', going: 'Fetching materials', starts: true };
+    this.releaseClaim(m);
+    m.status = !supply ? 'Its supply chest is missing' : 'Waiting for room to carry materials';
     return null;
   },
   act_fetchMaterials(m, t) {
@@ -393,10 +527,12 @@ export const automationRoles = {
     return true;
   },
   // The data the monkey screen needs for ghost blocks and the placement panel.
+  // (The bench's Blueprint and job, or why there is none.)
   builderView(m) {
-    const found = this.blueprintOf(m);
-    if (!found) return null;
+    const bench = this.benchOf(m), found = bench?.blueprint();
+    if (!found) return { problem: this.benchJob(m) };
     const { bp } = found;
-    return { id: found.id, name: bp.name, tip: bp.tip, size: bp.size, clear: bp.clear, blocks: bp.blocks, canClear: this.canClear(m, bp) };
+    return { id: found.id, name: bp.name, tip: bp.tip, size: bp.size, clear: bp.clear, blocks: bp.blocks, canClear: this.canClear(m, bp),
+      job: bench.job, problem: typeof bench.activeJob() === 'string' ? bench.activeJob() : null };
   },
 };

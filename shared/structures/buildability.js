@@ -59,9 +59,17 @@ export function buildability(world, terrain, config = STRUCTURE_GEN, reserved = 
     const n = cells.get(cellKey(queue[i].x + dx, queue[i].z + dz));
     if (n && !n.edge) { n.edge = queue[i].edge + 1; queue.push(n); }
   }
-  // A flat grid over the terrain's square for fast lookups (map.at(x, z)).
-  const { x0, z0, width } = terrain, grid = new Array(width * width).fill(undefined);
-  for (const c of cells.values()) grid[c.x - x0 + width * (c.z - z0)] = c;
-  const at = (x, z) => x < x0 || z < z0 || x >= x0 + width || z >= z0 + width ? undefined : grid[x - x0 + width * (z - z0)];
-  return { x0, z0, width, cells, boxes, reserved, at };
+  const map = { x0: terrain.x0, z0: terrain.z0, width: terrain.width, cells, boxes, reserved };
+  // A dense copy of `cells` for fast lookups (cellAt); hidden so the plan's
+  // data stays the same.
+  const grid = new Array(terrain.width * terrain.width).fill(undefined);
+  for (const c of cells.values()) grid[c.x - terrain.x0 + terrain.width * (c.z - terrain.z0)] = c;
+  Object.defineProperty(map, 'grid', { value: grid, enumerable: false });
+  return map;
+}
+// map.cells.get(cellKey(x, z)), faster.
+export function cellAt(map, x, z) {
+  if (!map.grid) return map.cells.get(cellKey(x, z));
+  const dx = x - map.x0, dz = z - map.z0;
+  return dx >= 0 && dz >= 0 && dx < map.width && dz < map.width ? map.grid[dx + map.width * dz] : undefined;
 }
