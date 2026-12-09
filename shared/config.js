@@ -19,6 +19,7 @@ export const CHUNK_SIZE = 16;
 // Small world (their near edge is up to ~195 blocks away).
 export const VIEW_DISTANCE = 200;
 export const VIEW_DISTANCE_MIN = 96;
+export const FAR_TERRAIN = { distance: 2048, fadeTickMs: 25, fadeTicks: 10 };
 // Graphics presets (public/js/graphicsSettings.js): detailed view distance,
 // far-terrain LOD distance (0 = none) and the most render pixels per CSS pixel.
 // Auto starts at autoStart, waits settleSeconds after the nearby chunks are
@@ -692,10 +693,9 @@ export const LIGHTING = {
   skyFilter: { water: 0.18, giantLeaves: 0.75 },
   blockStrength: 1.25, blockTint: [1, 0.72, 0.4], aoStrength: 0.18,
   // Finished chunk meshes installed per frame (and no more than buildBudgetMs
-  // of work), light and mesh jobs in flight per worker.
-  buildsPerFrame: 8, buildBudgetMs: 4, unloadMargin: 32, workerBatch: 4, meshWorkerBatch: 2,
-  // Lighting workers and mesh workers (at most this many of each, and no more
-  // than the cores the page can spare).
+  // of work) and combined lighting/mesh jobs in flight per worker.
+  buildsPerFrame: 12, buildBudgetMs: 4, unloadMargin: 32, meshWorkerBatch: 5,
+  // Workers leave two logical cores for the browser and renderer.
   workers: 4,
   entitySmoothSeconds: 0.16, entityUpShade: 1, entityDownShade: 0.75,
   entityPlayerSample: 0.9, entityCrouchSampleScale: 0.85, entityTallThreshold: 2, entityHeadFraction: 0.8,

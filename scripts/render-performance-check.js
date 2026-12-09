@@ -20,6 +20,7 @@ try {
     const {chunkKey}=await import('/shared/world.js');
     const {BLOCK}=await import('/shared/blocks.js');
     const {LIGHTING}=await import('/shared/config.js');
+    const {VoxelLighting}=await import('/shared/lighting.js');
     const {chunks,world,camera}=window.look;
     const check=(test,message)=>{if(!test)throw Error(message);};
     const updateTimes=[];
@@ -29,7 +30,7 @@ try {
         const t=performance.now();chunks.update(camera.position.x,camera.position.z,camera);updateTimes.push(performance.now()-t);
         if(chunks.error)throw chunks.error;
         check(chunks.meshing.pending.size<=chunks.meshing.capacity,'Unbounded worker queue');
-        if(chunks.buildCursor>=chunks.queue.length&&!chunks.meshing.pending.size&&!chunks.dirty.size&&!chunks.lighting.edits)return;
+        if(chunks.idle)return;
         check(performance.now()-start<60000,'Mesh queue did not settle');
         await new Promise(requestAnimationFrame);
       }
@@ -37,7 +38,10 @@ try {
     let compared=0;
     function compare(key) {
       const entry=chunks.meshes.get(key);check(entry,`Missing mesh ${key}`);
+      const reference=new VoxelLighting(world);
+      world.meshLight=(cx,cy,cz)=>reference.load(cx,cy,cz);
       const expected=meshChunk(world,entry.chunk);
+      delete world.meshLight;
       for(const [name,geometry]of Object.entries(expected)) {
         const actual=entry[name]?.geometry;
         check(!!actual===!!geometry,`${name} presence differs`);

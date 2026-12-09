@@ -8,12 +8,14 @@ import { tileCanvas } from './blockTiles.js';
 // Only chunks that exist are considered; the world stores no empty ones.
 
 import * as THREE from 'three';
-import { LightingClient, litMaterial } from './voxelLighting.js';
+import { litMaterial } from './voxelLighting.js';
 import { CHUNK_SIZE, LIGHTING as C, GLASS_SETTINGS } from '/shared/config.js';
 import { chunkKey } from '/shared/world.js';
 import { MeshWorkerClient, restoreGeometries } from './meshWorkerClient.js';
 import { LodRenderer } from './lodRenderer.js';
 import { getBlockDef, BLOCK } from '/shared/blocks.js';
+import { TerrainPriority } from './terrainPriority.js';
+import { TerrainFade } from './terrainFade.js';
 
 // Blocks that hide whatever touches them and are drawn as plain cubes: a chunk
 // made only of these, whose neighbours' touching layers are too, has nothing
@@ -107,6 +109,7 @@ export class ChunkRenderer {
     this.queue = [];
     this.queueFrom = null;
     this.viewDirection=new THREE.Vector3();
+    this.priority=new TerrainPriority();
 
     this.daylight={value:C.daySky,tint:{value:new THREE.Color(0xffedc9)}};
     this.windTime={value:0};
@@ -131,13 +134,17 @@ export class ChunkRenderer {
     this.glassMaterial = litMaterial(new THREE.MeshBasicMaterial({ vertexColors: true,
       transparent: true, opacity: GLASS_SETTINGS.opacity, depthWrite: false }),this.daylight);
     const plants=plantMaterial(this.daylight,this.windTime,renderer);this.plantMaterial=plants.material;this.plantReady=plants.ready;
-    this.lighting=new LightingClient(world,this.dirty);
-    this.meshing=new MeshWorkerClient(world);
+    this.fade=new TerrainFade(world);
+    this.materials=[this.opaqueMaterial,this.texturedMaterial,this.glowMaterial,this.transparentMaterial,
+      this.frostedMaterial,this.lavaMaterial,this.glassMaterial,this.plantMaterial];
+    for(const material of this.materials)this.fade.patch(material,false);
+    this.meshing=new MeshWorkerClient(world,this.dirty);
     this.lastRemeshMs=0;this.buildCount=0;this.detailedColumns=new Set();
+    this.changedColumns=new Set();
     this.buried=new Map();
     // Far terrain past the view distance (off until setLodDistance).
-    this.lod=new LodRenderer(scene,world,this.daylight);this.lodDistance=0;
-    world.onBlockChanged = (x,y,z,id,oldId) => {this.markBlockDirty(x,y,z);this.lighting.edit(x,y,z,id,oldId);this.lod.blockChanged(x,y,z);};
+    this.lod=new LodRenderer(scene,world,this.daylight,this.fade);this.lodDistance=0;
+    world.onBlockChanged = (x,y,z,id,oldId) => {this.markBlockDirty(x,y,z);this.meshing.edit(x,y,z,id,oldId);this.lod.blockChanged(x,y,z);};
   }
 
   setViewDistance(distance) {
@@ -150,6 +157,7 @@ export class ChunkRenderer {
   setLodDistance(distance) {
     this.lodDistance = distance;
     this.lod.setDistances(this.viewDistance, distance);
+    this.fade.uniforms.terrainFadeEnabled.value = this.lod.enabled;
   }
 
   // A block change can expose faces in neighbouring chunks when it sits on a border.
@@ -166,6 +174,7 @@ export class ChunkRenderer {
     if (lz === CHUNK_SIZE - 1) zs.push(cz + 1);
     for (const ax of xs) for (const ay of ys) for (const az of zs) {
       const key=chunkKey(ax,ay,az);this.dirty.add(key);this.meshing.invalidate(key);
+      this.changedColumns.add(ax+','+az);
     }
     // Any edit can unbury the chunk and its six neighbours.
     for (const [dx,dy,dz] of [[0,0,0],[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]]) {
@@ -180,9 +189,10 @@ export class ChunkRenderer {
   // replaced. Its neighbours' light and meshes may have depended on it.
   columnArrived(cx, cz, chunks) {
     this.world.renderTimings?.columns.set(cx + ',' + cz, performance.now());
-    this.lighting.setColumn(cx, cz, chunks);
-    this.forColumns(cx, cz, COLUMN_REACH, (key) => {
+    this.meshing.setColumn(cx, cz, chunks);
+    this.forColumns(cx, cz, COLUMN_REACH, (key,x,z) => {
       this.buried.delete(key);
+      this.changedColumns.add(x+','+z);
       if (this.meshes.has(key)) { this.dirty.add(key); this.meshing.invalidate(key); }
     });
     this.queueStale = true;
@@ -190,8 +200,9 @@ export class ChunkRenderer {
 
   columnDropped(cx, cz) {
     this.world.renderTimings?.columns.delete(cx + ',' + cz);
-    this.lighting.dropColumn(cx, cz);
+    this.meshing.dropColumn(cx, cz);
     this.forColumns(cx, cz, 0, (key) => { this.unload(key); this.dirty.delete(key); });
+    this.changedColumns.add(cx+','+cz);
     this.forColumns(cx, cz, COLUMN_REACH, (key) => this.buried.delete(key));
     this.queueStale = true;
   }
@@ -199,7 +210,7 @@ export class ChunkRenderer {
   forColumns(cx, cz, reach, fn) {
     const w = this.world;
     for (let cy = Math.floor(w.minY / CHUNK_SIZE) - 1; cy <= Math.floor((w.sizeY - 1) / CHUNK_SIZE) + 1; cy++)
-      for (let dz = -reach; dz <= reach; dz++) for (let dx = -reach; dx <= reach; dx++) fn(chunkKey(cx + dx, cy, cz + dz));
+      for (let dz = -reach; dz <= reach; dz++) for (let dx = -reach; dx <= reach; dx++) fn(chunkKey(cx + dx, cy, cz + dz),cx+dx,cz+dz);
   }
 
   // A mesh samples its neighbours' light, which depends on blocks up to two
@@ -236,21 +247,13 @@ export class ChunkRenderer {
     if(camera)this.finishFrame(camera);
   }
 
-  // After this frame's builds and unloads: hand columns between far terrain
-  // and detail, then decide which meshes draw.
+  // Handoff is per chunk. Keep a column counter for measurement and loading.
   finishFrame(camera) {
     this.handoff();
-    const lod=this.lod.enabled;
+    this.fade.update(performance.now());
     camera.getWorldDirection(this.viewDirection);
     for(const entry of this.meshes.values()) {
-      // With far terrain on, a column draws in detail only once complete.
-      const shown=!lod||this.detailedColumns.has(entry.column);
-      if (shown && entry.installedAt !== undefined) {
-        this.world.renderTimings?.record('handoff', performance.now() - entry.installedAt);
-        entry.installedAt = undefined;
-      }
       for(const mesh of entry.draws) {
-        if(!shown){mesh.visible=false;continue;}
         // Linear fog is completely opaque at its far distance. Skip whole
         // meshes beyond it, including caves far below the camera in tall worlds.
         const sphere=mesh.geometry.boundingSphere;
@@ -267,26 +270,29 @@ export class ChunkRenderer {
   // Columns whose every drawable chunk (not buried) has a mesh. Recomputed
   // only when meshes or chunks come or go.
   handoff() {
-    const signature=`${this.buildCount},${this.meshes.size},${this.world.chunks.size},${this.lod.enabled}`;
-    if(signature===this.handoffSignature)return;
-    this.handoffSignature=signature;
-    const complete=new Map();
-    for(const chunk of this.world.chunks.values()) {
-      if(this.isBuried(chunk))continue;
-      const column=chunk.cx+','+chunk.cz,has=this.meshes.has(chunkKey(chunk.cx,chunk.cy,chunk.cz));
-      complete.set(column,(complete.get(column)??true)&&has);
+    const w=this.world;
+    for(const column of this.changedColumns) {
+      const [cx,cz]=column.split(',').map(Number);
+      let any=false,complete=true;
+      for(let cy=Math.floor(w.minY/CHUNK_SIZE);cy<Math.ceil(w.sizeY/CHUNK_SIZE);cy++) {
+        const key=chunkKey(cx,cy,cz),chunk=w.chunks.get(key);
+        if(!chunk||this.isBuried(chunk))continue;
+        any=true;
+        if(!this.meshes.has(key)){complete=false;break;}
+      }
+      if(any&&complete)this.detailedColumns.add(column);
+      else this.detailedColumns.delete(column);
     }
-    this.detailedColumns=new Set();
-    for(const [column,done] of complete)if(done)this.detailedColumns.add(column);
-    this.lod.setDetailed(this.detailedColumns);
+    this.changedColumns.clear();
   }
 
   updateMeshes(x, z, camera) {
     this.windTime.value=performance.now()/1000;
     this.lavaTexture.offset.set(this.windTime.value*0.015,this.windTime.value*0.01);
-    const key = `${Math.floor(x / CHUNK_SIZE)},${Math.floor(z / CHUNK_SIZE)}`;
+    const y = camera?.position.y ?? 0;
+    const key = this.priority.update(x,z,camera) + ',' + Math.floor(y / CHUNK_SIZE);
     // Columns arriving refresh the queue, at most a few times a second.
-    if (this.queueStale && performance.now() - (this.queueBuiltAt ?? 0) > 200) this.queueFrom = null;
+    if (this.queueStale && performance.now() - (this.queueBuiltAt ?? 0) > 60) this.queueFrom = null;
     if (key !== this.queueFrom) {
       this.queueStale = false; this.queueBuiltAt = performance.now();
       this.queueFrom = key;
@@ -295,7 +301,8 @@ export class ChunkRenderer {
         const d = this.distanceTo(chunk, x, z);
         // Buried chunks need neither light nor a mesh.
         if (d <= this.viewDistance && this.columnsReady(chunk) && !this.isBuried(chunk)) {
-          this.queue.push({ chunk, d });
+          const priority=this.priority.score((chunk.cx+0.5)*CHUNK_SIZE,(chunk.cz+0.5)*CHUNK_SIZE);
+          this.queue.push({ chunk, priority:priority+Math.min(14,0.25*Math.abs((chunk.cy+0.5)*CHUNK_SIZE-y)) });
           const timings = this.world.renderTimings, column = chunk.cx + ',' + chunk.cz;
           const arrival = timings?.columns.get(column);
           if (arrival !== undefined) {
@@ -304,18 +311,20 @@ export class ChunkRenderer {
           }
         }
       }
-      this.queue.sort((a, b) => a.d - b.d);
+      this.queue.sort((a, b) => a.priority - b.priority);
       this.buildCursor = 0;
-      this.lighting.setQueue(this.queue.map(entry=>entry.chunk));
       for (const [meshKey, entry] of this.meshes) {
         if (this.distanceTo(entry.chunk, x, z) > this.viewDistance + UNLOAD_MARGIN) this.unload(meshKey);
       }
       // Light data well past the meshed range is dropped too (relit on return).
-      const keep=this.viewDistance+UNLOAD_MARGIN+LIGHT_KEEP_MARGIN;
-      this.lighting.unloadFar((cx,cz)=>Math.hypot((cx+0.5)*CHUNK_SIZE-x,(cz+0.5)*CHUNK_SIZE-z)>keep);
+      const trimFrom=`${Math.floor(x/32)},${Math.floor(z/32)},${this.viewDistance}`;
+      if(this.trimFrom!==trimFrom) {
+        this.trimFrom=trimFrom;
+        this.meshing.trim(x,z,this.viewDistance+UNLOAD_MARGIN+LIGHT_KEEP_MARGIN);
+      }
     }
 
-    if(this.lighting.edits || this.error)return;
+    if(this.meshing.edits || this.error)return;
     let budget = BUILDS_PER_FRAME;
     const deadline = performance.now() + C.buildBudgetMs;
     for(const [key,job] of this.meshing.pending) {
@@ -334,18 +343,13 @@ export class ChunkRenderer {
       if(!chunk||this.distanceTo(chunk,x,z)>this.viewDistance+UNLOAD_MARGIN){this.dirty.delete(k);continue;}
       if(!this.columnsReady(chunk))continue;
       if(this.isBuried(chunk)){this.dirty.delete(k);this.unload(k);continue;}
-      // Not in the queue (it was buried until this edit): light it now.
-      if(!this.lighting.ready.has(k))this.lighting.requestCell(chunk.cx*CHUNK_SIZE,chunk.cy*CHUNK_SIZE,chunk.cz*CHUNK_SIZE);
-      if(this.lighting.ready.has(k)&&this.meshing.request(k,chunk))this.dirty.delete(k);
+      if(this.meshing.request(k,chunk))this.dirty.delete(k);
       if(this.meshing.full()||performance.now()>=deadline)return;
     }
     while (this.buildCursor < this.queue.length && !this.meshing.full()) {
       const { chunk } = this.queue[this.buildCursor];
       const k = chunkKey(chunk.cx, chunk.cy, chunk.cz);
       if (this.meshes.has(k)||this.meshing.pending.has(k)) { this.buildCursor++; continue; }
-      // Waiting for its light. Ask again: a column arriving nearby may have
-      // discarded the light (or its answer) since the queue first asked.
-      if (!this.lighting.ready.has(k)) { this.lighting.requestCell(chunk.cx * CHUNK_SIZE, chunk.cy * CHUNK_SIZE, chunk.cz * CHUNK_SIZE); break; }
       this.buildCursor++;
       this.meshing.request(k,chunk);
       if (performance.now() >= deadline) break;
@@ -354,10 +358,10 @@ export class ChunkRenderer {
 
   build(key, chunk, geo) {
     const started=performance.now();
-    this.unload(key);
+    this.unload(key,true);
     this.dirty.delete(key);
     const entry = {
-      chunk, column: chunk.cx + ',' + chunk.cz, installedAt: this.world.renderTimings ? started : undefined,
+      chunk, column: chunk.cx + ',' + chunk.cz,
       plants:geo.plants&&new THREE.Mesh(geo.plants,this.plantMaterial),
       opaque: geo.opaque && new THREE.Mesh(geo.opaque, this.opaqueMaterial),
       textured: geo.textured && new THREE.Mesh(geo.textured, this.texturedMaterial),
@@ -384,13 +388,14 @@ export class ChunkRenderer {
     if (entry.frosted) { entry.frosted.renderOrder = 1; this.scene.add(entry.frosted); }
     if(entry.lava){entry.lava.renderOrder=2;this.scene.add(entry.lava);}
     if (entry.glass) { entry.glass.renderOrder = 1; this.scene.add(entry.glass); }
-    // Hidden until finishFrame decides (its column may not be complete yet).
-    for (const mesh of entry.draws) mesh.visible = false;
     this.meshes.set(key, entry);
+    this.fade.set(chunk,true);
+    this.changedColumns.add(entry.column);
     this.lastRemeshMs=performance.now()-started;this.buildCount++;
+    this.world.renderTimings?.record('handoff',this.lastRemeshMs);
   }
 
-  unload(key) {
+  unload(key, replacing=false) {
     const entry = this.meshes.get(key);
     if (!entry) return;
     for (const mesh of entry.draws) {
@@ -398,6 +403,10 @@ export class ChunkRenderer {
       mesh.geometry.dispose();
     }
     this.meshes.delete(key);
+    if(!replacing) {
+      this.fade.set(entry.chunk,false);
+      this.changedColumns.add(entry.column);
+    }
   }
 
   // Every chunk in range is built and nothing is waiting to rebuild.
@@ -409,12 +418,13 @@ export class ChunkRenderer {
     return this.meshes.size;
   }
 
-  get error() {return this.lighting.error??this.meshing.error;}
+  get error() {return this.meshing.error;}
 
   dispose() {
     this.disposed=true;
-    this.lighting.dispose();this.meshing.dispose();this.lod.dispose();
+    this.meshing.dispose();this.lod.dispose();
     for(const key of this.meshes.keys())this.unload(key);
-    this.lavaTexture.dispose();this.lavaMaterial.dispose();
+    this.fade.dispose();this.atlas.dispose();this.lavaTexture.dispose();
+    for(const material of this.materials)material.dispose();
   }
 }

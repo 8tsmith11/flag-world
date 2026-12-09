@@ -99,7 +99,8 @@ export function createChunkMesher(THREE) {
     if (cached) return cached;
     const def=lightingBlock(x,y,z);
     if(def.lightOpaque)return lightSamples[key] = [0,0,0];
-    const data=lightingWorld.lightChunks?.get(chunkKey(Math.floor(x/CHUNK_SIZE),Math.floor(y/CHUNK_SIZE),Math.floor(z/CHUNK_SIZE)));
+    const cx=Math.floor(x/CHUNK_SIZE),cy=Math.floor(y/CHUNK_SIZE),cz=Math.floor(z/CHUNK_SIZE);
+    const data=lightingWorld.meshLight?.(cx,cy,cz)??lightingWorld.lightChunks?.get(chunkKey(cx,cy,cz));
     const i=Chunk.index(local(x),local(y),local(z));
     const value = [Math.min(C.maxLevel,Math.max(def.emission, data?.light[i]??0))/C.maxLevel,(data?.sky[i]??0)/255,(data?.void[i]??0)/255];
     lightSamples[key] = value;

@@ -34,7 +34,7 @@ if(params.has('stream')){
 const chunks=new ChunkRenderer(scene,shown,C.viewDistance,renderer),sky=new Sky(scene,{ambient,sun});
 if(stream){stream.onColumn=(cx,cz,installed)=>chunks.columnArrived(cx,cz,installed);stream.onDrop=(cx,cz)=>chunks.columnDropped(cx,cz);}
 // One frame of loading: streamed columns, then meshes.
-const step=()=>{stream?.update(camera.position.x,camera.position.z,chunks.viewDistance);chunks.update(camera.position.x,camera.position.z,camera);};
+const step=()=>{stream?.update(camera.position.x,camera.position.z,chunks.viewDistance,camera);chunks.update(camera.position.x,camera.position.z,camera);};
 const streamDone=()=>!stream||(!stream.pending.size&&(([got,need])=>got===need)(stream.progressAround(camera.position.x,camera.position.z,chunks.viewDistance)));
 const center=world.islands.find(i=>i.kind==='center');
 const terrain=world.centralTerrain;
@@ -106,7 +106,7 @@ window.look.setView=async(view,time=C.dayTime)=>{
  const started=performance.now();
  while(true){step();if(chunks.error)throw chunks.error;
  const lodDone=!lod||(!chunks.lod.inFlight&&chunks.lod.queue.every(({rk})=>chunks.lod.regions.get(rk)&&!chunks.lod.regions.get(rk).pending));
- if(lodDone&&streamDone()&&chunks.queue.length&&chunks.buildCursor>=chunks.queue.length&&!chunks.meshing.pending.size&&!chunks.dirty.size&&!chunks.lighting.edits)break;
+ if(lodDone&&streamDone()&&chunks.idle)break;
  if(performance.now()-started>C.timeoutMs)throw Error('review load timeout');await new Promise(requestAnimationFrame);}
  for(let i=0;i<12;i++)coreEffects.update(0.05,camera,false);
  coreEffects.effects?.strike?.(camera,null);
@@ -119,7 +119,7 @@ window.look.settle=async()=>{
  const started=performance.now();
  while(true){step();if(chunks.error)throw chunks.error;
   const lodDone=!chunks.lodDistance||(!chunks.lod.inFlight&&chunks.lod.queue.every(({rk})=>chunks.lod.regions.get(rk)&&!chunks.lod.regions.get(rk).pending));
-  if(lodDone&&streamDone()&&chunks.queue.length&&chunks.buildCursor>=chunks.queue.length&&!chunks.meshing.pending.size&&!chunks.dirty.size&&!chunks.lighting.edits)break;
+  if(lodDone&&streamDone()&&chunks.idle)break;
   if(performance.now()-started>C.timeoutMs)throw Error('review load timeout');await new Promise(requestAnimationFrame);}
  renderer.render(scene,camera);
 };

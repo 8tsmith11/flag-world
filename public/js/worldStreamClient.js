@@ -8,6 +8,7 @@ import { CHUNK_SIZE } from '/shared/config.js';
 import { unpack } from '/shared/pack.js';
 import { FRAME, decodeColumns, decodeLod } from '/shared/worldStream.js';
 import { C2S } from '/shared/protocol.js';
+import { TerrainPriority } from './render/terrainPriority.js';
 
 export async function inflate(bytes) {
   if (typeof DecompressionStream === 'undefined') throw new Error('This browser is too old to load the world (no DecompressionStream).');
@@ -49,13 +50,14 @@ export class WorldReceiver {
 // Columns asked for at once, how far past the view distance columns are
 // fetched (so edge chunks have their neighbours) and when they are dropped.
 // (ChunkRenderer meshes a chunk once the columns two around it are in.)
-const IN_FLIGHT = 64, PER_REQUEST = 16, FETCH_MARGIN = 3 * CHUNK_SIZE, DROP_MARGIN = 160;
+const IN_FLIGHT = 64, PER_REQUEST = 16, FETCH_MARGIN = 3 * CHUNK_SIZE, DROP_MARGIN = 96;
 
 export class ChunkStream {
   constructor(world, conn) {
     this.world = world; this.conn = conn;
     this.loaded = new Set(); this.pending = new Set();
     this.requestTimes = new Map();
+    this.priority = new TerrainPriority();
     this.onColumn = null; this.onDrop = null;
     this.radius = 0; this.from = null; this.order = [];
     // Columns ready for meshing and lighting: loaded, or known to be all air.
@@ -99,16 +101,18 @@ export class ChunkStream {
   }
 
   // Columns within `radius` of (x, z) are fetched, nearest first.
-  update(x, z, radius) {
+  update(x, z, radius, camera) {
     this.position = { x, z };
-    const from = `${Math.floor(x / CHUNK_SIZE)},${Math.floor(z / CHUNK_SIZE)},${radius}`;
+    const priority=this.priority;
+    const from = priority.update(x,z,camera) + ',' + radius;
     if (from !== this.from) {
       this.from = from; this.radius = radius;
       const reach = radius + FETCH_MARGIN;
       this.order = [...this.world.columnIndex].map((key) => {
         const [cx, cz] = key.split(',').map(Number);
-        return { key, cx, cz, d: Math.hypot((cx + 0.5) * CHUNK_SIZE - x, (cz + 0.5) * CHUNK_SIZE - z) };
-      }).filter((c) => c.d <= reach).sort((a, b) => a.d - b.d);
+        const bx=(cx+0.5)*CHUNK_SIZE,bz=(cz+0.5)*CHUNK_SIZE;
+        return { key, cx, cz, d: Math.min(Math.hypot(bx-x,bz-z),Math.hypot(bx-priority.px,bz-priority.pz)), score:priority.score(bx,bz) };
+      }).filter((c) => c.d <= reach).sort((a, b) => a.score - b.score);
       // Far columns go (meshes and light went sooner, ChunkRenderer).
       for (const key of [...this.loaded]) {
         const [cx, cz] = key.split(',').map(Number);

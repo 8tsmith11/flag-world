@@ -46,13 +46,13 @@ const SIDE_LIGHT = [0, 0.9, 0.2];
 
 function buildRegion({ rx, rz, sink }) {
   const positions = [], colors = [], lights = [], owners = [], indices = [];
-  let ownerX = 0, ownerZ = 0, skirtX = 0, skirtZ = 0;
+  let ownerX = 0, ownerZ = 0, skirt = 0;
   // A quad over cell (x, z) from block y0 to y1 (inclusive), using a face's unit corners.
   const quad = (face, x, y0, y1, z, rgb, light) => {
     const base = positions.length / 3, r = LINEAR[rgb[0]] * face.shade, g = LINEAR[rgb[1]] * face.shade, b = LINEAR[rgb[2]] * face.shade;
     for (const [ox, oy, oz] of face.corners) {
       positions.push((x + ox) * CELL, (oy ? y1 + 1 : y0) - sink, (z + oz) * CELL);
-      colors.push(r, g, b); lights.push(light[0], light[1], light[2]); owners.push(ownerX, ownerZ, skirtX, skirtZ);
+      colors.push(r, g, b); lights.push(light[0], light[1], light[2]); owners.push(ownerX, Math.floor(y0 / 16), ownerZ, skirt);
     }
     indices.push(base, base + 1, base + 2, base + 2, base + 1, base + 3);
   };
@@ -60,35 +60,39 @@ function buildRegion({ rx, rz, sink }) {
     for (let ccx = rx * regionColumns; ccx < (rx + 1) * regionColumns; ccx++) {
       const col = columns.get(ccx + ',' + ccz);
       if (!col) continue;
-      ownerX = skirtX = ccx; ownerZ = skirtZ = ccz;
+      ownerX = ccx; ownerZ = ccz;
       for (let lz = 0; lz < PER; lz++) for (let lx = 0; lx < PER; lx++) {
         const x = ccx * PER + lx, z = ccz * PER + lz;
         for (const run of col[lx + PER * lz]) {
           quad(TOP, x, run.y1, run.y1, z, run.top, TOP.light);
           quad(BOTTOM, x, run.y0, run.y0, z, run.body, BOTTOM.light);
-          for (const side of SIDES) {
+          for (const [index, side] of SIDES.entries()) {
             const nx = lx + side.dir[0], nz = lz + side.dir[1], inside = nx >= 0 && nx < PER && nz >= 0 && nz < PER;
             const next = inside ? col[nx + PER * nz] : runsAt(x + side.dir[0], z + side.dir[1]);
             const sideOf = (a, b) => {
               // The top block's side in the top colour, the rest in the body colour.
-              if (b === run.y1) { quad(side, x, b, b, z, run.top, SIDE_LIGHT); if (a < b) quad(side, x, a, b - 1, z, run.body, SIDE_LIGHT); }
-              else quad(side, x, a, b, z, run.body, SIDE_LIGHT);
+              if (b === run.y1) { quad(side, x, b, b, z, run.top, SIDE_LIGHT); b--; }
+              for (let from = a; from <= b;) {
+                const hi = Math.min(b, Math.floor(from / 16) * 16 + 15);
+                quad(side, x, from, hi, z, run.body, SIDE_LIGHT);
+                from = hi + 1;
+              }
             };
             const open = exposed(next, run.y0, run.y1);
             for (const [a, b] of open) sideOf(a, b);
             // Skirts: what the next chunk column covers, shown only while it's drawn in detail.
             if (!inside && next) {
-              skirtX = ccx + side.dir[0]; skirtZ = ccz + side.dir[1];
+              skirt = index + 1;
               let from = run.y0;
               for (const [a, b] of [...open].sort((p, q) => p[0] - q[0])) { if (a > from) sideOf(from, a - 1); from = b + 1; }
               if (from <= run.y1) sideOf(from, run.y1);
-              skirtX = ccx; skirtZ = ccz;
+              skirt = 0;
             }
           }
         }
       }
     }
-  const p = new Float32Array(positions), c = new Float32Array(colors), l = new Float32Array(lights), o = new Float32Array(owners);
+  const p = new Float32Array(positions), c = new Float32Array(colors), l = new Float32Array(lights), o = new Int16Array(owners);
   const index = positions.length / 3 > 65535 ? new Uint32Array(indices) : new Uint16Array(indices);
   return { positions: p, colors: c, lights: l, owners: o, index };
 }

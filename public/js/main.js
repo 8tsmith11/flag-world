@@ -1324,7 +1324,7 @@ function frame(now) {
 
   if (debug.enabled) chunks.world.renderTimings ??= new TerrainTimings();
   else if (chunks.world.renderTimings) chunks.world.renderTimings = null;
-  stream?.update(camera.position.x, camera.position.z, chunks.viewDistance);
+  stream?.update(camera.position.x, camera.position.z, chunks.viewDistance, camera);
   chunks.update(camera.position.x, camera.position.z, camera);
   graphics.frame(rawDt, playing && document.visibilityState === 'visible', chunks.idle);
   if(loading) {
