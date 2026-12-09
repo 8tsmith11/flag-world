@@ -158,6 +158,23 @@ export function jobPlan(bp, place, blocks = decodeCells(bp.blocks)) {
   };
 }
 
+// Seen from above: for each column (index x + sx * z) the highest block's
+// id, then for each column that block's height (y + 1; 0 for an empty
+// column), as one Uint8Array of 2 * sx * sz bytes. Clients draw it as a
+// blueprint's top-down picture (public/js/blueprintTops.js).
+export function blueprintTop(size, cells) {
+  const [sx, sy, sz] = size, n = sx * sz, out = new Uint8Array(2 * n);
+  for (let z = 0; z < sz; z++) for (let x = 0; x < sx; x++) {
+    for (let y = sy - 1; y >= 0; y--) {
+      const id = cells[cellIndex(size, x, y, z)];
+      if (id === BLOCK.AIR) continue;
+      out[x + sx * z] = id; out[n + x + sx * z] = y + 1;
+      break;
+    }
+  }
+  return out;
+}
+
 // What one copy of the blueprint takes to build: [{ item, count }].
 export function blueprintMaterials(bp) {
   const counts = new Map();

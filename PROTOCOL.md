@@ -823,6 +823,12 @@ controls. Its one slot holds a Blueprint (only Blueprints go in; shift-click
 puts one in); a different Blueprint takes the job's confirmation back. The
 slot is saved and drops when the block breaks.
 
+### `blueprintTop`
+
+Match players only, `{id}`: asks for blueprint `id`'s top-down picture
+(the client caches it by id and asks once). The server answers with
+`blueprintTop`, or nothing for an unknown id.
+
 ### `reclaim`
 
 Match-in-progress screen only. Takes over a disconnected match player; gets
@@ -1630,6 +1636,16 @@ five-slot layout when loaded.
 
 The container you had open was broken or you moved out of reach; close the
 screen. _(no fields)_
+
+### `blueprintTop`
+
+`{id, size, top}`: the answer to asking for a blueprint's top-down picture.
+`top` is base64 of `2 * sx * sz` bytes (`blueprintTop` in
+`shared/blueprints.js`): each column's highest block id (index
+`x + sx * z`), then each column's height (that block's y + 1, 0 when
+empty). Made once per id on the server (`BlueprintSystem.topView`);
+clients draw it in Blueprint tooltips and the workbench's Library and Build
+tabs (`public/js/blueprintTops.js`).
 
 ### `furnaceLit`
 

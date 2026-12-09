@@ -24,6 +24,7 @@ export const C2S = {
   MERCHANT_ACTION: 'merchantAction', // {action,offer?,count?}: trade with your team's Sky Merchant
   QUEST_ACTION: 'questAction', // {action,quest?,chapter?}: claim a reward, request a depot, mark a chapter seen, close
   MACHINE_ACTION: 'machineAction', // {action,value?}: controls of the machine screen you have open (drawbridge)
+  BLUEPRINT_TOP: 'blueprintTop', // {id}: ask for a blueprint's top-down picture
   FISHING_BAIT: 'fishingBait', // {item}: the bait your fishing rods use
   ANCIENT_ACTION: 'ancientAction', // {id,action,...}: accept a duel; a claimed Ancient's mode, points, block toggle, raid, close
   CHUNK_REQUEST: 'chunkRequest', // {columns:[cx,cz,...]}: send these chunk columns (binary COLUMNS frame)
@@ -55,6 +56,7 @@ export const S2C = {
   SWING: 'swing',
   CONTAINER: 'container',
   CONTAINER_CLOSE: 'containerClose',
+  BLUEPRINT_TOP: 'blueprintTop', // {id,size,top}: a blueprint's top-down picture
   FURNACE_LIT: 'furnaceLit',
   BOILER_LIT: 'boilerLit',
   FLUID_STATE: 'fluidState',

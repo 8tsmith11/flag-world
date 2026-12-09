@@ -79,6 +79,7 @@ import { BattleMusic } from './battleMusic.js';
 import { inDragonArena, inFireSanctum } from '/shared/fireTempleArena.js';
 import { MOB_SOUNDS } from '/shared/audio.js';
 import { BlueprintEditor } from './blueprintEditor.js';
+import { connectTops, receiveTop } from './blueprintTops.js';
 
 // Cap on ticks simulated in one frame so a long stall doesn't burst-send inputs.
 const MAX_TICKS_PER_FRAME = 5;
@@ -846,6 +847,8 @@ conn.on(S2C.CONTAINER, (msg) => {
     inventoryScreen.setContainer(msg);
   }
 });
+connectTops((msg) => conn.send(msg));
+conn.on(S2C.BLUEPRINT_TOP, receiveTop);
 conn.on(S2C.CONTAINER_CLOSE, () => {
   if (inventoryScreen.open && CONTAINERS.includes(inventoryScreen.mode)) closeInventory(false);
 });

@@ -13,6 +13,7 @@ import { ARROW_DAMAGE, CROSSBOW_ARROW_DAMAGE, TICK_RATE, GRAPPLE_RANGE, GRAPPLE_
 
 import { rodStats, ENVIRONMENT_NAMES, BAIT } from '/shared/fishing.js';
 import { itemIconURL, rendersIcon } from './render/itemIconRenderer.js';
+import { topImage } from './blueprintTops.js';
 
 let tooltip = null;
 // Your chosen fishing bait (from the server's inventory message), for rod tooltips.
@@ -47,6 +48,8 @@ function showTooltip(slot, event) {
       }
       tooltip.append(section);
     }
+    // A Blueprint shows its layout from above.
+    if (details.blueprintId) tooltip.append(topImage(details.blueprintId, 'item-tooltip-top'));
     tooltip.dataset.slot = slot.dataset.tooltipId;
     tooltip.dataset.version = slot.dataset.tooltipVersion;
   }
@@ -120,7 +123,8 @@ function tooltipDetails(stack) {
   if (stack.item === ITEM.GLIDER) effects.push('Hold right click in the air to glide', "Can't be used while carrying a flag");
   if (stack.item === ITEM.ROPE_BUNDLE) effects.push(`Hangs up to ${ROPE_LENGTH} blocks of climbable rope`);
   if (ITEM_TIPS[stack.item]) effects.push(...ITEM_TIPS[stack.item]);
-  return { name: stackName(stack, def.name), stats, effects, mods: modLines(stack) };
+  const blueprintId = stack.mods?.[0]?.id === 'blueprint' ? stack.mods[0].value : null;
+  return { name: stackName(stack, def.name), stats, effects, mods: modLines(stack), blueprintId };
 }
 
 const ICON_PARTS = {
