@@ -10,6 +10,7 @@ import { CoreEffects } from './render/coreEffects.js';
 import { World } from '/shared/world.js';
 import { scanRows, lodRuns, encodeColumns, columnIndex, FRAME } from '/shared/worldStream.js';
 import { ChunkStream } from './worldStreamClient.js';
+import { TerrainTimings, percentiles } from './render/terrainTimings.js';
 const params=new URLSearchParams(location.search);
 const {renderer,scene,camera,ambient,sun}=createScene(C.viewDistance);
 renderer.setPixelRatio(1);
@@ -139,4 +140,54 @@ window.look.fly=async(dx,dz,seconds)=>{
   camera.position.set(from.x+dx*t,from.y,from.z+dz*t);step();
   renderer.render(scene,camera);if(t>=1)break;await new Promise(requestAnimationFrame);}
 };
-await chunks.plantReady;await window.look.setView('side');window.lookReady=true;
+// Cold streamed spawn, then a fixed flight across the core, followed by a
+// stop. Full detail means every terrain column within 32 blocks is drawable.
+async function benchmark() {
+ const detail = Number(params.get('detail') ?? 96), lod = Number(params.get('lod') ?? 448);
+ chunks.setViewDistance(detail);chunks.setLodDistance(lod);setViewDistance(scene,camera,detail,1,lod);
+ shown.renderTimings = new TerrainTimings();
+ const c = world.core, startX = c.x - 96, endX = c.x + 96, z = c.z + 12;
+ const y = world.getSurfaceY(startX,z,isSolid) + 12;
+ camera.position.set(startX,y,z);camera.lookAt(endX,y-45,z);
+ const frameMs = [], updateMs = [], calls = [], triangles = [];
+ let previous;
+ function frame(now) {
+  if(previous !== undefined) frameMs.push(now-previous);
+  previous = now;
+  const started = performance.now();
+  step();
+  updateMs.push(performance.now()-started);
+  if(chunks.error)throw chunks.error;
+  sky.update(C.dayTime,camera);
+  chunks.daylight.value=LIGHTING.nightSky+(LIGHTING.daySky-LIGHTING.nightSky)*sky.daylight;
+  chunks.daylight.tint.value.copy(sky.light.color);
+  renderer.render(scene,camera);
+  calls.push(renderer.info.render.calls);triangles.push(renderer.info.render.triangles);
+ }
+ async function fullDetail() {
+  const start = performance.now();previous = undefined;
+  while (performance.now()-start < 45000) {
+   frame(await new Promise(requestAnimationFrame));
+   if(window.look.gap().near > 32) return Math.round(performance.now()-start);
+  }
+  return null;
+ }
+ const spawnMs = await fullDetail();
+ const started = performance.now(), flight = [], duration = 4000;
+ previous = undefined;
+ while (true) {
+  const now = await new Promise(requestAnimationFrame), t = Math.min(1,(now-started)/duration);
+  camera.position.x = startX + (endX-startX)*t;
+  frame(now);
+  flight.push(window.look.gap().count);
+  if(t === 1) break;
+ }
+ const stopMs = await fullDetail();
+ return {spawnMs,stopMs,flightMissingWithin64:percentiles(flight),frameMs:percentiles(frameMs),
+  updateMs:percentiles(updateMs),calls:percentiles(calls),triangles:percentiles(triangles),
+  stages:shown.renderTimings.report(),worldWidth:world.sizeX,detail,lod,cores:navigator.hardwareConcurrency};
+}
+await chunks.plantReady;
+if(params.has('benchmark')) window.look.benchmark = benchmark;
+else await window.look.setView('side');
+window.lookReady=true;

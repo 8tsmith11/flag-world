@@ -26,6 +26,7 @@ export class DebugHud {
       this.fps = Math.round((this.frames * 1000) / (now - this.lastSample));
       this.frames = 0;
       this.lastSample = now;
+      this.terrain = Object.entries(info.timings?.report() ?? {}).map(([stage, t]) => `${stage} ${t.p50}/${t.p95} ms`).join('  ');
     }
     const { x, y, z } = info.position;
     this.element.textContent = [
@@ -35,6 +36,7 @@ export class DebugHud {
       `Chunk ${Math.floor(x / CHUNK_SIZE)} ${Math.floor(y / CHUNK_SIZE)} ${Math.floor(z / CHUNK_SIZE)}`,
       `Chunks ${info.chunks}  Players ${info.players}`,
       `Draw calls ${info.calls}  Triangles ${info.triangles}`,
+      `Terrain p50/p95  ${this.terrain ?? ''}`,
       `Player #${info.id}  Seed ${info.seed}`,
       `Target ${info.target ?? '-'}`,
     ].join('\n');

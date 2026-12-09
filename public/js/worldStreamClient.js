@@ -55,6 +55,7 @@ export class ChunkStream {
   constructor(world, conn) {
     this.world = world; this.conn = conn;
     this.loaded = new Set(); this.pending = new Set();
+    this.requestTimes = new Map();
     this.onColumn = null; this.onDrop = null;
     this.radius = 0; this.from = null; this.order = [];
     // Columns ready for meshing and lighting: loaded, or known to be all air.
@@ -74,6 +75,11 @@ export class ChunkStream {
     for (const { cx, cz, chunks } of columns) {
       const key = cx + ',' + cz;
       this.pending.delete(key);
+      const requested = this.requestTimes.get(key);
+      if (requested !== undefined) {
+        this.world.renderTimings?.record('download', performance.now() - requested);
+        this.requestTimes.delete(key);
+      }
       // Asked for, then left behind before it came: drop it.
       if (!this.wanted(cx, cz, this.radius + DROP_MARGIN)) continue;
       for (let cy = Math.floor(w.minY / CHUNK_SIZE); cy <= Math.floor((w.sizeY - 1) / CHUNK_SIZE); cy++) w.dropChunk(cx, cy, cz);
@@ -117,6 +123,7 @@ export class ChunkStream {
     for (const c of this.order) {
       if (this.loaded.has(c.key) || this.pending.has(c.key)) continue;
       this.pending.add(c.key); batch.push(c.cx, c.cz);
+      if (this.world.renderTimings) this.requestTimes.set(c.key, performance.now());
       if (batch.length / 2 >= PER_REQUEST || this.pending.size >= IN_FLIGHT) {
         this.conn.send({ type: C2S.CHUNK_REQUEST, columns: batch.splice(0) });
         if (this.pending.size >= IN_FLIGHT) break;

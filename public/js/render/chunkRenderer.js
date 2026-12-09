@@ -179,6 +179,7 @@ export class ChunkRenderer {
   // Streamed worlds (worldStreamClient.js): a chunk column arrived or was
   // replaced. Its neighbours' light and meshes may have depended on it.
   columnArrived(cx, cz, chunks) {
+    this.world.renderTimings?.columns.set(cx + ',' + cz, performance.now());
     this.lighting.setColumn(cx, cz, chunks);
     this.forColumns(cx, cz, COLUMN_REACH, (key) => {
       this.buried.delete(key);
@@ -188,6 +189,7 @@ export class ChunkRenderer {
   }
 
   columnDropped(cx, cz) {
+    this.world.renderTimings?.columns.delete(cx + ',' + cz);
     this.lighting.dropColumn(cx, cz);
     this.forColumns(cx, cz, 0, (key) => { this.unload(key); this.dirty.delete(key); });
     this.forColumns(cx, cz, COLUMN_REACH, (key) => this.buried.delete(key));
@@ -243,6 +245,10 @@ export class ChunkRenderer {
     for(const entry of this.meshes.values()) {
       // With far terrain on, a column draws in detail only once complete.
       const shown=!lod||this.detailedColumns.has(entry.column);
+      if (shown && entry.installedAt !== undefined) {
+        this.world.renderTimings?.record('handoff', performance.now() - entry.installedAt);
+        entry.installedAt = undefined;
+      }
       for(const mesh of entry.draws) {
         if(!shown){mesh.visible=false;continue;}
         // Linear fog is completely opaque at its far distance. Skip whole
@@ -288,7 +294,15 @@ export class ChunkRenderer {
       for (const chunk of this.world.chunks.values()) {
         const d = this.distanceTo(chunk, x, z);
         // Buried chunks need neither light nor a mesh.
-        if (d <= this.viewDistance && this.columnsReady(chunk) && !this.isBuried(chunk)) this.queue.push({ chunk, d });
+        if (d <= this.viewDistance && this.columnsReady(chunk) && !this.isBuried(chunk)) {
+          this.queue.push({ chunk, d });
+          const timings = this.world.renderTimings, column = chunk.cx + ',' + chunk.cz;
+          const arrival = timings?.columns.get(column);
+          if (arrival !== undefined) {
+            timings.record('neighbours', performance.now() - arrival);
+            timings.columns.delete(column);
+          }
+        }
       }
       this.queue.sort((a, b) => a.d - b.d);
       this.buildCursor = 0;
@@ -343,7 +357,7 @@ export class ChunkRenderer {
     this.unload(key);
     this.dirty.delete(key);
     const entry = {
-      chunk, column: chunk.cx + ',' + chunk.cz,
+      chunk, column: chunk.cx + ',' + chunk.cz, installedAt: this.world.renderTimings ? started : undefined,
       plants:geo.plants&&new THREE.Mesh(geo.plants,this.plantMaterial),
       opaque: geo.opaque && new THREE.Mesh(geo.opaque, this.opaqueMaterial),
       textured: geo.textured && new THREE.Mesh(geo.textured, this.texturedMaterial),

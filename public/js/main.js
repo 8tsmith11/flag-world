@@ -25,6 +25,7 @@ import { Connection } from './net.js';
 import { Input, SPRINT_KEY } from './input.js';
 import { LocalPlayer } from './localPlayer.js';
 import { DebugHud } from './debug.js';
+import { TerrainTimings } from './render/terrainTimings.js';
 import { Hotbar } from './hotbar.js';
 import { LobbyScreen, MatchScreen, loadName } from './lobby.js';
 import { HealthBar, EventFeed, ProgressBar, Toast, Label } from './hud.js';
@@ -1321,6 +1322,8 @@ function frame(now) {
   questScreen.update(dt);
   depotRenderer.update(dt);
 
+  if (debug.enabled) chunks.world.renderTimings ??= new TerrainTimings();
+  else if (chunks.world.renderTimings) chunks.world.renderTimings = null;
   stream?.update(camera.position.x, camera.position.z, chunks.viewDistance);
   chunks.update(camera.position.x, camera.position.z, camera);
   graphics.frame(rawDt, playing && document.visibilityState === 'visible', chunks.idle);
@@ -1400,6 +1403,7 @@ function frame(now) {
     chunks: chunks.loadedCount,
     calls: drawCalls,
     triangles,
+    timings: chunks.world.renderTimings,
     players: entities.playerTargets().length + 1,
     id: player.id,
     seed,

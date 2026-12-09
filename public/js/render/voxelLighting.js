@@ -62,6 +62,11 @@ export class LightingClient {
   promote() {
     for(const [key,[cx,cy,cz]] of this.wanted) {
       if(!NEIGHBOURS.every(([dx,dy,dz])=>this.have.has(chunkKey(cx+dx,cy+dy,cz+dz))))continue;
+      const started = this.started?.get(key);
+      if (started !== undefined) {
+        this.world.renderTimings?.record('lighting', performance.now() - started);
+        this.started.delete(key);
+      }
       this.wanted.delete(key);this.ready.add(key);this.pending.delete(key);
     }
   }
@@ -88,6 +93,7 @@ export class LightingClient {
         const key=chunkKey(cx+dx,cy,cz+dz);this.ready.delete(key);
         // Waiting on buffers that won't come now: asked for again when needed.
         if(this.wanted.delete(key))this.pending.delete(key);
+        this.started?.delete(key);
         if(Math.abs(dx)>1||Math.abs(dz)>1)continue;
         w.lightChunks.delete(key);this.have.delete(key);this.asked.delete(key);
         const chunk=w.chunks.get(key);if(chunk){chunk.light=null;chunk.skylight=null;chunk.voidlight=null;}
@@ -116,6 +122,7 @@ export class LightingClient {
   // Wants chunk cx, cy, cz lit: asks the owners for every buffer of its
   // neighbourhood not asked for yet.
   want(key,cx,cy,cz,batches) {
+    if (this.world.renderTimings) (this.started ??= new Map()).set(key, performance.now());
     this.pending.add(key);this.wanted.set(key,[cx,cy,cz]);
     for(const [dx,dy,dz] of NEIGHBOURS) {
       const k=chunkKey(cx+dx,cy+dy,cz+dz);

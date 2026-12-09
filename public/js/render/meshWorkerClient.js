@@ -18,7 +18,10 @@ export class MeshWorkerClient {
         if(data.error){this.error=new Error(data.error);console.error('Mesh worker:',this.error);return;}
         worker.jobs--;
         const job=this.pending.get(data.key);
-        if(job&&job.worker===worker)job.result=data;
+        if(job&&job.worker===worker) {
+          if (job.started !== undefined) world.renderTimings?.record('meshing', performance.now() - job.started);
+          job.result=data;
+        }
       };
       worker.onerror=event=>{this.error=new Error(event.message);console.error('Mesh worker:',this.error);};
       return worker;
@@ -41,7 +44,7 @@ export class MeshWorkerClient {
       if(below)chunks.set(k,{cx:below.cx,cy:below.cy,cz:below.cz,blocks:below.blocks});
     }
     const worker=this.workers.reduce((a,b)=>b.jobs<a.jobs?b:a);worker.jobs++;
-    this.pending.set(key,{chunk,stale:false,result:null,worker});
+    this.pending.set(key,{chunk,stale:false,result:null,worker,started:world.renderTimings ? performance.now() : undefined});
     worker.postMessage({key,world:{sizeX:world.sizeX,sizeY:world.sizeY,sizeZ:world.sizeZ,minY:world.minY,chunks,lightChunks}});
     return true;
   }
