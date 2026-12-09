@@ -19,8 +19,8 @@ try {
     const {EntityRenderer}=await import('/js/render/entityRenderer.js');
     const {chunkKey}=await import('/shared/world.js');
     const {BLOCK}=await import('/shared/blocks.js');
-    const {LIGHTING}=await import('/shared/config.js');
     const {VoxelLighting}=await import('/shared/lighting.js');
+    const {Sky}=await import('/js/render/sky.js');
     const {chunks,world,camera}=window.look;
     const check=(test,message)=>{if(!test)throw Error(message);};
     const updateTimes=[];
@@ -104,11 +104,32 @@ try {
     for(const id of [...entities.entities.keys()])entities.remove(id);
     entities.update(1/60,null,null,eye);
     check(batch.meshes.every(m=>m.count===0&&!m.visible),'Empty batches still draw');
+
+    // The surface is beyond the old sky sphere and fills the camera view.
+    const night=new THREE.Scene(),farEye=new THREE.PerspectiveCamera(75,1,0.05,2432);
+    night.fog=new THREE.Fog(0,52,2432);
+    const nightSky=new Sky(night,{ambient:new THREE.AmbientLight(),sun:new THREE.DirectionalLight()});
+    nightSky.update(0.75,farEye);
+    const cover=new THREE.Mesh(new THREE.PlaneGeometry(1600,1600),new THREE.MeshBasicMaterial({color:0x806040}));
+    cover.position.z=-600;night.add(cover);
+    const renderer=window.look.renderer,target=new THREE.WebGLRenderTarget(128,128);
+    function pixels() {
+      const buffer=new Uint8Array(128*128*4);
+      renderer.setRenderTarget(target);renderer.render(night,farEye);
+      renderer.readRenderTargetPixels(target,0,0,128,128,buffer);
+      return buffer;
+    }
+    const covered=pixels();nightSky.stars.visible=false;
+    const noStars=pixels();
+    check(covered.every((n,i)=>n===noStars[i]),'Night stars show through opaque far terrain');
+    cover.visible=false;const background=pixels();nightSky.stars.visible=true;
+    check(pixels().some((n,i)=>n!==background[i]),'Stars are missing from the open sky');
+    renderer.setRenderTarget(null);target.dispose();cover.geometry.dispose();cover.material.dispose();
     chunks.dispose();chunks.update(camera.position.x,camera.position.z,camera);
     check(chunks.meshing.pending.size===0,'Disposed renderer queued worker jobs');
     updateTimes.sort((a,b)=>a-b);
     return {compared,updates:updateTimes.length,updateP95Ms:updateTimes[Math.floor(updateTimes.length*.95)],maxUpdateMs:updateTimes.at(-1)};
   });
   assert.deepEqual(errors,[],'Browser errors');
-  console.log('OK: worker geometry parity, boundary edits, stale results, camera moves and goblin visibility',result);
+  console.log('OK: worker geometry parity, boundary edits, stale results, camera moves, goblin visibility and sky depth',result);
 } finally {await browser.close();}

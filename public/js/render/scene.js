@@ -1,7 +1,7 @@
 // Three.js renderer, camera, lights, sky and distance fog.
 
 import * as THREE from 'three';
-import { SKY_SETTINGS as C, RENDER_SETTINGS } from '/shared/config.js';
+import { SKY_SETTINGS as C, RENDER_SETTINGS, FAR_TERRAIN } from '/shared/config.js';
 
 export const SKY_COLOR = C.dayColor;
 // Fog starts this far into the view distance, so chunks at the edge fade in
@@ -43,8 +43,8 @@ export function createScene(viewDistance) {
 // sooner: `scale` < 1 pulls it in, as at night).
 export function setViewDistance(scene, camera, distance, scale = 1, lodDistance = 0) {
   const far = Math.max(distance, lodDistance);
-  scene.fog.near = distance * FOG_START * scale;
-  scene.fog.far = far * scale;
+  scene.fog.near = (lodDistance > distance ? FAR_TERRAIN.fogNear : distance * FOG_START) * scale;
+  scene.fog.far = lodDistance > distance ? far : far * scale;
   if (camera.far !== far + 64) {
     camera.far = far + 64;
     camera.updateProjectionMatrix();

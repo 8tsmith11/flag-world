@@ -11,7 +11,7 @@
 // Compression is done by the caller (zlib on the server, DecompressionStream
 // in the browser).
 import { CHUNK_SIZE } from './config.js';
-import { getBlockDef, isWater, isLava } from './blocks.js';
+import { BLOCK, getBlockDef, isWater, isLava } from './blocks.js';
 import { chunkKey } from './world.js';
 
 export const FRAME = { WORLD_INFO: 1, COLUMNS: 2, LOD: 3, RAYS: 4 };
@@ -154,94 +154,231 @@ export function rescanRows(world, rows, x, y, z) {
 }
 
 // ---- Far-terrain summaries (render/lodRenderer.js) ----
-// Columns of LOD_CELL x LOD_CELL blocks; a block layer of one counts as
-// filled when at least LOD_FILL of its 16 blocks are solid (or liquid). Each
-// chunk column has 4x4 cell columns, each a list of vertical runs of filled
-// layers with the colour of their sky-facing top and of the rest.
 export const LOD_CELL = 4, LOD_FILL = 7;
+export const LOD_FORMAT = 2;
 const PER = CHUNK_SIZE / LOD_CELL;
-const PALETTE = new Uint8Array(256 * 4);
-for (let id = 1; id < 256; id++) {
+const LOD_MATERIAL = Uint8Array.from({ length: 256 }, (_, id) => {
   const def = getBlockDef(id);
-  if (!def || def.shape === 'plant' || def.shape === 'torch') continue;
-  if (!def.solid && !isWater(id) && !isLava(id)) continue;
-  const hex = def.color ?? 0x808080;
-  PALETTE.set([1, (hex >> 16) & 255, (hex >> 8) & 255, hex & 255], id * 4);
+  if (isWater(id)) return BLOCK.WATER;
+  if (isLava(id)) return BLOCK.LAVA;
+  return def.solid && def.shape !== 'plant' ? id : 0;
+});
+const LOD_EMISSION = Uint8Array.from({ length: 256 }, (_, id) => getBlockDef(id).emission);
+const WOOD = (id) => id === BLOCK.WOOD || id === BLOCK.ANCIENT_WOOD || id === BLOCK.BRANCH;
+const FOLIAGE = (id) => id === BLOCK.LEAVES || id === BLOCK.GIANT_LEAVES;
+export const lodRelevantChange = (id, oldId) => LOD_MATERIAL[id] !== LOD_MATERIAL[oldId];
+
+// Use the actual surface geometry for construction materials, and for
+// edited solid blocks of any material. Natural stone can form either a
+// hillside or a player's wall. The saved block edits distinguish the latter
+// without making every exposed ridge use full voxel resolution.
+const MASONRY = new Set([
+  BLOCK.PLANKS, BLOCK.ANCIENT_PLANKS, BLOCK.STONE_BRICKS, BLOCK.MOSSY_STONE_BRICKS,
+  BLOCK.CRACKED_STONE_BRICKS, BLOCK.BASALT_BRICKS, BLOCK.CHISELED_BASALT, BLOCK.GOBLIN_BRICKS,
+  BLOCK.REINFORCED_WALL, BLOCK.SHRINE_BRICKS, BLOCK.KEEP, BLOCK.PEDESTAL, BLOCK.GLASS,
+]);
+const MASONRY_ID = Uint8Array.from({ length: 256 }, (_, id) => Number(MASONRY.has(id) || getBlockDef(id).shape === 'door'));
+
+export function recordLodEdit(edits, x, y, z, id) {
+  const S = CHUNK_SIZE, cx = Math.floor(x/S), cz = Math.floor(z/S);
+  const key = cx + ',' + cz, voxel = y*S*S + (x-cx*S) + (z-cz*S)*S;
+  const material = LOD_MATERIAL[id];
+  let voxels = edits.get(key);
+  if (material && !isWater(material) && !isLava(material) && !FOLIAGE(material)) {
+    if (!voxels) edits.set(key, voxels = new Set());
+    voxels.add(voxel);
+  } else if (voxels) {
+    voxels.delete(voxel);
+    if (!voxels.size) edits.delete(key);
+  }
+  return key;
 }
 
-// -> 16 cell columns (index lx + PER * lz), each [{ y0, y1, top: [r,g,b], body: [r,g,b] }]:
-// vertical runs of a 4x4-block cell column, in blocks (y0 lowest, y1 highest,
-// inclusive), of filled layers.
-// Heights are exact so far terrain meets detailed chunks without steps. top:
-// the colour of blocks open to the sky near the run's top; body: below it.
-export function lodRuns(world, cx, cz) {
-  const chunks = columnChunks(world, cx, cz), cells = Array.from({ length: PER * PER }, () => []);
+// Two common top materials are enough to carry the colour of a mixed surface.
+// Side and bottom materials are sampled separately for soil and cliff layers.
+function dominant(samples, fallback) {
+  let first = fallback, second = fallback, best = 0, next = 0;
+  for (const [id, count] of samples) {
+    if (count > best) { second = first; next = best; first = id; best = count; }
+    else if (count > next) { second = id; next = count; }
+  }
+  return [first, second, next ? Math.round(255 * next / (best + next)) : 0];
+}
+const tally = (counts, id) => counts.set(id, (counts.get(id) ?? 0) + 1);
+
+export function lodRuns(world, cx, cz, edits) {
+  const chunks = columnChunks(world, cx, cz);
+  const cells = Array.from({ length: PER * PER }, () => ({ runs: [], features: [] }));
   if (!chunks.length) return cells;
-  const S = CHUNK_SIZE, y0 = chunks[0].cy * S, height = (chunks[chunks.length - 1].cy + 1) * S - y0;
-  const byCy = new Map(chunks.map(c => [c.cy, c.blocks]));
-  // Per cell column and block layer: solid count; colour sums of blocks open
-  // above (top) and of all blocks (body).
-  const count = new Uint8Array(PER * PER * height), top = new Float32Array(PER * PER * height * 4),
-    body = new Float32Array(PER * PER * height * 4);
+  const S = CHUNK_SIZE, base = chunks[0].cy * S, height = (chunks.at(-1).cy + 1) * S - base;
+  const volume = S * S, byLayer = new Array(height);
+  const count = new Uint8Array(cells.length * height), opaqueTop = new Int16Array(volume).fill(-1);
+  const ground = new Int16Array(volume).fill(-1);
   for (const { cy, blocks } of chunks) {
-    const above = byCy.get(cy + 1);
     for (let ly = 0; ly < S; ly++) {
-      const y = cy * S + ly - y0;
-      for (let lz = 0; lz < S; lz++) for (let lx = 0; lx < S; lx++) {
-        const id = blocks[lx + S * (lz + S * ly)];
-        if (!id || !PALETTE[id * 4]) continue;
-        const up = ly < S - 1 ? blocks[lx + S * (lz + S * (ly + 1))] : above ? above[lx + S * lz] : 0;
-        const k = (lx >> 2) + PER * (lz >> 2), cell = k * height + y, c = cell * 4, p = id * 4;
-        count[cell]++;
-        const sums = up && PALETTE[up * 4] ? body : top;
-        sums[c] += PALETTE[p + 1]; sums[c + 1] += PALETTE[p + 2]; sums[c + 2] += PALETTE[p + 3]; sums[c + 3]++;
-        if (sums === top) { body[c] += PALETTE[p + 1]; body[c + 1] += PALETTE[p + 2]; body[c + 2] += PALETTE[p + 3]; body[c + 3]++; }
+      const y = cy * S + ly - base, row = blocks.subarray(ly * volume, (ly + 1) * volume);
+      byLayer[y] = row;
+      for (let p = 0; p < volume; p++) {
+        const id = row[p];
+        if (!id) continue;
+        if (OPAQUE[id]) opaqueTop[p] = y;
+        if (!LOD_MATERIAL[id]) continue;
+        if (!MASONRY_ID[id] && OPAQUE[id] && !WOOD(id) && !FOLIAGE(id)) ground[p] = y;
+        const cell = (p % S >> 2) + PER * (p >> 6);
+        count[cell * height + y]++;
       }
     }
   }
-  const average = (sums, k, from, to) => {
-    let r = 0, g = 0, b = 0, w = 0;
-    for (let y = from; y <= to; y++) { const c = (k * height + y) * 4; r += sums[c]; g += sums[c + 1]; b += sums[c + 2]; w += sums[c + 3]; }
-    return w ? [r / w, g / w, b / w].map(Math.round) : null;
-  };
-  for (let k = 0; k < PER * PER; k++) {
+  let inDetail, preciseCount;
+  for (let y = 0; y < height; y++) {
+    const row = byLayer[y];
+    if (!row) continue;
+    for (let p = 0; p < volume; p++) {
+      const id = row[p], index = y*volume+p;
+      if (!LOD_MATERIAL[id] || !(MASONRY_ID[id] && y >= ground[p] || edits?.has(index + base*volume))) continue;
+      if (!inDetail) {
+        inDetail = new Uint8Array(volume*height);
+        preciseCount = new Uint8Array(count.length);
+      }
+      inDetail[index] = 1;
+      const cell = ((p % S >> 2) + PER * (p >> 6)) * height + y;
+      count[cell]--; preciseCount[cell]++;
+    }
+  }
+  // A layer shared by ground and a precise surface uses one representation.
+  // Keep the remaining ground cells too, so a wall base cannot open a hole
+  // or draw a second coplanar face over its footing.
+  if (inDetail) for (let cell = 0; cell < count.length; cell++) {
+    if (!preciseCount[cell] || !count[cell] || count[cell] + preciseCount[cell] < LOD_FILL) continue;
+    const k = Math.floor(cell / height), y = cell % height, row = byLayer[y], baseIndex = y*volume;
+    const x0 = k % PER * LOD_CELL, z0 = Math.floor(k/PER) * LOD_CELL;
+    for (let z = z0; z < z0+LOD_CELL; z++) for (let x = x0; x < x0+LOD_CELL; x++) {
+      const p = x+z*S;
+      if (LOD_MATERIAL[row[p]]) inDetail[baseIndex+p] = 1;
+    }
+    count[cell] = 0;
+  }
+  for (let k = 0; k < cells.length; k++) {
+    const { runs, features } = cells[k], fromX = (k % PER) * LOD_CELL, fromZ = Math.floor(k / PER) * LOD_CELL;
+    const points = [];
+    for (let z = fromZ; z < fromZ + LOD_CELL; z++) for (let x = fromX; x < fromX + LOD_CELL; x++) points.push(x + S * z);
+    const filled = (y) => y >= 0 && count[k * height + y] >= LOD_FILL;
+    const materialAt = (y, p) => LOD_MATERIAL[byLayer[y]?.[p] ?? 0];
+    const at = (y, p) => inDetail?.[y*volume+p] ? 0 : materialAt(y, p);
+    if (inDetail) for (const p of points) {
+      for (let hi = height - 1; hi >= 0; hi--) {
+        if (!inDetail[hi*volume+p]) continue;
+        const id = materialAt(hi, p);
+        let lo = hi;
+        while (lo > 0 && inDetail[(lo-1)*volume+p] && materialAt(lo-1,p) === id) lo--;
+        (cells[k].detail ??= []).push({ p, y0: base + lo, y1: base + hi, id });
+        hi = lo;
+      }
+    }
+
     let hi = -1;
     for (let y = height - 1; y >= -1; y--) {
-      const filled = y >= 0 && count[k * height + y] >= LOD_FILL;
-      if (filled && hi < 0) hi = y;
-      if (filled || hi < 0) continue;
-      const lo = y + 1;
-      const bodyColor = average(body, k, lo, Math.max(lo, hi - 1)) ?? average(body, k, lo, hi);
-      const topColor = average(top, k, Math.max(lo, hi - 2), Math.min(height - 1, hi + 1)) ?? bodyColor;
-      cells[k].push({ y0: y0 + lo, y1: y0 + hi, top: topColor, body: bodyColor });
+      if (filled(y)) { if (hi < 0) hi = y; continue; }
+      if (hi < 0) continue;
+      const lo = y + 1, upper = new Map(), middle = new Map(), lower = new Map();
+      let sky = 0, exposed = 0, glow = 0;
+      for (const p of points) {
+        for (let top = hi; top >= Math.max(lo, hi - 2); top--) {
+          const id = at(top, p);
+          if (!id || at(top + 1, p)) continue;
+          tally(upper, id);
+          exposed++;
+          sky += top >= opaqueTop[p] ? 1 : 0;
+          glow = Math.max(glow, LOD_EMISSION[id]);
+          break;
+        }
+        for (const layer of [lo, (lo + hi) >> 1, Math.max(lo, hi - 1)]) {
+          const id = at(layer, p);
+          if (id) tally(middle, id);
+        }
+        const bottom = at(lo, p);
+        if (bottom) tally(lower, bottom);
+      }
+      const [body] = dominant(middle, BLOCK.STONE), [bottom] = dominant(lower, body);
+      const [top, alternate, mix] = dominant(upper, body);
+      runs.push({ y0: base + lo, y1: base + hi, top, alternate, mix, body, bottom,
+        sky: exposed ? Math.round(255 * sky / exposed) : 0, glow });
       hi = -1;
     }
+
+    // Keep exact-width features from the cells the wide runs couldn't
+    // represent. A trunk may stand in the gap beneath a filled leaf canopy.
+    let trunk, peak;
+    const surface = (runs[0]?.y1 ?? base - 1) - base;
+    const crystals = [];
+    for (const p of points) {
+      let high = height - 1;
+      while (high >= 0) {
+        const id = at(high, p);
+        if (filled(high) || !id || FOLIAGE(id) || isWater(id) || isLava(id)) { high--; continue; }
+        let low = high;
+        while (low > 0 && !filled(low - 1) && at(low - 1, p) === id) low--;
+        const feature = { p, y0: base + low, y1: base + high, id };
+        const span = high - low + 1;
+        if (LOD_EMISSION[id]) {
+          crystals.push(feature);
+        } else {
+          if (WOOD(id) && span >= 2 && (!trunk || span > trunk.y1 - trunk.y0 + 1 || span === trunk.y1 - trunk.y0 + 1 && feature.y1 > trunk.y1)) trunk = feature;
+          if (high >= surface + 3 && (!peak || feature.y1 > peak.y1)) {
+            // A one-block tower can alternate materials on every block.
+            let foot = low;
+            while (foot > 0 && !filled(foot - 1)) {
+              const below = at(foot - 1, p);
+              if (!below || FOLIAGE(below) || LOD_EMISSION[below] || isWater(below) || isLava(below)) break;
+              foot--;
+            }
+            if (high - foot >= 2) peak = { ...feature, y0: base + foot };
+          } else if (!WOOD(id) && span >= 3 && (!peak || feature.y1 > peak.y1)) peak = feature;
+        }
+        high = low - 1;
+      }
+    }
+    if (trunk && !(peak?.p === trunk.p && peak.y0 <= trunk.y0 && peak.y1 >= trunk.y1)) features.push(trunk);
+    if (peak) features.push(peak);
+    crystals.sort((a, b) => (b.y1 - b.y0) - (a.y1 - a.y0) || b.y1 - a.y1);
+    if (crystals.length) features.push(crystals[0]);
+    const second = crystals.find(f => f.p !== crystals[0].p);
+    if (second) features.push(second);
   }
   return cells;
 }
 
-// LOD payload: u32 count, then per column i32 cx, i32 cz and its 16 cell
-// columns: u8 runs, per run i16 y0, i16 y1 (blocks), 3 x u8 top, 3 x u8 body.
+// u32 column count, u8 version, then i32 cx/cz and 16 cells per column.
 export function encodeLodColumn(cx, cz, cells) {
   const out = new Bytes(256);
   out.i32(cx); out.i32(cz);
-  for (const runs of cells) {
+  for (const { runs, features } of cells) {
     out.u8(Math.min(255, runs.length));
-    for (const r of runs.slice(0, 255)) { out.i16(r.y0); out.i16(r.y1); for (const v of r.top) out.u8(v); for (const v of r.body) out.u8(v); }
+    for (const r of runs.slice(0, 255)) {
+      out.i16(r.y0); out.i16(r.y1);
+      for (const v of [r.top, r.alternate, r.mix, r.body, r.bottom, r.sky, r.glow]) out.u8(v);
+    }
+    out.u8(features.length);
+    for (const f of features) { out.u8(f.p); out.i16(f.y0); out.i16(f.y1); out.u8(f.id); }
   }
+  const detail = cells.flatMap(c => c.detail ?? []);
+  out.u16(Math.min(65535, detail.length));
+  for (const f of detail.slice(0, 65535)) { out.u8(f.p); out.i16(f.y0); out.i16(f.y1); out.u8(f.id); }
   return out.done();
 }
 export function joinLod(parts) {
-  let size = 4; for (const p of parts) size += p.length;
+  let size = 5; for (const p of parts) size += p.length;
   const out = new Uint8Array(size); new DataView(out.buffer).setUint32(0, parts.length, true);
-  let n = 4; for (const p of parts) { out.set(p, n); n += p.length; }
+  out[4] = LOD_FORMAT;
+  let n = 5;
+  for (const p of parts) { out.set(p, n); n += p.length; }
   return out;
 }
-// -> [{ cx, cz, cells }]
 export function decodeLod(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const count = view.getUint32(0, true), out = [];
-  let n = 4;
+  if (bytes[4] !== LOD_FORMAT) throw new Error('Unsupported far terrain format. Reload Flag World to get the current client.');
+  let n = 5;
   for (let c = 0; c < count; c++) {
     const cx = view.getInt32(n, true), cz = view.getInt32(n + 4, true); n += 8;
     const cells = [];
@@ -249,10 +386,22 @@ export function decodeLod(bytes) {
       const runs = [], len = bytes[n++];
       for (let r = 0; r < len; r++) {
         runs.push({ y0: view.getInt16(n, true), y1: view.getInt16(n + 2, true),
-          top: [bytes[n + 4], bytes[n + 5], bytes[n + 6]], body: [bytes[n + 7], bytes[n + 8], bytes[n + 9]] });
-        n += 10;
+          top: bytes[n + 4], alternate: bytes[n + 5], mix: bytes[n + 6], body: bytes[n + 7],
+          bottom: bytes[n + 8], sky: bytes[n + 9], glow: bytes[n + 10] });
+        n += 11;
       }
-      cells.push(runs);
+      const features = [], featureCount = bytes[n++];
+      for (let f = 0; f < featureCount; f++) {
+        features.push({ p: bytes[n], y0: view.getInt16(n + 1, true), y1: view.getInt16(n + 3, true), id: bytes[n + 5] });
+        n += 6;
+      }
+      cells.push({ runs, features });
+    }
+    const detailCount = view.getUint16(n, true); n += 2;
+    for (let i = 0; i < detailCount; i++) {
+      const p = bytes[n], cell = (p % CHUNK_SIZE >> 2) + PER * (p >> 6);
+      (cells[cell].detail ??= []).push({ p, y0: view.getInt16(n + 1, true), y1: view.getInt16(n + 3, true), id: bytes[n + 5] });
+      n += 6;
     }
     out.push({ cx, cz, cells });
   }

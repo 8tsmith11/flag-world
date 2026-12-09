@@ -627,7 +627,7 @@ export class Game {
       this.world.tileEntities.set(key, new Chest(table));
     }
     if (save) this.loadWorldChanges(save);
-    this.stream.prepare();
+    this.stream.prepare(this.blockChanges.values());
     if (save) { this.merchants.load(save.merchants); this.quests.load(save.quests); this.teamProgress.load(save.teamProgress);
       this.explosives.load(save.explosives); this.spikes.load(save.spikes); this.signals.load(save.signals);
       this.blueprints.load(save.blueprints); }

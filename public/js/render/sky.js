@@ -40,9 +40,17 @@ function stars() {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  return new THREE.Points(geometry, new THREE.PointsMaterial({
+  const material = new THREE.PointsMaterial({
     color: 0xffffff, vertexColors: true, size: C.starSize, sizeAttenuation: false, transparent: true, opacity: 0, fog: false, depthWrite: false,
-  }));
+  });
+  // Stars draw in the transparent pass. Use background depth so terrain at
+  // any range can occlude them, including terrain beyond the sky sphere.
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\ngl_Position.z = gl_Position.w;');
+  };
+  const points = new THREE.Points(geometry, material);
+  points.renderOrder = -1;
+  return points;
 }
 
 export class Sky {

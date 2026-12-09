@@ -10,13 +10,13 @@
 import zlib from 'node:zlib';
 import { pack } from '../shared/pack.js';
 import { getBlockDef } from '../shared/blocks.js';
-import { CHUNK_SIZE, TICK_RATE } from '../shared/config.js';
+import { TICK_RATE, FAR_TERRAIN } from '../shared/config.js';
 import { FRAME, worldMeta, columnIndex, encodeColumns, lodRuns, encodeLodColumn, joinLod,
-  scanRows, addOpaque, rescanRows, frame } from '../shared/worldStream.js';
+  scanRows, addOpaque, rescanRows, frame, lodRelevantChange, recordLodEdit } from '../shared/worldStream.js';
 
 // Columns per request, and how often edited columns' summaries go out.
 export const MAX_REQUEST_COLUMNS = 32;
-const LOD_FLUSH_TICKS = 5 * TICK_RATE;
+const LOD_FLUSH_TICKS = Math.max(1, Math.round(FAR_TERRAIN.editMs / 1000 * TICK_RATE));
 const deflate = (bytes) => zlib.deflateSync(bytes, { level: 1 });
 
 export class WorldStreamer {
@@ -24,11 +24,13 @@ export class WorldStreamer {
   constructor(world) {
     this.world = world;
     this.info = frame(FRAME.WORLD_INFO, deflate(pack(worldMeta(world))));
+    this.edits = new Map();
   }
 
   // After saved changes are applied: the ray table and every column's summary.
-  prepare() {
+  prepare(changes = []) {
     const w = this.world;
+    for (const { x, y, z, id } of changes) recordLodEdit(this.edits, x, y, z, id);
     this.rows = scanRows(w);
     this.lod = new Map();
     const index = columnIndex(w);
@@ -37,14 +39,18 @@ export class WorldStreamer {
     this.lastFlush = 0;
   }
 
-  refreshLod(cx, cz) { this.lod.set(cx + ',' + cz, encodeLodColumn(cx, cz, lodRuns(this.world, cx, cz))); }
+  refreshLod(cx, cz) {
+    const key = cx + ',' + cz;
+    this.lod.set(key, encodeLodColumn(cx, cz, lodRuns(this.world, cx, cz, this.edits.get(key))));
+  }
 
   changed(x, y, z, id, oldId) {
     if (!this.rows) return;
     const opaque = getBlockDef(id).lightOpaque, was = getBlockDef(oldId).lightOpaque;
     if (opaque && !was) addOpaque(this.world, this.rows, x, y, z);
     else if (was && !opaque) rescanRows(this.world, this.rows, x, y, z);
-    this.dirty.add(Math.floor(x / CHUNK_SIZE) + ',' + Math.floor(z / CHUNK_SIZE));
+    const key = recordLodEdit(this.edits, x, y, z, id);
+    if (!this.lod.has(key) || lodRelevantChange(id, oldId)) this.dirty.add(key);
   }
 
   // Everything a client needs before its welcome, in order.
@@ -71,12 +77,17 @@ export class WorldStreamer {
     if (!this.dirty?.size || tick - this.lastFlush < LOD_FLUSH_TICKS) return;
     this.lastFlush = tick;
     const parts = [];
+    const deadline = performance.now() + 4;
     for (const key of this.dirty) {
       const [cx, cz] = key.split(',').map(Number);
       this.refreshLod(cx, cz);
       parts.push(this.lod.get(key));
+      this.dirty.delete(key);
+      if (performance.now() >= deadline) {
+        if (this.dirty.size) this.lastFlush = tick - LOD_FLUSH_TICKS + 1;
+        break;
+      }
     }
-    this.dirty.clear();
     const data = frame(FRAME.LOD, deflate(joinLod(parts)));
     for (const socket of sockets) if (socket?.readyState === 1) socket.send(data);
   }

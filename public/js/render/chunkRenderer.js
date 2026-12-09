@@ -9,13 +9,14 @@ import { tileCanvas } from './blockTiles.js';
 
 import * as THREE from 'three';
 import { litMaterial } from './voxelLighting.js';
-import { CHUNK_SIZE, LIGHTING as C, GLASS_SETTINGS } from '/shared/config.js';
+import { CHUNK_SIZE, LIGHTING as C, GLASS_SETTINGS, FAR_TERRAIN } from '/shared/config.js';
 import { chunkKey } from '/shared/world.js';
 import { MeshWorkerClient, restoreGeometries } from './meshWorkerClient.js';
 import { LodRenderer } from './lodRenderer.js';
 import { getBlockDef, BLOCK } from '/shared/blocks.js';
 import { TerrainPriority } from './terrainPriority.js';
 import { TerrainFade } from './terrainFade.js';
+import { lodPalette } from './lodPalette.js';
 
 // Blocks that hide whatever touches them and are drawn as plain cubes: a chunk
 // made only of these, whose neighbours' touching layers are too, has nothing
@@ -137,14 +138,20 @@ export class ChunkRenderer {
     this.fade=new TerrainFade(world);
     this.materials=[this.opaqueMaterial,this.texturedMaterial,this.glowMaterial,this.transparentMaterial,
       this.frostedMaterial,this.lavaMaterial,this.glassMaterial,this.plantMaterial];
-    for(const material of this.materials)this.fade.patch(material,false);
+    this.fadingMaterials=new Map();
+    for(const material of this.materials) {
+      const fading=material.clone();
+      fading.onBeforeCompile=material.onBeforeCompile;fading.customProgramCacheKey=material.customProgramCacheKey;
+      this.fade.patch(material,false,false);this.fade.patch(fading,false);
+      this.fadingMaterials.set(material,fading);
+    }
     this.meshing=new MeshWorkerClient(world,this.dirty);
     this.lastRemeshMs=0;this.buildCount=0;this.detailedColumns=new Set();
     this.changedColumns=new Set();
     this.buried=new Map();
     // Far terrain past the view distance (off until setLodDistance).
-    this.lod=new LodRenderer(scene,world,this.daylight,this.fade);this.lodDistance=0;
-    world.onBlockChanged = (x,y,z,id,oldId) => {this.markBlockDirty(x,y,z);this.meshing.edit(x,y,z,id,oldId);this.lod.blockChanged(x,y,z);};
+    this.lod=new LodRenderer(scene,world,this.daylight,this.fade,lodPalette(this.atlas.image,this.lavaTexture.image));this.lodDistance=0;
+    world.onBlockChanged = (x,y,z,id,oldId) => {this.markBlockDirty(x,y,z);this.meshing.edit(x,y,z,id,oldId);this.lod.blockChanged(x,y,z,id);};
   }
 
   setViewDistance(distance) {
@@ -250,9 +257,14 @@ export class ChunkRenderer {
   // Handoff is per chunk. Keep a column counter for measurement and loading.
   finishFrame(camera) {
     this.handoff();
-    this.fade.update(performance.now());
+    const now=performance.now();
+    this.fade.update(now);
     camera.getWorldDirection(this.viewDirection);
     for(const entry of this.meshes.values()) {
+      if(entry.fadeUntil&&entry.fadeUntil<=now) {
+        entry.fadeUntil=0;
+        for(const mesh of entry.draws)mesh.material=mesh.userData.terrainMaterial;
+      }
       for(const mesh of entry.draws) {
         // Linear fog is completely opaque at its far distance. Skip whole
         // meshes beyond it, including caves far below the camera in tall worlds.
@@ -349,8 +361,9 @@ export class ChunkRenderer {
     while (this.buildCursor < this.queue.length && !this.meshing.full()) {
       const { chunk } = this.queue[this.buildCursor];
       const k = chunkKey(chunk.cx, chunk.cy, chunk.cz);
-      if (this.meshes.has(k)||this.meshing.pending.has(k)) { this.buildCursor++; continue; }
       this.buildCursor++;
+      if (this.meshes.has(k)||this.meshing.pending.has(k)||this.world.chunks.get(k)!==chunk)continue;
+      if (!this.columnsReady(chunk))continue;
       this.meshing.request(k,chunk);
       if (performance.now() >= deadline) break;
     }
@@ -358,10 +371,13 @@ export class ChunkRenderer {
 
   build(key, chunk, geo) {
     const started=performance.now();
+    const previous=this.meshes.get(key);
+    const fadeUntil=previous ? previous.fadeUntil : this.lod.enabled&&this.lod.meshReady(chunk.cx,chunk.cz)
+      ? started+FAR_TERRAIN.fadeTickMs*FAR_TERRAIN.fadeTicks : 0;
     this.unload(key,true);
     this.dirty.delete(key);
     const entry = {
-      chunk, column: chunk.cx + ',' + chunk.cz,
+      chunk, column: chunk.cx + ',' + chunk.cz, fadeUntil,
       plants:geo.plants&&new THREE.Mesh(geo.plants,this.plantMaterial),
       opaque: geo.opaque && new THREE.Mesh(geo.opaque, this.opaqueMaterial),
       textured: geo.textured && new THREE.Mesh(geo.textured, this.texturedMaterial),
@@ -376,6 +392,10 @@ export class ChunkRenderer {
       // Terrain vertices already use world coordinates; these transforms never change.
       mesh.matrixAutoUpdate=false;
       mesh.matrixWorldAutoUpdate=false;
+      if(fadeUntil) {
+        mesh.userData.terrainMaterial=mesh.material;
+        mesh.material=this.fadingMaterials.get(mesh.material);
+      }
     }
     if(entry.plants)this.scene.add(entry.plants);
     if (entry.opaque) this.scene.add(entry.opaque);
@@ -389,7 +409,7 @@ export class ChunkRenderer {
     if(entry.lava){entry.lava.renderOrder=2;this.scene.add(entry.lava);}
     if (entry.glass) { entry.glass.renderOrder = 1; this.scene.add(entry.glass); }
     this.meshes.set(key, entry);
-    this.fade.set(chunk,true);
+    this.fade.set(chunk,true,started,!fadeUntil);
     this.changedColumns.add(entry.column);
     this.lastRemeshMs=performance.now()-started;this.buildCount++;
     this.world.renderTimings?.record('handoff',this.lastRemeshMs);
@@ -411,14 +431,14 @@ export class ChunkRenderer {
 
   // Every chunk in range is built and nothing is waiting to rebuild.
   get idle() {
-    return !!this.queue.length && this.buildCursor >= this.queue.length && !this.meshing.pending.size && !this.dirty.size;
+    return !!this.queue.length && this.buildCursor >= this.queue.length && !this.meshing.pending.size && !this.meshing.edits && !this.dirty.size;
   }
 
   get loadedCount() {
     return this.meshes.size;
   }
 
-  get error() {return this.meshing.error;}
+  get error() {return this.meshing.error??this.lod.error;}
 
   dispose() {
     this.disposed=true;
@@ -426,5 +446,6 @@ export class ChunkRenderer {
     for(const key of this.meshes.keys())this.unload(key);
     this.fade.dispose();this.atlas.dispose();this.lavaTexture.dispose();
     for(const material of this.materials)material.dispose();
+    for(const material of this.fadingMaterials.values())material.dispose();
   }
 }

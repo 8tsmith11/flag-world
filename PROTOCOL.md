@@ -325,14 +325,23 @@ the rest is the payload:
 |------|------|---------|
 | 1 | `WORLD_INFO` | zlib deflate of `pack(worldMeta(world))`: everything generation made except chunks (size, islands, keeps, structures, core, spawns, ...), packed once right after generation |
 | 4 | `RAYS` | zlib deflate of `pack(rows)`: for every horizontal row of blocks along x (`rows.x`, index `z + sizeZ * (y - minY)`) and along z (`rows.z`, index `x + sizeX * (y - minY)`), the first and last light-opaque cell inside the world bounds as an Int16 pair (`RAY_NONE` when the row has none). Lighting uses it for sky and void light along rows the client doesn't hold. Kept exact on the server as blocks change; a client widens its copy when blocks are placed |
-| 3 | `LOD` | zlib deflate of a LOD table: u32 column count, then per chunk column i32 `cx`, i32 `cz` and 16 cell columns (4x4 blocks each, x fastest): u8 run count, then runs of i16 `y0`, i16 `y1` (block heights, inclusive), u8 x3 top colour, u8 x3 body colour. The first after `WORLD_INFO` covers every column that has any block and is also the column index; later ones (every 5 s while blocks change) replace edited columns' entries |
+| 3 | `LOD` | zlib deflate of a u32 column count, u8 format (`2`), then per column i32 `cx`, i32 `cz` and 16 cells (4×4 blocks each, x fastest). Each cell has a u8 run count and its runs, then a u8 feature count and its features. After the cells, a u16 precise-span count and its spans complete the column. The initial table is also the column index. Updates normally go out every 500 ms. Bulk edits are spread over multiple server ticks. |
 | 2 | `COLUMNS` | Not compressed: u16 count, then per column i32 `cx`, i32 `cz`, u16 chunk count, and per chunk i16 `cy`, u16 run count, runs of u8 block id and u16 length covering the chunk's 4096 blocks (index `x + 16 * (z + 16 * y)`). Missing chunks are all air |
 
-`COLUMNS` answers `chunkRequest`. The client asks for columns nearest first
-within its view distance plus a margin (`public/js/worldStreamClient.js`),
-lights and meshes a chunk once the columns two around it are in, and drops
-far columns. Columns hold the server's current blocks, so later
-`blockChange`s apply on top in order.
+Each LOD run holds i16 `y0` and `y1` (inclusive block heights), then seven
+bytes for the top block ID, alternate top ID, alternate weight (0–255), side
+block ID, underside block ID, open-sky fraction (0–255), and maximum exposed
+emission (voxel light levels). Each feature and precise span stores a packed local position (x
+in the low four bits and z in the high four), i16 `y0`, i16 `y1` and a block
+ID. All multibyte values are little-endian. The client uses its atlas to
+colour the faces. Precise spans preserve walls and roof planes for exposed
+construction materials and edited solid blocks. The client merges adjacent
+coplanar faces within each chunk.
+
+`COLUMNS` answers `chunkRequest`. The client fetches nearby columns first and
+prefetches in the direction of the camera and its motion. A worker lights and
+meshes a chunk when the two-column halo is available. The client drops far
+columns. Later `blockChange`s apply in order on top of the current blocks.
 
 ## Client → server
 

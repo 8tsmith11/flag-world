@@ -392,9 +392,9 @@ export function createChunkMesher(THREE) {
     if (buf.indices.length === 0) return null;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(buf.positions, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(buf.normals, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(Int8Array.from(buf.normals, n => Math.round(n * 127)), 3, true));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(buf.colors, 3));
-    geo.setAttribute('voxelLight', new THREE.Float32BufferAttribute(buf.lights, 3));
+    geo.setAttribute('voxelLight', new THREE.BufferAttribute(Uint8Array.from(buf.lights, n => Math.round(n * 255)), 3, true));
     if(buf.wind.length)geo.setAttribute('plantWind',new THREE.Float32BufferAttribute(buf.wind,1));
     geo.setIndex(buf.indices);
     if (buf.uvs.length === buf.positions.length / 3 * 2) {

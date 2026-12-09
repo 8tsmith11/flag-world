@@ -1,5 +1,5 @@
 // Client entry: connects and says hello, shows the lobby or match-in-progress
-// screen, then on WELCOME builds the local world from the server's seed and
+// screen, then on WELCOME streams the local terrain from the server and
 // runs fixed-rate input ticks and a per-frame render loop.
 
 import { signalInfo, SIGNAL_USABLE } from '/shared/signals.js';
@@ -10,7 +10,6 @@ import {
   BOW_COOLDOWN, DAY_LENGTH, HOTBAR_SIZE,
   VIEW_DISTANCE, VIEW_DISTANCE_MIN, VIEW_DISTANCE_MAX, LIGHTING, LOBBY_MEDIA, DRAGON_LORD, CHUNK_SIZE,
 } from '/shared/config.js';
-import { chunkKey } from '/shared/world.js';
 import { C2S, S2C, DEATH_CAUSE, FLAG_EVENT, TEAMS, ENTITY_TYPE } from '/shared/protocol.js';
 import { WorldReceiver, ChunkStream } from './worldStreamClient.js';
 import './hoverTips.js';
@@ -40,7 +39,7 @@ import { ANCIENTS, inAncientArena } from '/shared/ancients.js';
 import { QuestScreen } from './questScreen.js';
 import { DepotRenderer } from './render/depotRenderer.js';
 import { checkDepotSite, DOCK, DOCK_DIRS } from '/shared/merchant.js';
-import { SPYGLASS, VIEW_DISTANCE_MAX as SPY_MAX, DRAWBRIDGE } from '/shared/config.js';
+import { SPYGLASS, VIEW_DISTANCE_MAX as SPY_MAX, DRAWBRIDGE, FAR_TERRAIN } from '/shared/config.js';
 import { drawbridgeCell } from '/shared/drawbridge.js';
 import { createScene, setViewDistance } from './render/scene.js';
 import { Clouds } from './render/clouds.js';
@@ -103,14 +102,15 @@ const deathPrompt = document.getElementById('death-prompt');
 
 // View distance, far-terrain (LOD) distance and resolution: client settings,
 // remembered per browser, picked automatically on first launch.
-let viewDistance = VIEW_DISTANCE, lodDistance = 0;
+let viewDistance = VIEW_DISTANCE;
+const lodDistance = FAR_TERRAIN.distance;
 const { renderer, scene, camera, ambient, sun } = createScene(viewDistance);
 const graphics = new GraphicsSettings(renderer, (g) => {
-  viewDistance = g.viewDistance; lodDistance = g.lodDistance;
+  viewDistance = g.viewDistance;
   setViewDistance(scene, camera, viewDistance, sky?.fogScale ?? 1, lodDistance);
-  if (chunks) { chunks.setViewDistance(viewDistance); chunks.setLodDistance(lodDistance); }
+  if (chunks) { chunks.setViewDistance(viewDistance); chunks.lod.setQuality(g.lodCoarseDistance); }
 });
-viewDistance = graphics.viewDistance; lodDistance = graphics.lodDistance;
+viewDistance = graphics.viewDistance;
 setViewDistance(scene, camera, viewDistance, 1, lodDistance);
 const sky = new Sky(scene, { ambient, sun });
 // The match clock, for the time of day: the time of day and tick from
@@ -161,7 +161,7 @@ const conn = new Connection(`${location.protocol==='https:'?'wss':'ws'}://${loca
 const worldReceiver = new WorldReceiver(conn);
 let stream = null;
 // Loading ends once every column this close to the player is in and meshed.
-const LOADING_RADIUS = 96;
+const LOADING_RADIUS = 32;
 const lobby = new LobbyScreen(conn);
 let loading = null, loadingController = null;
 const loadingBar = document.getElementById('world-loading-progress');
@@ -446,7 +446,7 @@ window.addEventListener('keydown', e => {
 // Graphics settings on the click-to-play overlay.
 graphics.bindUI({ select: document.getElementById('graphics-preset'),
   viewInput: document.getElementById('view-distance'), viewValue: document.getElementById('view-distance-value'),
-  lodInput: document.getElementById('lod-distance'), lodValue: document.getElementById('lod-distance-value') });
+});
 // Save now: on the pause screen during a match.
 const saveNow = document.getElementById('save-now');
 saveNow.addEventListener('click', (e) => { e.stopPropagation(); conn.send({ type: C2S.SAVE_GAME }); });
@@ -686,10 +686,14 @@ function startGame(msg, generated) {
   if (chunks && !chunks.disposed) chunks.dispose();
   chunks = new ChunkRenderer(scene, world, viewDistance, renderer);
   chunks.setLodDistance(lodDistance);
+  chunks.lod.setQuality(graphics.lodCoarseDistance);
   stream = new ChunkStream(world, conn);
   stream.onColumn = (cx, cz, installed) => chunks.columnArrived(cx, cz, installed);
   stream.onDrop = (cx, cz) => chunks.columnDropped(cx, cz);
-  worldReceiver.onLod = (columns) => chunks.lod.setColumns(columns);
+  worldReceiver.onLod = (columns) => {
+    for (const { cx, cz } of columns) stream.noteColumn(cx, cz);
+    chunks.lod.setColumns(columns);
+  };
   clouds = new Clouds(scene, world);
   furnaceEffects = new FurnaceEffects(scene, world);
   fluidRenderer?.dispose();fluidRenderer=new FluidRenderer(scene);
@@ -729,7 +733,7 @@ function startGame(msg, generated) {
   depotRenderer.set(msg.merchants);
   questScreen.reset(); questScreen.receive(msg.quests);
   viewModel = new ViewModel(player.color);
-  status.textContent = 'Click to play';
+  status.textContent = loading ? 'Loading terrain…' : 'Click to play';
   document.body.classList.add('in-game');
   fullscreen.start();
   showScreen('overlay');
@@ -1328,11 +1332,10 @@ function frame(now) {
   chunks.update(camera.position.x, camera.position.z, camera);
   graphics.frame(rawDt, playing && document.visibilityState === 'visible', chunks.idle);
   if(loading) {
-    const total=chunks.queue.length,done=chunks.queue.filter(({chunk})=>chunks.meshes.has(chunkKey(chunk.cx,chunk.cy,chunk.cz))).length;
-    const [got,need]=stream?stream.progressAround(camera.position.x,camera.position.z,LOADING_RADIUS):[1,1];
-    updateLoading(100*(LOBBY_MEDIA.serverProgressWeight+LOBBY_MEDIA.localProgressWeight*(need?got/need:1)+LOBBY_MEDIA.meshProgressWeight*(total?done/total:0)));
+    const [got,need,done]=stream?.progressAround(camera.position.x,camera.position.z,LOADING_RADIUS,chunks.detailedColumns)??[1,1,1];
+    updateLoading(100*(LOBBY_MEDIA.serverProgressWeight+LOBBY_MEDIA.localProgressWeight*(need?got/need:1)+LOBBY_MEDIA.meshProgressWeight*(need?done/need:1)));
     if(chunks.error){stopLoading();status.textContent=`Could not render the world: ${chunks.error.message}`;}
-    else if(got===need&&total&&done===total){stopLoading();music.fadeOut();audioMixer.start(world);status.textContent='Click to play';showScreen(mode===MODE.DEAD?'death':mode===MODE.ENDED?'end':'overlay');}
+    else if(got===need&&done===need){stopLoading();music.fadeOut();audioMixer.start(world);status.textContent='Click to play';showScreen(mode===MODE.DEAD?'death':mode===MODE.ENDED?'end':'overlay');}
   }
   clouds?.update(dt);
   // Day and night, from the match clock.

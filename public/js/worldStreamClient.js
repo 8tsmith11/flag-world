@@ -27,11 +27,16 @@ export class WorldReceiver {
       const lod = inflate(bytes).then(decodeLod);
       // The first LOD frame after WORLD_INFO is the full index; later ones are
       // edits, for whoever is listening.
-      if (!this.lod) this.lod = lod;
-      else lod.then((columns) => this.onLod?.(columns));
+      if (!this.lod) this.lod = this.lodUpdates = lod;
+      else {
+        const full = this.lod;
+        this.lodUpdates = Promise.all([this.lodUpdates, lod]).then(([, columns]) => {
+          if (this.lod === full) this.onLod?.(columns);
+        });
+      }
     });
   }
-  reset() { this.info = null; this.rays = null; this.lod = null; }
+  reset() { this.info = null; this.rays = null; this.lod = null; this.lodUpdates = null; }
 
   async world() {
     for (let i = 0; i < 200 && !(this.info && this.rays && this.lod); i++) await new Promise((r) => setTimeout(r, 25));
@@ -136,15 +141,18 @@ export class ChunkStream {
     if (batch.length) this.conn.send({ type: C2S.CHUNK_REQUEST, columns: batch });
   }
 
-  // [loaded, existing] columns within `radius` of (x, z).
-  progressAround(x, z, radius) {
-    let got = 0, need = 0;
-    for (const key of this.world.columnIndex) {
-      const [cx, cz] = key.split(',').map(Number);
+  // [loaded, existing, meshed] columns within radius of the camera.
+  progressAround(x, z, radius, detailed) {
+    let got = 0, need = 0, done = 0;
+    for (let cz = Math.floor((z - radius) / CHUNK_SIZE); cz <= Math.floor((z + radius) / CHUNK_SIZE); cz++)
+      for (let cx = Math.floor((x - radius) / CHUNK_SIZE); cx <= Math.floor((x + radius) / CHUNK_SIZE); cx++) {
       if (Math.hypot((cx + 0.5) * CHUNK_SIZE - x, (cz + 0.5) * CHUNK_SIZE - z) > radius) continue;
+      const key = cx + ',' + cz;
+      if (!this.world.columnIndex.has(key)) continue;
       need++; if (this.loaded.has(key)) got++;
+      if (detailed?.has(key)) done++;
     }
-    return [got, need];
+    return [got, need, done];
   }
 
   get loadedCount() { return this.loaded.size; }

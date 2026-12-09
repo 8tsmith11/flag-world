@@ -140,10 +140,36 @@ window.look.fly=async(dx,dz,seconds)=>{
   camera.position.set(from.x+dx*t,from.y,from.z+dz*t);step();
   renderer.render(scene,camera);if(t>=1)break;await new Promise(requestAnimationFrame);}
 };
+window.look.checkLodCoverage=async()=>{
+ const started=performance.now(), expected=new Set();
+ for(const {cx,cz,cells} of shown.lodColumns??[]) {
+  if(cells.some(c=>c.runs.length||c.features.length||c.detail?.length))expected.add(Math.floor(cx/8)+','+Math.floor(cz/8));
+ }
+ while(chunks.lod.inFlight||[...expected].some(key=>!chunks.lod.regions.get(key)?.mesh)) {
+  step();
+  if(chunks.error)throw chunks.error;
+  if(performance.now()-started>C.timeoutMs)throw Error('Missing far-terrain regions');
+  await new Promise(requestAnimationFrame);
+ }
+ let coarse=0,fine=0,triangles=0,geometryMiB=0;
+ for(const key of expected) {
+  const region=chunks.lod.regions.get(key),geometry=region.mesh.geometry;
+  const position=geometry.getAttribute('position');
+  if(!position.array.every(Number.isFinite)||geometry.index.array.some(index=>index>=position.count))throw Error('Invalid LOD geometry in '+key);
+  if(region.coarse)coarse++;else fine++;
+  triangles+=geometry.index.count/3;
+  geometryMiB+=geometry.index.array.byteLength;
+  for(const attribute of Object.values(geometry.attributes))geometryMiB+=attribute.array.byteLength;
+ }
+ renderer.render(scene,camera);
+ return {regions:expected.size,coarse,fine,triangles,geometryMiB:Math.round(geometryMiB/104857.6)/10};
+};
 // Cold streamed spawn, then a fixed flight across the core, followed by a
 // stop. Full detail means every terrain column within 32 blocks is drawable.
 async function benchmark() {
  const detail = Number(params.get('detail') ?? 96), lod = Number(params.get('lod') ?? 448);
+ const pixelRatio=Number(params.get('pixelRatio')??1);
+ renderer.setPixelRatio(pixelRatio);
  chunks.setViewDistance(detail);chunks.setLodDistance(lod);setViewDistance(scene,camera,detail,1,lod);
  shown.renderTimings = new TerrainTimings();
  const c = world.core, startX = c.x - 96, endX = c.x + 96, z = c.z + 12;
@@ -185,7 +211,7 @@ async function benchmark() {
  const stopMs = await fullDetail();
  return {spawnMs,stopMs,flightMissingWithin64:percentiles(flight),frameMs:percentiles(frameMs),
   updateMs:percentiles(updateMs),calls:percentiles(calls),triangles:percentiles(triangles),
-  stages:shown.renderTimings.report(),worldWidth:world.sizeX,detail,lod,cores:navigator.hardwareConcurrency};
+  stages:shown.renderTimings.report(),worldWidth:world.sizeX,detail,lod,pixelRatio,cores:navigator.hardwareConcurrency};
 }
 await chunks.plantReady;
 if(params.has('benchmark')) window.look.benchmark = benchmark;

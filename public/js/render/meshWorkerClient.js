@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { chunkKey } from '/shared/world.js';
 import { CHUNK_SIZE as S, LIGHTING as C } from '/shared/config.js';
+import { getBlockDef } from '/shared/blocks.js';
 
 // Workers keep block mirrors and light their own mesh samples on demand.
 // The main thread receives geometry plus light for entity sampling. Jobs in
@@ -25,7 +26,7 @@ export class MeshWorkerClient {
   receive(worker,data) {
     if(data.error){this.error=new Error(data.error);console.error('Terrain worker:',this.error);return;}
     if(data.type==='edit') {
-      this.edits--;
+      if(data.relights)this.edits--;
       for(const key of data.dirty){this.dirty.add(key);this.invalidate(key);}
       for(const light of data.lights)if(this.world.lightChunks.has(chunkKey(light.cx,light.cy,light.cz)))this.storeLight(light,data.revision);
       return;
@@ -94,12 +95,17 @@ export class MeshWorkerClient {
   edit(x,y,z,id,oldId) {
     if(!this.batch) {
       this.batch=[];
-      this.edits+=this.workers.length;
       queueMicrotask(()=>{
         if(this.disposed)return;
-        const edits=this.batch;this.batch=null;this.revision++;
-        for(const worker of this.workers)worker.postMessage({type:'edit',edits,revision:this.revision});
+        const edits=this.batch,relights=this.relights;this.batch=null;this.relights=false;this.revision++;
+        for(const worker of this.workers)worker.postMessage({type:'edit',edits,revision:this.revision,relights});
       });
+    }
+    if(!this.relights) {
+      const before=getBlockDef(oldId),after=getBlockDef(id);
+      if(before.emission!==after.emission||before.lightOpaque!==after.lightOpaque||before.skyFilter!==after.skyFilter) {
+        this.relights=true;this.edits+=this.workers.length;
+      }
     }
     this.batch.push({x,y,z,id,oldId});
   }
@@ -115,7 +121,7 @@ export function restoreGeometries(data) {
     if(!buffer){result[name]=null;continue;}
     const geometry=new THREE.BufferGeometry();
     for(const [key,attribute] of Object.entries(buffer.attributes))
-      geometry.setAttribute(key,new THREE.BufferAttribute(attribute.array,attribute.itemSize));
+      geometry.setAttribute(key,new THREE.BufferAttribute(attribute.array,attribute.itemSize,attribute.normalized));
     geometry.setIndex(new THREE.BufferAttribute(buffer.index,1));
     geometry.boundingSphere=new THREE.Sphere(new THREE.Vector3().fromArray(buffer.center),buffer.radius);
     result[name]=geometry;

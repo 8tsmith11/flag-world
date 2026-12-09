@@ -31,8 +31,8 @@ export const C2S = {
 };
 
 // Binary server -> client frames (world streaming): the first byte is the
-// kind, formats in shared/worldStream.js.
-export { FRAME } from './worldStream.js';
+// kind. LOD carries a versioned material/run and thin-feature table.
+export { FRAME, LOD_FORMAT } from './worldStream.js';
 
 // Server -> client
 export const S2C = {

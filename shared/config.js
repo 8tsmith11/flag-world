@@ -13,26 +13,27 @@ export const WORLD_SIZE_Y = 128;
 // Chunks are cubes of CHUNK_SIZE blocks.
 export const CHUNK_SIZE = 16;
 
-// Client view distance in blocks (horizontal): chunks further away aren't
-// meshed, and fog hides the edge. Players can change it within the range.
-// The minimum shows the fire and ice islands from every team island on a
-// Small world (their near edge is up to ~195 blocks away).
+// Client detailed distance in horizontal blocks. The lower-resolution
+// terrain beyond it reaches the same horizon across every graphics preset.
 export const VIEW_DISTANCE = 200;
-export const VIEW_DISTANCE_MIN = 96;
-export const FAR_TERRAIN = { distance: 2048, fadeTickMs: 25, fadeTicks: 10 };
-// Graphics presets (public/js/graphicsSettings.js): detailed view distance,
-// far-terrain LOD distance (0 = none) and the most render pixels per CSS pixel.
+export const VIEW_DISTANCE_MIN = 64;
+export const FAR_TERRAIN = {
+  distance: 2432, coarseDistance: 112, fineMargin: 48, editMs: 500,
+  fadeTickMs: 25, fadeTicks: 10, fogNear: 52, haze: 0.54, hazeFalloff: 360,
+};
+// Graphics presets (public/js/graphicsSettings.js): detailed distance, the
+// point where coarse cells take over and the maximum render pixel ratio.
 // Auto starts at autoStart, waits settleSeconds after the nearby chunks are
 // built, measures for measureSeconds, steps down below lowFps, tries one step
 // up at highFps or more and keeps it only at keepFps or more.
 export const GRAPHICS = {
   presets: {
-    low: { viewDistance: 96, lodDistance: 448, pixelRatio: 1 },
-    medium: { viewDistance: 144, lodDistance: 576, pixelRatio: 1.25 },
-    high: { viewDistance: 208, lodDistance: 704, pixelRatio: 1.5 },
-    ultra: { viewDistance: 288, lodDistance: 896, pixelRatio: 2 },
+    low: { viewDistance: 72, lodCoarseDistance: FAR_TERRAIN.coarseDistance, pixelRatio: 0.75 },
+    medium: { viewDistance: 144, lodCoarseDistance: 256, pixelRatio: 1 },
+    high: { viewDistance: 208, lodCoarseDistance: 384, pixelRatio: 1.5 },
+    ultra: { viewDistance: 288, lodCoarseDistance: 576, pixelRatio: 2 },
   },
-  autoStart: 'medium', lodMax: 1024, settleSeconds: 3, measureSeconds: 6, lowFps: 40, highFps: 57, keepFps: 50,
+  autoStart: 'medium', settleSeconds: 3, measureSeconds: 6, lowFps: 40, highFps: 57, keepFps: 50,
 };
 export const VIEW_DISTANCE_MAX = 320;
 // Match saves (server/save.js): written every autosaveMinutes and when the

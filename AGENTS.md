@@ -54,13 +54,10 @@ including the host, plays by opening `http://<host-ip>:3000`.
   `PREPARE_MARGIN` blocks around a footprint, so `surfaceSite` keeps that
   margin clear of other boxes; anything new that reshapes ground must do the
   same (`node scripts/structure-sites-check.js`).
-- Chunks are sparse: `World` only stores chunks that have held a non-air
-  block, and `getBlock` returns air for missing ones. Clients mesh only chunks
-  within the view distance (a client setting, `VIEW_DISTANCE`), nearest first,
-  with fog ending at that distance (or at the far-terrain LOD distance,
-  past which nothing is drawn).
-  Light and meshes are built by several workers each (`LIGHTING.workers`,
-  `public/js/render/voxelLighting.js`, `meshWorkerClient.js`).
+- Chunks are sparse. `World` allocates chunks only after a non-air
+  block is written and missing chunks read as air. Terrain workers build
+  detail within the client view distance and the LOD renderer fills in the
+  rest of the fixed horizon.
 - Block changes made after generation go through `world.setBlock`;
   the server records them (for saves) and broadcasts `blockChange`; streamed
   chunks already include them.
@@ -510,39 +507,50 @@ Dragon Lord, the frozen island, Void Eels, the Ancient Monkeys).
 - Client core effects (`public/js/render/coreEffects.js`): Void Pit lightning
   arcs with a crackle and a black swarm round the orb, visual and sound only,
   while the camera is near.
-- World streaming: clients never generate the world. The server
-  (`server/worldStream.js`) sends the generator's metadata, a light-ray table
-  and per-column far-terrain summaries as binary frames before each
-  `welcome`, then chunk columns on `chunkRequest` (formats in
-  `shared/worldStream.js`, `shared/pack.js`; flow in PROTOCOL.md "World
-  streaming"). The client (`public/js/worldStreamClient.js`) fetches columns
-  around the camera nearest first and drops far ones; a chunk is lit and
-  meshed once the columns two around it are in (`ChunkRenderer.columnsReady`),
-  and lighting reads horizontal rays from `world.lightRows` instead of whole
-  rows. Block changes apply only to held columns. Anything new the client
-  needs from generation must survive `worldMeta` (plain data: no functions).
-  The look and capture pages still generate locally (`worldGeneration.js`).
-- Far terrain LOD (`public/js/render/lodRenderer.js`, `lodWorker.js`):
-  coarse 4x4-block columns with exact (block) heights out to the LOD
-  distance, one mesh per 8x8-chunk-column region, nearest first. Meshed from
-  per-column run summaries (`lodRuns`): the server's, re-sent for edited
-  columns every few seconds; the look pages compute their own. The hand-off
-  is per chunk column, never a radius: `ChunkRenderer.handoff` marks columns
-  whose every drawable chunk has a mesh, the LOD shader hides those columns
-  (a mask texture) and ChunkRenderer hides detailed meshes of incomplete
-  columns, so each column shows one or the other. LOD sides a neighbouring
-  column covers are skirts, drawn only while that neighbour is in detail.
-  Fog ends at the LOD distance when it reaches further.
-- The client skips buried chunks (solid all through, with solid touching
-  layers next door: about a quarter of chunks) for lighting and meshing, and
-  frees light buffers well past the meshed range (main thread and lighting
-  worker). Generation drops chunks left all air (`pruneEmptyChunks`).
-  Server mobs, cows, dragons and goblins already sleep outside
-  `CHUNK_LOADING.simulationDistance` of players.
-- Graphics settings (`public/js/graphicsSettings.js`, presets in `GRAPHICS`):
-  view distance, LOD distance and pixel ratio, remembered per browser. Auto
-  (the default) measures the frame rate once nearby chunks are built and
-  steps the preset down, or tries one step up, then remembers it.
+- World streaming: the server (`server/worldStream.js`) sends metadata,
+  horizontal light rays and the versioned LOD column index before
+  `welcome`. Match clients fetch voxels on `chunkRequest`, prioritizing the
+  immediate area and prefetching in the direction of view and travel
+  (`render/terrainPriority.js`). Once the two-column halo is present, one
+  worker lights the samples the mesh needs and builds the mesh. Workers
+  receive column buffers and exact-block edits and transfer geometry plus
+  entity light samples back. The worker pool leaves two logical cores
+  available for the browser and rendering. Block changes apply to held
+  columns. World metadata stays plain data. Look and capture still generate
+  locally (`worldGeneration.js`). Wire formats are in `shared/worldStream.js`
+  and PROTOCOL.md.
+- Far terrain (`render/lodRenderer.js`, `lodWorker.js`) reaches
+  `FAR_TERRAIN.distance` for every match client. One mesh per 8×8 chunk-column
+  region uses 4×4 cells, with compatible cells merged into 8×8 cells farther
+  out. Fine boundary cells join regions at both resolutions. Server
+  summaries carry block IDs, sky exposure, emission and narrow feature
+  spans. Player edits normally refresh the summary within 500 ms, and
+  bulk rebuilds have a per-tick budget. Columns retain mixed-material towers,
+  tree trunks and crystal features even when the wider runs omit them.
+  Exposed construction materials and edited solids carry precise spans, so
+  the worker can merge coplanar faces and keep walls, roof lines and openings.
+  The server rebuilds edited spans from the saved block changes on load.
+  Far faces use linear averages from the actual atlas, detailed face
+  shades, shared day/night lighting and atmospheric fog from the sky. Stars
+  use the background depth so far terrain occludes them.
+- Handoff is per 16³ chunk. A short dither fade overlaps detail and its
+  fallback. The LOD vertex shader uses a packed chunk mask to hide detail
+  coverage and to show boundary skirts beside detailed neighbours. Detail
+  meshes remain usable independently of other heights in their column.
+  Completed masks and geometry are cleared when chunks unload.
+- The client skips buried chunks. Worker light caches are trimmed around the
+  meshed area and only entity samples are stored on the main thread. The
+  creative debug HUD shows recent download, neighbour, lighting, meshing and
+  handoff p50/p95. Lighting and meshing timings report worker compute times.
+- Graphics presets and Auto vary detailed distance, the distance where
+  8×8 LOD cells take over, and pixel ratio. The fixed LOD horizon and sky fog
+  are shared across presets. Auto samples after the detail queue settles.
+- `node scripts/terrain-benchmark.js [size] [lod] [detail] [pixelRatio]`
+  uses external Playwright and port 3017, with the same settings as
+  `look-capture.js`. It measures a cold streamed Crystal Crater view
+  and fixed flight, with four reported logical cores. `--coverage` verifies
+  region geometry and reports its total buffer size. `node scripts/terrain-lod-check.js`
+  checks feature summaries, stream encoding and edit broadcasts.
 - `node scripts/worldgen-benchmark.js [seeds] [teams] [sizes]` prints
   generation time and memory per size (one child process each).
 
@@ -624,7 +632,7 @@ public/
   css/style.css
   js/
     main.js                  Client entry: screens, networking handlers, fixed-tick input loop, render loop
-    graphicsSettings.js      Graphics presets, view/LOD distance, resolution, first-launch auto quality
+    graphicsSettings.js      Graphics presets, detailed range, LOD cell size and Auto quality
     lodWorker.js             Builds far-terrain LOD meshes from per-column cell summaries
     net.js                   WebSocket wrapper: JSON and binary frames (held in order while loading)
     worldStreamClient.js     Receives the streamed world; fetches and drops chunk columns around the camera
@@ -654,7 +662,7 @@ public/
       clouds.js              Drifting cloud layers (island worlds)
       sky.js                 Day/night: sun, moon, stars, sky and fog color, lights
       mesher.js              Chunk -> BufferGeometry (visible cube faces; shaped blocks as colored boxes)
-      chunkRenderer.js       Meshes chunks within the view distance, nearest first; unloads far ones
+      chunkRenderer.js       Prioritizes nearby and visible chunks, installs meshes and fades in detail
       lodRenderer.js         Far-terrain LOD: coarse region meshes past the view distance
       coreEffects.js         Central core effects (Void Pit lightning, crackle, swarm)
       plantMaterial.js       Alpha-tested plant atlas, shader wind and distance fade
@@ -773,17 +781,14 @@ PROTOCOL.md                  WebSocket message reference
   `SKY_SETTINGS`, `CLOUD_SEA`, `RIVER_SETTINGS`, `GENERATION_PROGRESS`,
   `LOBBY_MEDIA`, and `LOBBY_CAPTURE`. The day/night cycle is 12 minutes.
 - `shared/lighting.js` contains bounded opaque-aware block floods, cached
-  sky/void boundary rays and bounded opaque-aware open-air floods. Direct sky
-  uses the actual highest opaque block. Void sources use bottom/side exposure;
-  roof/floor-enclosed cavities receive short spill at their openings, so a
-  straight fortress slit does not illuminate the entire gallery.
-  `public/js/lightingWorker.js` mirrors lighting-relevant edits; initial chunk
-  light is computed there. `render/voxelLighting.js` schedules loads and patches
-  Basic materials with one three-channel block/sky/void vertex attribute. Time changes
-  only the skylight uniform. Edits remove and re-add light within the configured
-  reach; opaque edits also reflood loaded chunks along changed boundary rays.
-  Exact dirty chunks feed the existing per-frame remesh budget.
-  No PointLights, per-frame floods, or full-world lighting recomputations.
+  sky/void boundary rays and bounded opaque-aware open-air floods. Direct
+  sky reads the highest opaque block and the filters above each cell. Void
+  sources use bottom and side exposure with short spill at cave openings.
+  Terrain workers share lighting and mesh jobs. A mesh samples light on
+  demand, capped by flood reach, and reuses the worker's nearby caches.
+  `render/voxelLighting.js` binds the baked block/sky/void attribute and
+  daylight uniforms. Nearby light and edited geometry are rebuilt through
+  the same frame budget.
 - Torch ids 84–88 are floor/wall variants; never reuse or renumber ids.
   Item 84 drops from every variant and crafts from planks. Atlas torch art and
   `public/textures/torch.svg` provide its texture/icon; held models use a torch.
@@ -998,13 +1003,13 @@ PROTOCOL.md                  WebSocket message reference
 
 ## Runtime rendering performance
 
-- `render/chunkMesher.js` is the shared mesher factory. Pages provide Three
-  through the import map; `meshWorker.js` uses its explicit vendor URL. A bounded
-  `MeshWorkerClient` queue copies only each chunk's 3x3x3 neighbourhood and
-  transfers completed geometry arrays and bounds. `LIGHTING.meshWorkerBatch`
-  controls its size; existing frame budgets limit installation and requests.
-  Block edits and lighting dirtiness reject stale results while keeping the old
-  mesh visible until its replacement arrives. Workers terminate on disconnect.
+- `render/chunkMesher.js` is the detailed mesher factory. Pages use the
+  Three import map and `meshWorker.js` uses the vendor URL. A bounded
+  `MeshWorkerClient` dispatches lighting and geometry to persistent
+  workers. Block edits and column changes invalidate in-flight results.
+  The upload budget keeps the old mesh visible while an edited replacement
+  builds. Light and normals use normalized byte attributes. Workers
+  terminate on disconnect.
 - Chunk face visibility and ambient occlusion share a padded block cache;
   interior rows come directly from the chunk. Static terrain matrices don't
   update per frame. Entire meshes beyond the actual camera-depth fog plane skip

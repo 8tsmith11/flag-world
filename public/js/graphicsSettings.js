@@ -1,6 +1,5 @@
-// Graphics settings, remembered per browser: the detailed view distance, how
-// far the low-detail far terrain (LOD) reaches and the render resolution
-// (pixel ratio). Presets bundle the three. On first launch ("Auto") the game
+// Graphics settings, remembered per browser: detailed distance, far-terrain
+// cell size and render resolution. On first launch ("Auto") the game
 // measures the frame rate once the world has loaded and steps the preset down
 // (or up) until it runs smoothly, then remembers the result. There are no
 // dynamic shadows to scale: lighting is baked into the chunk meshes.
@@ -18,7 +17,7 @@ function load() {
     // An older remembered view distance becomes a custom setting.
     const view = Number(localStorage.getItem(OLD_VIEW_KEY));
     if (view >= VIEW_DISTANCE_MIN && view <= VIEW_DISTANCE_MAX)
-      return { preset: 'custom', viewDistance: view, lodDistance: G.presets.high.lodDistance, pixelRatio: G.presets.high.pixelRatio };
+      return { preset: 'custom', viewDistance: view, pixelRatio: G.presets.high.pixelRatio };
   } catch {
     // Storage unavailable: defaults.
   }
@@ -31,10 +30,10 @@ export class GraphicsSettings {
     const saved = load();
     // preset: what the menu shows; level: the preset in effect for auto.
     this.preset = saved?.preset in LABELS ? saved.preset : 'auto';
-    this.level = ORDER.includes(saved?.level) ? saved.level : G.autoStart;
+    this.level = ORDER.includes(saved?.level) ? saved.level : (navigator.hardwareConcurrency ?? 4) <= 4 ? 'low' : G.autoStart;
     const base = this.preset === 'custom' ? saved : G.presets[this.preset === 'auto' ? this.level : this.preset];
     this.viewDistance = clamp(Number(base?.viewDistance) || VIEW_DISTANCE, VIEW_DISTANCE_MIN, VIEW_DISTANCE_MAX);
-    this.lodDistance = clamp(Number(base?.lodDistance ?? G.presets.high.lodDistance), 0, G.lodMax);
+    this.lodCoarseDistance = G.presets[this.preset === 'auto' || this.preset === 'custom' ? this.level : this.preset].lodCoarseDistance;
     this.pixelRatio = clamp(Number(base?.pixelRatio) || 1, 0.5, 2);
     // Auto detection runs until it settles (saved.detected), once per browser.
     this.detecting = this.preset === 'auto' && !saved?.detected;
@@ -47,7 +46,7 @@ export class GraphicsSettings {
   save(detected = !this.detecting) {
     try {
       localStorage.setItem(KEY, JSON.stringify({ preset: this.preset, level: this.level, detected,
-        viewDistance: this.viewDistance, lodDistance: this.lodDistance, pixelRatio: this.pixelRatio }));
+        viewDistance: this.viewDistance, pixelRatio: this.pixelRatio }));
     } catch {
       // Not remembered; still applies now.
     }
@@ -56,15 +55,14 @@ export class GraphicsSettings {
   usePreset(name) {
     const p = G.presets[name];
     this.viewDistance = clamp(p.viewDistance, VIEW_DISTANCE_MIN, VIEW_DISTANCE_MAX);
-    this.lodDistance = p.lodDistance; this.pixelRatio = p.pixelRatio;
+    this.lodCoarseDistance = p.lodCoarseDistance; this.pixelRatio = p.pixelRatio;
     this.applyPixelRatio(); this.onChange(this); this.syncUI();
   }
 
-  bindUI({ select, viewInput, viewValue, lodInput, lodValue }) {
-    Object.assign(this, { select, viewInput, viewValue, lodInput, lodValue });
+  bindUI({ select, viewInput, viewValue }) {
+    Object.assign(this, { select, viewInput, viewValue });
     for (const name of Object.keys(LABELS)) select.append(new Option(LABELS[name], name));
     viewInput.min = VIEW_DISTANCE_MIN; viewInput.max = VIEW_DISTANCE_MAX;
-    lodInput.min = 0; lodInput.max = G.lodMax; lodInput.step = 64;
     select.addEventListener('change', () => {
       this.preset = select.value;
       if (this.preset === 'auto') { this.detecting = true; this.raised = false; this.lowered = false; this.sample = null; this.usePreset(this.level); }
@@ -73,11 +71,10 @@ export class GraphicsSettings {
     });
     const custom = () => {
       this.preset = 'custom'; this.detecting = false;
-      this.viewDistance = Number(viewInput.value); this.lodDistance = Number(lodInput.value);
+      this.viewDistance = Number(viewInput.value);
       this.onChange(this); this.syncUI(); this.save();
     };
     viewInput.addEventListener('input', custom);
-    lodInput.addEventListener('input', custom);
     this.syncUI();
   }
 
@@ -86,8 +83,6 @@ export class GraphicsSettings {
     this.select.value = this.preset;
     this.select.options[0].text = this.preset === 'auto' ? `Auto (${LABELS[this.level]}${this.detecting ? ', testing…' : ''})` : 'Auto';
     this.viewInput.value = this.viewDistance; this.viewValue.textContent = this.viewDistance;
-    this.lodInput.value = this.lodDistance;
-    this.lodValue.textContent = this.lodDistance > this.viewDistance ? `${this.lodDistance} blocks` : 'off';
   }
 
   // Called every frame. active: playing, with the page visible; ready: the

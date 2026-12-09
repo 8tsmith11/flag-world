@@ -45,7 +45,7 @@ self.onmessage=({data})=>{
         return;
       case 'edit': {
         const lights = lighting.editMany(data.edits).filter(b => published.has(chunkKey(b.cx, b.cy, b.cz))).map(publish);
-        self.postMessage({ type: 'edit', revision: data.revision, lights, dirty: [...lighting.lastDirty] }, lights.flatMap(transferLight));
+        self.postMessage({ type: 'edit', revision: data.revision, relights: data.relights, lights, dirty: [...lighting.lastDirty] }, lights.flatMap(transferLight));
         return;
       }
       case 'sample': {
@@ -63,7 +63,7 @@ self.onmessage=({data})=>{
       if(!geometry)continue;
       const attributes={};
       for(const [key,attribute] of Object.entries(geometry.attributes)) {
-        attributes[key]={array:attribute.array,itemSize:attribute.itemSize};
+        attributes[key]={array:attribute.array,itemSize:attribute.itemSize,normalized:attribute.normalized};
         buffers.push(attribute.array.buffer);
       }
       buffers.push(geometry.index.array.buffer);
