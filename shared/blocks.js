@@ -620,7 +620,8 @@ export function isTargetable(id) {
 
 // Ticks the break button must be held on a block before it breaks, with a
 // tool of the given speed (shared/tools.js; hands are 1).
-export function breakTicks(id, speed = 1) {
+export function breakTicks(id, speed = 1, breakAny = false) {
+  if (breakAny) return 1;
   return Math.max(1, Math.round((getBlockDef(id).breakTime * TICK_RATE) / speed));
 }
 

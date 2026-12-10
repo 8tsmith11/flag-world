@@ -43,7 +43,7 @@ const GRAPPLE_COOLDOWN_TICKS = Math.round(GRAPPLE_COOLDOWN / TICK_DT);
 export function createPlayerState(x, y, z) {
   return {
     x, y, z, vx: 0, vy: 0, vz: 0, ix: 0, iz: 0, kx: 0, kz: 0, yaw: 0, pitch: 0,
-    onGround: false, carrying: false, crouching: false, gliding: false, flying: false, creative: false,
+    onGround: false, carrying: false, crouching: false, gliding: false, flying: false, flightAllowed: false, creative: false,
     glideBlockedTicks: 0,
     accessory: null, springCharge: 0, springBouncing: false,
     slowTicks: 0, grapple: null, hookCooldown: 0, moveScale: 1, creativeSpeed: 1,
@@ -218,8 +218,8 @@ export function stepPlayer(state, input, world) {
   else if (state.crouching && !collidesAt(world, PLAYER_BOX, state.x, state.y, state.z, state)) state.crouching = false;
   const box = playerBoxOf(state);
 
-  if (input.flyToggle && state.creative) state.flying = !state.flying;
-  if (!state.creative) state.flying = false;
+  if (!state.creative || !state.flightAllowed) state.flying = false;
+  else if (input.flyToggle) state.flying = !state.flying;
 
   // Grappling hook (input.hook is only kept by the server with one in hand).
   // A pull replaces all other movement until it ends.

@@ -41,6 +41,7 @@ export class LocalPlayer {
     s.gliding = snapshot.gliding;
     s.glideBlockedTicks = snapshot.glideBlockedTicks ?? 0;
     s.flying = !!snapshot.flying;
+    s.flightAllowed = !!snapshot.flightAllowed;
     s.accessory = snapshot.accessory ?? null;
     s.springCharge = snapshot.springCharge ?? 0;
     s.springBouncing = !!snapshot.springBouncing;

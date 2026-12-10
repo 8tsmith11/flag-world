@@ -157,6 +157,14 @@ export class Player {
   }
 
   // Per-tick snapshot for STATE messages.
+  setCreative(enabled) {
+    this.creative = this.state.creative = !!enabled;
+    this.immortal = this.invisible = this.breakAny = this.infiniteItems = this.creative;
+    this.state.flightAllowed = this.creative;
+    this.state.flying = false;
+    this.state.creativeSpeed = 1;
+  }
+
   snapshot(tick = 0) {
     const s = this.state;
     return {
@@ -172,6 +180,7 @@ export class Player {
       gliding: s.gliding,
       glideBlockedTicks: s.glideBlockedTicks ?? 0,
       flying: s.flying,
+      flightAllowed: s.flightAllowed,
       hp: this.hp,
       maxHp: this.maxHp(),
       dead: this.dead,

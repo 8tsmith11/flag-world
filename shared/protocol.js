@@ -41,8 +41,8 @@ export const S2C = {
   ERROR: 'error',
   GENERATION: 'generation', // { percent: 0..100 }, monotonically increasing
   CAPTURE_LOBBY: 'captureLobby', // Authorized local creative capture acknowledgement
-  WELCOME: 'welcome',
-  STATE: 'state',
+  WELCOME: 'welcome', // includes the joining player's creative flight permission
+  STATE: 'state', // player snapshots include flying and flightAllowed
   BLOCK_CHANGE: 'blockChange',
   BLOCK_CHANGES: 'blockChanges',
   ENTITY_SPAWN: 'entitySpawn',
@@ -68,7 +68,7 @@ export const S2C = {
   EMBER_BURST: 'emberBurst',
   QUARRY_PUFF: 'quarryPuff',
   STEAM_PUFF: 'steamPuff',
-  CREATIVE: 'creative', // {enabled,immortal,flying,invisible,breakAny,infiniteItems,speed}
+  CREATIVE: 'creative', // {enabled,immortal,flying,flightAllowed,invisible,breakAny,infiniteItems,speed}
   DAY_TIME: 'dayTime',
   SPEAK: 'speak', // {id,name,voice,text,sound}: private NPC line with a subtitle
   MONKEY: 'monkey', // Private taming/configuration/inventory view; Simon uses world movement

@@ -375,27 +375,17 @@ export class Game {
   toggleCreative(session) {
     if (!session.localHost || (!session.member && !session.player)) return;
     session.creative = !session.creative;
-    if (session.player) {
-      const player = session.player;
-      player.creative = session.creative;
-      player.state.creative = player.creative;
-      if (!player.creative) {
-        player.state.flying = false;
-        player.immortal = false;
-        player.invisible = false;
-        player.breakAny = false;
-        player.infiniteItems = false;
-        player.state.creativeSpeed = 1;
-      }
-    }
+    session.player?.setCreative(session.creative);
     this.sendCreativeState(session);
   }
 
   sendCreativeState(session) {
-    sendTo(session.socket, { type: S2C.CREATIVE, enabled: !!session.creative,
-      immortal: !!session.player?.immortal, flying: !!session.player?.state.flying,
-      invisible: !!session.player?.invisible, breakAny: !!session.player?.breakAny,
-      infiniteItems: !!session.player?.infiniteItems,
+    const enabled = !!session.creative;
+    sendTo(session.socket, { type: S2C.CREATIVE, enabled,
+      immortal: session.player?.immortal ?? enabled, flying: !!session.player?.state.flying,
+      flightAllowed: session.player?.state.flightAllowed ?? enabled,
+      invisible: session.player?.invisible ?? enabled, breakAny: session.player?.breakAny ?? enabled,
+      infiniteItems: session.player?.infiniteItems ?? enabled,
       speed: session.player?.state.creativeSpeed ?? 1 });
   }
 
@@ -408,7 +398,10 @@ export class Game {
     }
     if (action === 'toggleImmortal') player.immortal = !player.immortal;
     else if (action === 'toggleInvisible') player.invisible = !player.invisible;
-    else if (action === 'toggleFlight') player.state.flying = !player.state.flying;
+    else if (action === 'toggleFlight') {
+      player.state.flightAllowed = !player.state.flightAllowed;
+      if (!player.state.flightAllowed) player.state.flying = false;
+    }
     else if (action === 'toggleBreakAny') player.breakAny = !player.breakAny;
     else if (action === 'toggleInfinite') player.infiniteItems = !player.infiniteItems;
     else if (action === 'maxGoblinFortress') { this.garrison?.construction?.completeAll(); return; }
@@ -637,8 +630,7 @@ export class Game {
     else [...this.members.values()].forEach((m) => {
       const keep = this.world.keeps[occupiedTeams.indexOf(m.team)];
       const player = new Player(m.id, m.session.socket, m.name, m.color, this.keepSpawn(keep), m.team);
-      player.creative = m.session.creative && m.session.localHost;
-      player.state.creative = player.creative;
+      player.setCreative(m.session.creative && m.session.localHost);
       player.keep = keep;
       if (!teamFlags.has(m.team)) {
         const flag = new Flag(player.id, player.color, flagHome(keep), m.team);
@@ -793,8 +785,7 @@ export class Game {
       m.session.member = null;
       if (!player) { this.spectate(m.session); continue; }
       player.attach(m.session.socket);
-      player.creative = m.session.creative && m.session.localHost;
-      player.state.creative = player.creative;
+      player.setCreative(m.session.creative && m.session.localHost);
       m.session.player = player;
     }
   }
@@ -875,9 +866,7 @@ export class Game {
     session.spectating = false;
     session.player = player;
     player.attach(session.socket);
-    player.creative = session.localHost && player.creative;
-    player.state.creative = player.creative;
-    if (!player.creative) {player.state.flying = false;player.invisible=false;player.breakAny=false;player.infiniteItems=false;player.state.creativeSpeed=1;}
+    if (!session.localHost) player.setCreative(false);
     session.creative = player.creative;
     console.log(`${player.name} reconnected`);
     this.sendWelcome(player);
@@ -922,6 +911,7 @@ export class Game {
       creative: player.creative,
       immortal: player.immortal,
       flying: player.state.flying,
+      flightAllowed: player.state.flightAllowed,
       invisible: !!player.invisible,
       breakAny: !!player.breakAny,
       infiniteItems: !!player.infiniteItems,
@@ -1119,7 +1109,8 @@ export class Game {
     }
     const id = pos && this.world.getBlock(pos.x, pos.y, pos.z);
     const tool = player.breakingStats();
-    const breakable = player.creative && player.breakAny
+    const breakAny = player.creative && player.breakAny;
+    const breakable = breakAny
       ? id !== BLOCK.AIR && !isLiquid(id) : canBreak(id, tool.strength);
     if (!pos || !breakable || !this.inReach(player, pos)) {
       player.breaking = null;
@@ -1134,7 +1125,7 @@ export class Game {
       if (player.dead) { player.breaking = null; return; }
     }
     if (player.breaking.ticks % BREAK_SWING_TICKS === 1) this.swing(player);
-    if (player.breaking.ticks >= breakTicks(id, tool.speed)) {
+    if (player.breaking.ticks >= breakTicks(id, tool.speed, breakAny)) {
       player.breaking = null;
       this.breakBlock(pos.x, pos.y, pos.z, getItemDef(player.held()).tool ?? null);
     }
@@ -2621,11 +2612,11 @@ export class Game {
 
   respawn(player) {
     if (!player.dead || player.eliminated || this.tick < player.deathTick + RESPAWN_DELAY_TICKS) return;
-    const { yaw, pitch } = player.state;
+    const { yaw, pitch, flightAllowed } = player.state;
     const spawn = this.keepSpawn(player.keep);
     player.state = createPlayerState(spawn.x, spawn.y, spawn.z);
     player.inArena = false;
-    Object.assign(player.state, { yaw, pitch });
+    Object.assign(player.state, { yaw, pitch, flightAllowed });
     player.state.creative = player.creative;
     player.hp = player.maxHp();
     player.dead = false;

@@ -267,7 +267,7 @@ function setCreative(enabled) {
   inventoryScreen.setCreative(enabled);
   if (player) {
     player.state.creative = enabled;
-    if (!enabled) player.state.flying = false;
+    if (!enabled) player.state.flying = player.state.flightAllowed = false;
   }
 }
 creativeLabel.addEventListener('click', (event) => {
@@ -715,7 +715,7 @@ function startGame(msg, generated) {
   player = new LocalPlayer(msg.id, msg.color, self, world);
   inventoryScreen.setObtained(msg.teamObtained ?? []);
   setCreative(!!msg.creative);
-  inventoryScreen.setCreativeState({ immortal: !!msg.immortal, flying: !!msg.flying, infiniteItems: !!msg.infiniteItems,
+  inventoryScreen.setCreativeState({ immortal: !!msg.immortal, flightAllowed: !!msg.flightAllowed, infiniteItems: !!msg.infiniteItems,
     invisible: !!msg.invisible, breakAny: !!msg.breakAny, speed: msg.speed ?? 1 });
   for (const p of msg.players) {
     names.set(p.id, p.name);
@@ -828,6 +828,7 @@ conn.on(S2C.CREATIVE, (msg) => {
   inventoryScreen.setCreativeState(msg);
   if (player) {
     player.state.flying = !!msg.flying;
+    player.state.flightAllowed = !!msg.flightAllowed;
     player.state.creativeSpeed = msg.speed ?? 1;
   }
 });
@@ -940,7 +941,6 @@ conn.on(S2C.STATE, (msg) => {
     }
     self = e;
     health.set(e.hp, e.maxHp);
-    inventoryScreen.setCreativeState({ flying: !!e.flying });
     if (mode === MODE.DEAD && !e.dead) leaveDeath(e);
     else if (mode === MODE.PLAY) {
       if (Math.hypot(e.x - player.state.x, e.y - player.state.y, e.z - player.state.z) > 8) player.teleport(e);
@@ -968,17 +968,18 @@ let accumulator = 0;
 // server makes the final call; skipping blocks it would refuse saves bandwidth.
 function breakTarget() {
   const tool = heldTool();
+  const breakAny = inventoryScreen.creative && inventoryScreen.creativeState.breakAny;
   if (!input.primaryDown || targetPlayer !== null || !target
     || inDragonArena(world, player.state.x, player.state.z)
     || inDragonArena(world, target.x, target.z)
     || inFireSanctum(world, target.x, target.y, target.z)
-    || !(inventoryScreen.creative && inventoryScreen.creativeState.breakAny
+    || !(breakAny
       ? target.id !== BLOCK.AIR && !isLiquid(target.id) : canBreak(target.id, tool.strength))) {
     breaking = null;
     return null;
   }
   const { x, y, z } = target;
-  if (sameBlock(breaking, target)) breaking.ticks = Math.min(breaking.ticks + 1, breakTicks(target.id, tool.speed));
+  if (sameBlock(breaking, target)) breaking.ticks = Math.min(breaking.ticks + 1, breakTicks(target.id, tool.speed, breakAny));
   else breaking = { x, y, z, ticks: 1 };
   if (breaking.ticks % 5 === 1) sounds.blockHit(target.id,
     { x: x + 0.5, y: y + 0.5, z: z + 0.5 }, camera.position);
@@ -1297,7 +1298,7 @@ function frame(now) {
   if(!pipeModeHint.hidden)pipeModeHint.textContent=`${getBlockDef(world.getBlock(target.x+FLUID_FACES[pipeFace][0],target.y+FLUID_FACES[pipeFace][1],target.z+FLUID_FACES[pipeFace][2])).name.toUpperCase()} CONNECTION: ${pipeMode===1?'INPUT':pipeMode===2?'OUTPUT':'AUTOMATIC'} · Shift + Right-click`;
   // Looking away (or the block breaking) resets progress, as on the server.
   if (!sameBlock(breaking, target)) breaking = null;
-  highlight.update(target, breaking ? breaking.ticks / breakTicks(target.id, heldTool().speed) : 0);
+  highlight.update(target, breaking ? breaking.ticks / breakTicks(target.id, heldTool().speed, inventoryScreen.creative && inventoryScreen.creativeState.breakAny) : 0);
   checkContainer();
 
   if (explosionEffects.shake > 0) {

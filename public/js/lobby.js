@@ -85,7 +85,7 @@ export class LobbyScreen {
       this.conn.send({ type: C2S.LOBBY_UPDATE, team: Number(this.teamSelect.value) });
     });
     this.readyButton.addEventListener('click', async () => {
-      if (this.me && !this.me.ready && !await enterFullscreen()) {this.showError('Click Play to enter fullscreen.');return;}
+      if (this.me && !this.me.ready && !await enterFullscreen()) {this.showError('Use the button again to enter fullscreen.');return;}
       if (this.me) this.conn.send({ type: C2S.LOBBY_UPDATE, ready: !this.me.ready });
     });
     this.sizeSelect.addEventListener('change', () => {
@@ -95,7 +95,7 @@ export class LobbyScreen {
       this.conn.send({ type: C2S.LOBBY_UPDATE, core: this.coreSelect.value });
     });
     this.startButton.addEventListener('click', async () => {
-      if(!await enterFullscreen()){this.showError('Click Play to enter fullscreen.');return;}
+      if(!await enterFullscreen()){this.showError('Use the button again to enter fullscreen.');return;}
       this.startButton.disabled = true;
       this.onStart?.();
       this.conn.send({ type: C2S.START_MATCH, seed: this.seedInput.value, ...(this.saveSelect.value ? { save: this.saveSelect.value } : {}) });
@@ -111,8 +111,8 @@ export class LobbyScreen {
     // Don't overwrite what the player is in the middle of typing or picking.
     if (document.activeElement !== this.nameInput) this.nameInput.value = this.me.name;
     if (document.activeElement !== this.teamSelect) this.teamSelect.value = String(this.me.team);
-    this.readyButton.textContent = this.me.ready ? 'Ready ✓' : 'Play';
-    this.readyButton.classList.toggle('on', this.me.ready);
+    this.readyButton.textContent = this.me.ready ? 'Unready' : 'Ready up';
+    this.readyButton.classList.toggle('lobby-primary', !this.me.ready);
 
     const list = this.el('lobby-players');
     list.replaceChildren(...msg.players.map((p) => {
@@ -121,7 +121,7 @@ export class LobbyScreen {
     }));
 
     const core = CORE_CHOICES.find((c) => c.id === msg.core)?.label ?? 'Random';
-    this.el('lobby-world').textContent = `World size: ${WORLD_SIZES[msg.worldSize]?.label ?? msg.worldSize} · Core: ${core}`;
+    this.el('lobby-world').textContent = `${WORLD_SIZES[msg.worldSize]?.label ?? msg.worldSize} · ${core}`;
     if (document.activeElement !== this.sizeSelect) this.sizeSelect.value = msg.worldSize;
     if (document.activeElement !== this.coreSelect && msg.core) this.coreSelect.value = msg.core;
     this.el('lobby-host').hidden = !isHost;
@@ -132,8 +132,12 @@ export class LobbyScreen {
       this.saveSelect.value = msg.saves.some(s => s.file === chosen) ? chosen : '';
       this.seedInput.disabled = this.sizeSelect.disabled = this.coreSelect.disabled = !!this.saveSelect.value;
     }
-    this.el('lobby-waiting').hidden = isHost;
-    this.startButton.disabled = !msg.players.every((p) => p.ready);
+    const allReady = msg.players.every((p) => p.ready);
+    this.startButton.hidden = !isHost;
+    this.startButton.disabled = !allReady;
+    this.el('lobby-waiting').textContent = isHost
+      ? (this.me.ready && !allReady ? 'Waiting for players to ready up.' : '')
+      : (this.me.ready ? 'Waiting for the host to start.' : '');
   }
 
   showError(message) {

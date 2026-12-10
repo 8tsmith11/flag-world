@@ -65,6 +65,7 @@ unique within the lobby (ignoring case).
 | `gliding`  | bool | Glider open; also part of predicted movement state |
 | `glideBlockedTicks` | int | Ticks left before a Void Eel bite permits gliding again; part of predicted movement state |
 | `flying` | bool | Creative flight active; part of predicted movement state |
+| `flightAllowed` | bool | Creative flight permission; part of predicted movement state |
 | `draw`     | number  | How far they've drawn a bow, 0..1 (0 when not drawing); drawn as the arm raising the bow and the string pulling back. With a crossbow in hand: how far it's loaded, 1 while loaded (the bolt shows on it) |
 | `slowTicks` | int    | Ticks of Ice Sword frost slow left (40 on a hit); movement is 40% slower while above 0 and frost flakes are drawn around them. Part of predicted movement state |
 | `pinned` | bool | Held by an Ancient Monkey (grabbed before a throw, or in a water bubble): the shared physics doesn't move it and the server places it. Part of predicted movement state |
@@ -530,7 +531,8 @@ rest of the inventory, or a full stack of it replaces the slot. (The client
 just selects the slot itself when the hotbar already has the item.)
 `setSpeed` requires a finite numeric `value`, rounded to 0.25 steps and clamped
 to 0.25–4× for walking and flight while creative is active. `toggleBreakAny`
-allows mining normally unbreakable non-water blocks without a tool. Invisibility is a server player
+allows eligible non-liquid blocks to break in one input tick without a tool.
+`toggleFlight` changes permission to double-tap jump to fly. Revoking permission ends active flight. Invisibility is a server player
 flag consumed by mob and turret targeting.
 The server replies with `creative`; time changes also broadcast `dayTime`.
 Immortality prevents damage and returns a player who falls into the void to
@@ -860,7 +862,7 @@ Match players only. Sent once per simulation tick (20 per wall-clock second). Ea
 | `sprint`  | bool | Run while moving forward (R held or W tapped twice within 300 ms); ignored in water, on ladders, while crouching, eating or drawing a bow |
 | `strafe`  | number | -1..1 (D = 1, A = -1) |
 | `jump`    | bool   | Jump held (swim up in water, jump out at the surface) |
-| `flyToggle` | bool | Double-tap jump within 300 ms. Toggles flight while creative |
+| `flyToggle` | bool | Double-tap jump within 300 ms. Toggles active flight when creative flight is allowed |
 | `crouch`  | bool   | Crouch held (Shift, only while no screen is open) |
 | `draw`    | bool   | Right mouse held with a bow or crossbow in hand (the client sends it only then; the server ignores it without one): draws the bow or loads the crossbow |
 | `fire`    | bool   | A click (either button) with a loaded crossbow in hand: shoots its bolt this tick. Ignored without a crossbow |
@@ -1169,7 +1171,7 @@ reclaim.
 | `dayTime` | number        | Time of day at `tick`, 0..1 (see **Day and night**). Clients advance it with the ticks in `state` |
 | `dayFrozen` | bool        | Creative "Freeze time" is holding the clock: clients keep `dayTime` as is |
 | `creative` | bool | Whether this connection's player has creative mode active |
-| `immortal`,`flying`,`invisible`,`breakAny`,`infiniteItems` | bool | Creative control state |
+| `immortal`,`flying`,`flightAllowed`,`invisible`,`breakAny`,`infiniteItems` | bool | Creative control state |
 | `speed` | number | Creative player speed multiplier, 0.25–4× |
 | `quarryStones` | `{x,y,z,id}[]` | Quarry stones placed since generation (for their effects; streamed chunks already hold every edit) |
 | `doorTeams` | `{key,team}[]` | Reinforced door ownership by lower-half block coordinate key |
@@ -1287,7 +1289,7 @@ single-change form.
 ### `creative`
 
 Sent only to the localhost player after an accepted `creativeToggle` or
-`creativeAction`: `{enabled, immortal, flying, invisible, breakAny, infiniteItems, speed}`. The flags update
+`creativeAction`: `{enabled, immortal, flying, flightAllowed, invisible, breakAny, infiniteItems, speed}`. The flags update
 the private Creative Mode label, controls and crafting catalogue. With
 `infiniteItems`, using an item (placing a block, eating, throwing a grenade,
 hatching an egg, opening a crate, feeding a cow, fishing bait...) keeps it;
@@ -1947,9 +1949,10 @@ bottom-right and bottom-left screen quadrants within 3 s. The server confirms
 the toggle with `creative`; only that client shows the Creative Mode label.
 Clicking the label while the pointer is unlocked turns creative off. Creative
 mode gives access to the free catalogue and retains inventory on death.
-Its inventory controls set noon or midnight and toggle immortality, invisibility
-and flight. Inventory recipes cost nothing. Double-tapping jump also toggles flight
-while creative. Jump rises, crouch descends, horizontal flight is twice
+Immortality, invisibility, infinite items, one-tick breaking and flight
+permission are on when creative mode is enabled. Inventory recipes cost nothing.
+Use the inventory controls to change these settings or set noon or midnight.
+Double-tap jump to start or stop flying while flight permission is on. Jump rises, crouch descends, horizontal flight is twice
 walking speed, and flight has no gravity or fall damage. Acquired items remain
 when creative is turned off.
 

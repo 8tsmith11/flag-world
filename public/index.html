@@ -29,25 +29,37 @@
     </div>
   </div>
   <div id="lobby" class="screen hidden">
-    <div class="panel card">
-      <h1 class="secret-title">Flag World</h1>
-      <div class="row">
+    <div class="panel lobby-panel">
+      <header class="lobby-header">
+        <h1 class="secret-title">Flag World</h1>
+        <p id="lobby-world"></p>
+      </header>
+      <div class="lobby-fields">
         <label>Name <input id="lobby-name" maxlength="16" autocomplete="off"></label>
         <label>Team <select id="lobby-team"></select></label>
-        <button id="lobby-ready" type="button">Play</button>
       </div>
-      <ul id="lobby-players" class="players"></ul>
-      <div id="lobby-host" class="row" hidden>
-        <label>Seed <input id="lobby-seed" placeholder="random" maxlength="64" autocomplete="off"></label>
-        <label>World <select id="lobby-size"></select></label>
-        <label>Core <select id="lobby-core"></select></label>
-        <label>Continue <select id="lobby-save"><option value="">New world</option></select></label>
-        <button id="lobby-start" type="button" disabled>Play world</button>
+      <section class="lobby-roster" aria-labelledby="lobby-players-title">
+        <h2 id="lobby-players-title">Players</h2>
+        <ul id="lobby-players" class="players"></ul>
+      </section>
+      <details id="lobby-host" hidden>
+        <summary>World setup</summary>
+        <div class="lobby-fields">
+          <label>Continue <select id="lobby-save"><option value="">New world</option></select></label>
+          <label>Seed <input id="lobby-seed" placeholder="Random" maxlength="64" autocomplete="off"></label>
+          <label>World size <select id="lobby-size"></select></label>
+          <label>Core <select id="lobby-core"></select></label>
+        </div>
+      </details>
+      <div class="lobby-actions">
+        <button id="lobby-ready" class="lobby-primary" type="button">Ready up</button>
+        <button id="lobby-start" class="lobby-primary" type="button" hidden disabled>Start world</button>
       </div>
-      <div class="settings"><label>Music <input id="music-volume" type="range" min="0" max="1"> <span id="music-volume-value"></span></label></div>
-      <p id="lobby-world"></p>
-      <p id="lobby-waiting" class="hint">Waiting for the host to start…</p>
-      <p id="lobby-error" class="error"></p>
+      <p id="lobby-waiting" role="status"></p>
+      <p id="lobby-error" role="alert"></p>
+      <div class="lobby-music">
+        <label>Music <input id="music-volume" type="range" min="0" max="1"> <span id="music-volume-value"></span></label>
+      </div>
     </div>
   </div>
   <div id="match" class="screen hidden">
@@ -110,7 +122,7 @@
         <button type="button" data-creative-action="maxGoblinFortress">Max goblin fortress</button>
         <button id="creative-immortal" type="button" data-creative-action="toggleImmortal">Immortality: Off</button>
         <button id="creative-invisible" type="button" data-creative-action="toggleInvisible">Invisibility: Off</button>
-        <button id="creative-flight" type="button" data-creative-action="toggleFlight">Flight: Off</button>
+        <button id="creative-flight" type="button" data-creative-action="toggleFlight" title="Double-tap Jump to start or stop flying">Allow flight: Off</button>
         <button id="creative-break-any" type="button" data-creative-action="toggleBreakAny">Break any block: Off</button>
         <button id="creative-infinite" type="button" data-creative-action="toggleInfinite">Infinite items: Off</button>
         <label class="creative-speed" for="creative-speed">Player speed <output id="creative-speed-value">1×</output></label>
