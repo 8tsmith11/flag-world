@@ -7,6 +7,8 @@ import { createScene } from './render/scene.js';
 import { Sky } from './render/sky.js';
 import { Clouds } from './render/clouds.js';
 import { ChunkRenderer } from './render/chunkRenderer.js';
+import { PostFx } from './render/postFx.js';
+import { ATMOS } from './render/atmosphere.js';
 
 async function capture() {
   const start = performance.now();
@@ -47,9 +49,16 @@ async function capture() {
   const chunks = new ChunkRenderer(scene, world, viewDistance, renderer, { includeChunk, plantFade: false });
   const sky = new Sky(scene, { ambient, sun });
   const clouds = new Clouds(scene, world, mulberry32(C.seed));
+  // The lobby picture shows every effect (Ultra).
+  ATMOS.atmosLevel.value = 3;
+  const postFx = new PostFx(renderer);
+  postFx.setLevel(3);
+  clouds.setLevel(3);
+  sky.setWorld(world);
   sky.update(C.dayTime, camera);
   scene.background.setHex(0xc9afa2);
   scene.fog.color.copy(scene.background);
+  sky.dome.material.uniforms.skyHorizon.value.copy(scene.background);
   ambient.intensity *= 1.12;
   // Keep the low sun in the upper-right of the lobby composition.
   const towardIsland = camera.getWorldDirection(new THREE.Vector3()).setY(0).normalize();
@@ -61,6 +70,7 @@ async function capture() {
   sky.sun.scale.setScalar(0.76);
   sky.sun.lookAt(camera.position);
   sun.position.copy(sunPosition).normalize();
+  ATMOS.atmosSunDir.value.copy(sunPosition).normalize();
   chunks.daylight.value = LIGHTING.nightSky + (LIGHTING.daySky - LIGHTING.nightSky) * sky.daylight;
   chunks.daylight.tint.value.copy(sky.light.color);
   clouds.setTint(sky.tint);
@@ -78,7 +88,9 @@ async function capture() {
     }
     chunks.windTime.value = 0;
     chunks.lavaTexture.offset.set(0, 0);
-    renderer.render(scene, camera);
+    ATMOS.atmosTime.value = 0;
+    clouds.update(0, camera);
+    postFx.render(scene, camera);
     window.captureInfo = {
       seed: C.seed, worldSize: C.worldSize, core: world.core.kind, viewDistance,
       generationMs: Math.round(generated - start), renderMs: Math.round(performance.now() - generated),

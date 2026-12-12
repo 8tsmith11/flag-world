@@ -75,7 +75,7 @@ export function createChunkMesher(THREE) {
   }
 
   function createBuffers(animated=false) {
-    return { animated, positions: [], normals: [], colors: [], uvs: [], lights: [], wind: [], indices: [] };
+    return { animated, positions: [], normals: [], colors: [], uvs: [], lights: [], wind: [], flow: [], indices: [] };
   }
 
   // Face samples are outside the solid cell. Never average illumination across
@@ -120,7 +120,7 @@ export function createChunkMesher(THREE) {
       if(!sideA){const s=sampleLight(x+a[0],y+a[1],z+a[2]);block+=s[0];sky+=s[1];voidLight+=s[2];count++;}
       if(!sideB){const s=sampleLight(x+b[0],y+b[1],z+b[2]);block+=s[0];sky+=s[1];voidLight+=s[2];count++;}
       if(!sideA&&!sideB&&!diagonal){const s=sampleLight(x+d[0],y+d[1],z+d[2]);block+=s[0];sky+=s[1];voidLight+=s[2];count++;}
-      const value=faceValues[i];value.ao=1-occupied*C.aoStrength;
+      const value=faceValues[i];value.ao=C.ao[occupied];
       value.block=block/count;value.sky=sky/count;value.void=voidLight/count;
     }
     return faceValues;
@@ -229,18 +229,19 @@ export function createChunkMesher(THREE) {
     }
   }
 
-  function pushWaterFace(buf, face, x, y, z, color, light, heights, molten=false) {
+  // flow: [u, v, foam] per face: the direction (in the face's world-aligned
+  // texture coordinates) its surface pattern slides, and how much foam it has.
+  function pushWaterFace(buf, face, x, y, z, color, light, heights, molten=false, flow=null) {
     const base = buf.positions.length / 3;
     for (const [cx, cy, cz] of face.corners) {
       buf.positions.push(x + cx, y + (cy ? heights[cx + 2 * cz] : 0), z + cz);
       buf.normals.push(...face.dir);
       buf.colors.push(color.r * light, color.g * light, color.b * light);
       buf.lights.push(...sampleLight(x + face.dir[0], y + face.dir[1], z + face.dir[2]));
-      if(molten){
-        const u=face.dir[1]?x+cx:face.dir[0]?z+cz:x+cx;
-        const v=face.dir[1]?z+cz:y+(cy?heights[cx+2*cz]:0);
-        buf.uvs.push(u,v);
-      }
+      const u=face.dir[1]?x+cx:face.dir[0]?z+cz:x+cx;
+      const v=face.dir[1]?z+cz:y+(cy?heights[cx+2*cz]:0);
+      buf.uvs.push(u,v);
+      buf.flow.push(...(flow ?? [0, 0, 0]));
     }
     buf.indices.push(base, base + 1, base + 2, base + 2, base + 1, base + 3);
   }
@@ -396,6 +397,7 @@ export function createChunkMesher(THREE) {
     geo.setAttribute('color', new THREE.Float32BufferAttribute(buf.colors, 3));
     geo.setAttribute('voxelLight', new THREE.BufferAttribute(Uint8Array.from(buf.lights, n => Math.round(n * 255)), 3, true));
     if(buf.wind.length)geo.setAttribute('plantWind',new THREE.Float32BufferAttribute(buf.wind,1));
+    if(buf.flow.length)geo.setAttribute('waterFlow',new THREE.Float32BufferAttribute(buf.flow,3));
     geo.setIndex(buf.indices);
     if (buf.uvs.length === buf.positions.length / 3 * 2) {
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(buf.uvs, 2));
@@ -451,7 +453,7 @@ export function createChunkMesher(THREE) {
       lightBlocks.set(chunk.blocks.subarray(start,start+CHUNK_SIZE),1+LIGHT_SPAN*(z+1+LIGHT_SPAN*(y+1)));
     }
     const opaque = createBuffers();
-    const transparent = createBuffers(), glass = createBuffers(), lava = createBuffers();
+    const transparent = createBuffers(), glass = createBuffers(), lava = createBuffers(), water = createBuffers();
     // Every atlas tile shares one buffer and one draw call per chunk.
     const textured = createBuffers(), glow = createBuffers(), plants=createBuffers(true), frosted = createBuffers();
     const ore = textured, bricks = textured, goblinBricks = textured,
@@ -520,8 +522,21 @@ export function createChunkMesher(THREE) {
               while (depth < WATER_DEPTH.full && isWater(world.getBlock(x, y - depth - 1, z))) depth++;
               depthShade = 1 - WATER_DEPTH.darkest * Math.max(0, (depth - WATER_DEPTH.start) / (WATER_DEPTH.full - WATER_DEPTH.start));
             }
-            for (const face of visibleFaces) pushWaterFace(molten?lava:buf, face, x, y, z,
-              molten?WHITE:color, molten?1:face.shade*j*(face.dir[1] === 1 ? depthShade : 1), heights, molten);
+            // Surfaces slide downhill along their slope; a falling column's sides
+            // pour down. Foam where flow is fast and where falls land.
+            const falling = liquid(world.getBlock(x, y + 1, z));
+            const gx = (heights[1] + heights[3] - heights[0] - heights[2]) / 2;
+            const gz = (heights[2] + heights[3] - heights[0] - heights[1]) / 2;
+            const slope = Math.min(1, Math.hypot(gx, gz) * 3), scale = slope > 0 ? slope / Math.hypot(gx, gz) : 0;
+            let landing = 0;
+            if (!falling) for (const [dx, dz] of [[1,0],[-1,0],[0,1],[0,-1]])
+              if (liquid(world.getBlock(x + dx, y, z + dz)) && liquid(world.getBlock(x + dx, y + 1, z + dz))) landing = 1;
+            for (const face of visibleFaces) {
+              const flow = face.dir[1] === 1 ? [-gx * scale, -gz * scale, Math.min(1, slope * 0.8 + landing)]
+                : face.dir[1] === 0 && falling ? [0, -0.7, 0.08] : [0, 0, landing * 0.4];
+              pushWaterFace(molten?lava:water, face, x, y, z,
+                molten?WHITE:color, molten?1:face.shade*j*(face.dir[1] === 1 ? depthShade : 1), heights, molten, flow);
+            }
             continue;
           }
 
@@ -606,7 +621,7 @@ export function createChunkMesher(THREE) {
       }
     }
 
-    return { opaque: toGeometry(opaque), transparent: toGeometry(transparent), glass: toGeometry(glass), lava: toGeometry(lava),
+    return { opaque: toGeometry(opaque), transparent: toGeometry(transparent), glass: toGeometry(glass), lava: toGeometry(lava), water: toGeometry(water),
       textured: toGeometry(textured), glow: toGeometry(glow), plants: toGeometry(plants), frosted: toGeometry(frosted) };
   }
 

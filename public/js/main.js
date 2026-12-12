@@ -14,7 +14,7 @@ import { C2S, S2C, DEATH_CAUSE, FLAG_EVENT, TEAMS, ENTITY_TYPE } from '/shared/p
 import { WorldReceiver, ChunkStream } from './worldStreamClient.js';
 import './hoverTips.js';
 import {
-  BLOCK, blocksAttack, canBreak, breakTicks, getBlockDef, isTargetable, isLava, isLiquid, isDoor, doorState, isMatureCrop, isFurnace, isChest, isAnvil, isFlowingWater, fluidKind,
+  BLOCK, blocksAttack, canBreak, breakTicks, getBlockDef, isTargetable, isLava, isLiquid, isDoor, doorState, isMatureCrop, isFurnace, isChest, isAnvil, isFlowingWater, fluidKind, isWater,
 } from '/shared/blocks.js';
 import { breakingStats, rangedStats } from '/shared/tools.js';
 import { getItemDef, ITEM, itemForBlock } from '/shared/items.js';
@@ -39,11 +39,14 @@ import { ANCIENTS, inAncientArena } from '/shared/ancients.js';
 import { QuestScreen } from './questScreen.js';
 import { DepotRenderer } from './render/depotRenderer.js';
 import { checkDepotSite, DOCK, DOCK_DIRS } from '/shared/merchant.js';
-import { SPYGLASS, VIEW_DISTANCE_MAX as SPY_MAX, DRAWBRIDGE, FAR_TERRAIN } from '/shared/config.js';
+import { SPYGLASS, VIEW_DISTANCE_MAX as SPY_MAX, DRAWBRIDGE, FAR_TERRAIN, ATMOSPHERE } from '/shared/config.js';
 import { drawbridgeCell } from '/shared/drawbridge.js';
 import { createScene, setViewDistance } from './render/scene.js';
 import { Clouds } from './render/clouds.js';
 import { Sky } from './render/sky.js';
+import { PostFx } from './render/postFx.js';
+import { AmbientParticles } from './render/ambientParticles.js';
+import { ATMOS, heightFogOn } from './render/atmosphere.js';
 import { ChunkRenderer } from './render/chunkRenderer.js';
 import { EntityRenderer } from './render/entityRenderer.js';
 import { BlockHighlight } from './render/blockHighlight.js';
@@ -109,10 +112,34 @@ const graphics = new GraphicsSettings(renderer, (g) => {
   viewDistance = g.viewDistance;
   setViewDistance(scene, camera, viewDistance, sky?.fogScale ?? 1, lodDistance);
   if (chunks) { chunks.setViewDistance(viewDistance); chunks.lod.setQuality(g.lodCoarseDistance); }
+  applyEffects(g.effects);
 });
 viewDistance = graphics.viewDistance;
 setViewDistance(scene, camera, viewDistance, 1, lodDistance);
 const sky = new Sky(scene, { ambient, sun });
+// Visual effects by graphics preset (atmosphere, clouds, post effects, particles).
+const postFx = new PostFx(renderer);
+let particles = null;
+function applyEffects(level) {
+  ATMOS.atmosLevel.value = level;
+  postFx.setLevel(level);
+  clouds?.setLevel(level);
+  particles?.setLevel(level);
+}
+// Underwater (Medium+): blue-green fog close in, caustics below the surface.
+function updateUnderwater() {
+  const eye = world && ATMOS.atmosLevel.value >= 1
+    ? world.getBlock(Math.floor(camera.position.x), Math.floor(camera.position.y), Math.floor(camera.position.z)) : 0;
+  if (!isWater(eye)) { ATMOS.atmosUnderwater.value.x = 0; return false; }
+  let top = Math.floor(camera.position.y);
+  while (top < camera.position.y + 64 && isWater(world.getBlock(Math.floor(camera.position.x), top + 1, Math.floor(camera.position.z)))) top++;
+  ATMOS.atmosUnderwater.value.set(1, top + 1);
+  scene.fog.color.setHex(ATMOSPHERE.underwaterFog);
+  scene.fog.near = ATMOSPHERE.underwaterNear; scene.fog.far = ATMOSPHERE.underwaterFar;
+  sky.dome.material.uniforms.skyHorizon.value.copy(scene.fog.color);
+  heightFogOn(false);
+  return true;
+}
 // The match clock, for the time of day: the time of day and tick from
 // WELCOME, and the latest server tick and when it arrived (performance.now()),
 // so time runs on smoothly between messages.
@@ -695,6 +722,10 @@ function startGame(msg, generated) {
     chunks.lod.setColumns(columns);
   };
   clouds = new Clouds(scene, world);
+  sky.setWorld(world);
+  particles?.dispose();
+  particles = new AmbientParticles(scene, world);
+  applyEffects(graphics.effects);
   furnaceEffects = new FurnaceEffects(scene, world);
   fluidRenderer?.dispose();fluidRenderer=new FluidRenderer(scene);
   fluidRenderer.sync(msg.fluidNodes??[]);
@@ -1347,7 +1378,7 @@ function frame(now) {
     if(chunks.error){stopLoading();status.textContent=`Could not render the world: ${chunks.error.message}`;}
     else if(got===need&&done===need){stopLoading();music.fadeOut();audioMixer.start(world);status.textContent='Click to play';showScreen(mode===MODE.DEAD?'death':mode===MODE.ENDED?'end':'overlay');}
   }
-  clouds?.update(dt);
+  clouds?.update(dt, camera);
   // Day and night, from the match clock.
   let audioDayTime = 0;
   if (dayClock) {
@@ -1367,6 +1398,9 @@ function frame(now) {
     setViewDistance(scene, camera, spyglassView ? spyglassDistance() : viewDistance, sky.fogScale, ancientKind ? 0 : lodDistance);
     clouds?.setTint(sky.tint);
   }
+  const underwater = updateUnderwater();
+  particles?.update(dt, camera, renderer, { day: sky.daylight, hidden: underwater || !dayClock
+    || inAncientArena(world, camera.position.x, camera.position.z) || (!!world && inDragonArena(world, camera.position.x, camera.position.z)) });
   furnaceEffects?.update(dt, camera.position, chunks.viewDistance);
   fluidRenderer?.update(dt);
   quarryEffects?.update(dt, camera.position, chunks.viewDistance);
@@ -1394,7 +1428,7 @@ function frame(now) {
     y: camera.position.y - 0.4, z: camera.position.z - Math.sin(input.yaw) * 0.3 }, grapple);
   // Frost from an Ice Sword hit rims the screen while it slows you.
   document.body.classList.toggle('frosted', playing && player.state.slowTicks > 0);
-  renderer.render(scene, camera);
+  postFx.render(scene, camera);
   const { calls: drawCalls, triangles } = renderer.info.render;
   if (playing && !inventoryScreen.open) {
     const s = player.state;

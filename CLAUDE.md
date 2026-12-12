@@ -564,10 +564,27 @@ Dragon Lord, the frozen island, Void Eels, the Ancient Monkeys).
   checks feature summaries, stream encoding and edit broadcasts.
 - `node scripts/worldgen-benchmark.js [seeds] [teams] [sizes]` prints
   generation time and memory per size (one child process each).
+- Atmosphere and effects scale with the graphics preset (`effects` in
+  `GRAPHICS.presets`, 0 Low to 3 Ultra; tuning `ATMOSPHERE`). One set of
+  shared uniforms (`ATMOS`, `public/js/render/atmosphere.js`) drives fog
+  (haze from the detail edge while far terrain is on, height fog, fog banks,
+  desaturation, sun-lit fog colour), the sky dome (`render/sky.js`: horizon is
+  the fog colour, Milky Way, aurora, twinkling and shooting stars) and terrain
+  light touches in `litMaterial` (sky/ground tint, sun-facing faces, cloud
+  shadows, flicker, underwater caustics). Materials that should match the
+  world's fog call `patchFog`. Water and lava have their own materials
+  (`render/waterMaterial.js`): the mesher gives liquid faces a `waterFlow`
+  attribute (direction and foam) and the pattern slides along it. High+
+  renders through `render/postFx.js` (bloom from surfaces pushed past white by
+  `GLOW_BOOST`, sun glare and flare; Ultra god rays and heat shimmer) and runs
+  `render/ambientParticles.js` (fireflies, leaves, motes, snow, embers, wisps,
+  fall mist). Clouds: sunlit sheets, thicker and blocky overhead on High+.
 - `public/capture.html` renders the fixed Large Great Tree scene in
   `LOBBY_CAPTURE`. The still camera builds full meshes through the world
   bounds for every chunk in view, including small plants beyond the match's
-  fade distance. `scripts/capture-lobby.js` captures it as `public/img/lobby.png`.
+  fade distance, with no LOD. `npm run lobby-shot` (`scripts/capture-lobby.js`) retakes
+  `public/img/lobby.png` in one step: its own server on port 3018, Playwright found or
+  installed once into `~/.cache/flag-world-tools`, one line of output.
 
 ## File layout
 
@@ -660,7 +677,11 @@ public/
     render/
       scene.js               Renderer, camera, lights, fog tied to view distance
       clouds.js              Drifting cloud layers (island worlds)
-      sky.js                 Day/night: sun, moon, stars, sky and fog color, lights
+      sky.js                 Day/night: sun, moon, stars, sky dome and fog color, lights
+      atmosphere.js          Shared atmosphere uniforms: fog, sky colour, terrain light touches
+      waterMaterial.js       Flowing water and lava materials (reflections, glints, foam), glow boost
+      postFx.js              High+ post effects: bloom, glare and flare, god rays, heat shimmer
+      ambientParticles.js    High+ particles: fireflies, leaves, motes, snow, embers, wisps, fall mist
       mesher.js              Chunk -> BufferGeometry (visible cube faces; shaped blocks as colored boxes)
       chunkRenderer.js       Prioritizes nearby and visible chunks, installs meshes and fades in detail
       lodRenderer.js         Far-terrain LOD: coarse region meshes past the view distance

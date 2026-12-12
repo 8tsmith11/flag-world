@@ -20,7 +20,10 @@ export const VIEW_DISTANCE_MIN = 64;
 export const FAR_TERRAIN = {
   distance: 2432, coarseDistance: 112, fineMargin: 48, editMs: 500,
   fadeTickMs: 25, fadeTicks: 10, fadeDistance: 24,
-  fogNear: 52, haze: 0.60, hazeFalloff: 330,
+  fogNear: 52,
+  // Sky exposure of a far-terrain top under cover (canopy, overhangs): detail
+  // lighting lets sky light in from the side there, so it is shade, not black.
+  coveredSky: 0.45,
   shadeSoftNear: 120, shadeSoftFar: 480, shadeSoftStrength: 0.45,
   positionScale: 4,
 };
@@ -31,14 +34,33 @@ export const FAR_TERRAIN = {
 // up at highFps or more and keeps it only at keepFps or more.
 export const GRAPHICS = {
   presets: {
-    low: { viewDistance: 72, lodCoarseDistance: FAR_TERRAIN.coarseDistance, pixelRatio: 0.75 },
-    medium: { viewDistance: 144, lodCoarseDistance: 256, pixelRatio: 1 },
-    high: { viewDistance: 208, lodCoarseDistance: 384, pixelRatio: 1.5 },
-    ultra: { viewDistance: 288, lodCoarseDistance: 576, pixelRatio: 2 },
+    low: { viewDistance: 72, lodCoarseDistance: FAR_TERRAIN.coarseDistance, pixelRatio: 0.75, effects: 0 },
+    medium: { viewDistance: 144, lodCoarseDistance: 256, pixelRatio: 1, effects: 1 },
+    high: { viewDistance: 208, lodCoarseDistance: 384, pixelRatio: 1.5, effects: 2 },
+    ultra: { viewDistance: 288, lodCoarseDistance: 576, pixelRatio: 2, effects: 3 },
   },
   autoStart: 'medium', settleSeconds: 3, measureSeconds: 6, lowFps: 40, highFps: 57, keepFps: 50,
 };
 export const VIEW_DISTANCE_MAX = 320;
+// Atmosphere and visual effects (public/js/render/atmosphere.js, postFx.js,
+// ambientParticles.js). Effects levels: 0 Low, 1 Medium, 2 High, 3 Ultra.
+// Fog: haze starts hazeStart of the detailed distance out; height fog is
+// densest at the lowest island bottoms and thins upward to heightSurface of
+// its density at the central island's surface.
+export const ATMOSPHERE = {
+  hazeStart: 0.5, haze: 0.8, hazeFalloff: 260, desaturate: 0.4,
+  heightDensity: 0.003, heightSurface: 0.04, heightMax: 0.85,
+  bankScale: 220, bankDrift: 3, bankStrength: 0.8,
+  sunFog: 0.75, sunFogPower: 6, zenith: 0.62,
+  sunFace: 0.25, groundTint: [1, 0.94, 0.86], skyTint: [0.95, 0.98, 1],
+  flicker: 0.1, cloudShadow: 0.28, cloudShadowScale: 1 / 110,
+  milkyWay: 0.24, aurora: 0.35, starTwinkle: 0.3, shootingStars: [8, 25],
+  underwaterFog: 0x1d5c7a, underwaterNear: 1, underwaterFar: 36, caustics: 0.4,
+  waterFresnel: 0.65, waterGlint: 5, waterFlow: 0.4, lavaFlow: 0.18, foam: 0.4,
+  bloomThreshold: 1, bloomStrength: 0.55, lavaBoost: 1.6, sunBoost: 1.5,
+  godRays: 0.55, godRaySamples: 48, flare: 0.16, heatShimmer: 0.004,
+  particles: { fireflies: 50, leaves: 60, motes: 120, snow: 700, embers: 260, wisps: 24, mist: 160 },
+};
 // Match saves (server/save.js): written every autosaveMinutes and when the
 // server stops; the lobby lists the newest `listed`.
 export const SAVES = { autosaveMinutes: 3, listed: 12 };
@@ -686,7 +708,7 @@ export const BLOCK_TEXTURE = { tileSize: 64, tileStride: 128, atlasColumns: 4 };
 
 // Baked voxel illumination. Runtime edits are bounded by maxLevel.
 export const LIGHTING = {
-  maxLevel: ELEMENTAL.lavaEmission, torchEmission: 12, openAirLoss: 1, voidLevel: 5, voidAirLoss: 3,
+  maxLevel: ELEMENTAL.lavaEmission, torchEmission: 12, openAirLoss: 2, voidLevel: 5, voidAirLoss: 3,
   voidTint: [0.65, 0.77, 1], voidDay: 0.3, voidNight: 0.045, ambientFloor: 0.008, nightSky: 0.035, daySky: 1,
   // Extra night light under fully open sky only: scaled by skylight^4, so
   // forest shade and caves stay as dark as before.
@@ -695,7 +717,9 @@ export const LIGHTING = {
   // Sky light lost per block of these it passes down through (a block def's
   // skyFilter): deep water goes dark; the Great Tree's leaves shade, not black out.
   skyFilter: { water: 0.18, giantLeaves: 0.5 },
-  blockStrength: 1.25, blockTint: [1, 0.72, 0.4], aoStrength: 0.18,
+  blockStrength: 1.25, blockTint: [1, 0.72, 0.4],
+  // Corner brightness by how many of a vertex's three neighbours are solid.
+  ao: [1, 0.78, 0.64, 0.52],
   // Finished chunk meshes installed per frame (and no more than buildBudgetMs
   // of work) and combined lighting/mesh jobs in flight per worker.
   buildsPerFrame: 12, buildBudgetMs: 4, unloadMargin: 32, meshWorkerBatch: 5,
@@ -719,12 +743,12 @@ export const MESH_COLUMN_REACH = LIGHT_CHUNK_REACH + 1;
 
 export const SKY_SETTINGS = {
   dayColor: 0x9fd4ff, nightColor: 0x02040a, dawnColor: 0xcdd5ed, duskColor: 0xe9aa68,
-  sunColor: 0xffedc9, moonColor: 0xa6a5e7, nightAmbient: 0x666b9c,
+  sunColor: 0xffedc9, moonColor: 0xa6a5e7, nightAmbient: 0x666b9c, dayZenith: 0x5d9fe8, nightZenith: 0x010207,
   ambientDay: 1.1, ambientNight: 0.04, sunDay: 1.5, sunNight: 0.012,
   nightFog: 0.6, fogStart: 0.55, distance: 300, stars: 4600, starSize: 0.8,
   tilt: 0.35, daylightRange: [-0.18, 0.2], glowRange: 0.32, glowStrength: 0.75,
   starFade: 1.2, starOpacity: 0.7, starRotation: 0.12,
-  sunRadius: 18, moonRadius: 11, discSegments: 24, discDistance: 0.9,
+  sunRadius: 18, moonRadius: 11, sunGlow: 4, moonGlow: 3, discDistance: 0.9,
   farScale: 0.85, sunHorizon: -0.15, moonHorizon: 0.15,
   cloudNightTint: 0.06, cloudGlowTint: 0.32, seed: 0x4172ce,
 };

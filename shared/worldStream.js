@@ -10,7 +10,7 @@
 //               row, which sky/void lighting needs across the whole world.
 // Compression is done by the caller (zlib on the server, DecompressionStream
 // in the browser).
-import { CHUNK_SIZE } from './config.js';
+import { CHUNK_SIZE, FAR_TERRAIN } from './config.js';
 import { BLOCK, getBlockDef, isWater, isLava } from './blocks.js';
 import { chunkKey } from './world.js';
 
@@ -319,7 +319,7 @@ export function lodRuns(world, cx, cz, edits) {
           if (FAMILY[id] !== family || FAMILY[at(top + 1, p)] === family) continue;
           tally(upper, id);
           exposed++;
-          sky += top >= opaqueTop[p] ? 1 : 0;
+          sky += top >= opaqueTop[p] ? 1 : FAR_TERRAIN.coveredSky;
           glow = Math.max(glow, LOD_EMISSION[id]);
           break;
         }

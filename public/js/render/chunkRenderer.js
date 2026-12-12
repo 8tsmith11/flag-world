@@ -9,6 +9,9 @@ import { tileCanvas } from './blockTiles.js';
 
 import * as THREE from 'three';
 import { litMaterial } from './voxelLighting.js';
+import { ATMOS, setWorldFog } from './atmosphere.js';
+import { waterMaterial, lavaMaterial, glowMaterial } from './waterMaterial.js';
+import { ATMOSPHERE } from '/shared/config.js';
 import { CHUNK_SIZE, LIGHTING as C, GLASS_SETTINGS, FAR_TERRAIN, MESH_COLUMN_REACH as COLUMN_REACH } from '/shared/config.js';
 import { chunkKey } from '/shared/world.js';
 import { MeshWorkerClient, restoreGeometries } from './meshWorkerClient.js';
@@ -115,8 +118,8 @@ export class ChunkRenderer {
     this.atlas = blockAtlas(renderer);
     const textured = litMaterial(new THREE.MeshBasicMaterial({ map: this.atlas, vertexColors: true }),this.daylight);
     this.texturedMaterial = textured;
-    this.glowMaterial = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true,
-      opacity: 0.75, depthWrite: false });
+    this.glowMaterial = glowMaterial();
+    this.waterMaterial = waterMaterial(this.daylight);
     this.transparentMaterial = litMaterial(new THREE.MeshBasicMaterial({
       vertexColors: true,
       transparent: true,
@@ -128,13 +131,15 @@ export class ChunkRenderer {
     this.frostedMaterial = litMaterial(new THREE.MeshBasicMaterial({ map: this.atlas, vertexColors: true,
       transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide }), this.daylight);
     this.lavaTexture=lavaTexture();
-    this.lavaMaterial=new THREE.MeshBasicMaterial({map:this.lavaTexture,vertexColors:true,side:THREE.DoubleSide});
+    this.lavaMaterial=lavaMaterial(this.lavaTexture);
     this.glassMaterial = litMaterial(new THREE.MeshBasicMaterial({ vertexColors: true,
       transparent: true, opacity: GLASS_SETTINGS.opacity, depthWrite: false }),this.daylight);
     const plants=plantMaterial(this.daylight,this.windTime,plantFade);this.plantMaterial=plants.material;this.plantReady=plants.ready;
     this.fade=new TerrainFade(world);
     this.fade.setViewDistance(viewDistance);
-    this.materials=[this.opaqueMaterial,this.texturedMaterial,this.glowMaterial,this.transparentMaterial,
+    ATMOS.atmosHazeStart.value = viewDistance * ATMOSPHERE.hazeStart;
+    setWorldFog(world);
+    this.materials=[this.opaqueMaterial,this.texturedMaterial,this.glowMaterial,this.transparentMaterial,this.waterMaterial,
       this.frostedMaterial,this.lavaMaterial,this.glassMaterial,this.plantMaterial];
     this.fadingMaterials=new Map();
     for(const material of this.materials) {
@@ -155,23 +160,24 @@ export class ChunkRenderer {
   setViewDistance(distance) {
     this.viewDistance = distance;
     this.fade.setViewDistance(distance);
+    ATMOS.atmosHazeStart.value = distance * ATMOSPHERE.hazeStart;
     this.queueFrom = null;
     this.lod.setDistances(distance, this.lodDistance);
-    this.fade.uniforms.terrainFadeEnabled.value = this.lod.enabled&&!this.lod.suspended;
+    this.fade.uniforms.terrainFadeEnabled.value = this.lod.enabled&&!this.lod.suspended;ATMOS.atmosHaze.value=+this.fade.uniforms.terrainFadeEnabled.value;
   }
 
   // How far the low-detail far terrain reaches (0 or <= the view distance: none).
   setLodDistance(distance) {
     this.lodDistance = distance;
     this.lod.setDistances(this.viewDistance, distance);
-    this.fade.uniforms.terrainFadeEnabled.value = this.lod.enabled&&!this.lod.suspended;
+    this.fade.uniforms.terrainFadeEnabled.value = this.lod.enabled&&!this.lod.suspended;ATMOS.atmosHaze.value=+this.fade.uniforms.terrainFadeEnabled.value;
   }
 
   setLodSuspended(suspended) {
     if(this.lod.suspended===suspended)return;
     this.lod.suspended=suspended;
     this.lod.queueFrom=null;
-    this.fade.uniforms.terrainFadeEnabled.value=this.lod.enabled&&!suspended;
+    this.fade.uniforms.terrainFadeEnabled.value=this.lod.enabled&&!suspended;ATMOS.atmosHaze.value=+this.fade.uniforms.terrainFadeEnabled.value;
   }
 
   // A block change can expose faces in neighbouring chunks when it sits on a border.
@@ -401,9 +407,10 @@ export class ChunkRenderer {
       transparent: geo.transparent && new THREE.Mesh(geo.transparent, this.transparentMaterial),
       frosted: geo.frosted && new THREE.Mesh(geo.frosted, this.frostedMaterial),
       lava: geo.lava && new THREE.Mesh(geo.lava, this.lavaMaterial),
+      water: geo.water && new THREE.Mesh(geo.water, this.waterMaterial),
       glass: geo.glass && new THREE.Mesh(geo.glass, this.glassMaterial),
     };
-    entry.draws=[entry.opaque,entry.textured,entry.glow,entry.transparent,entry.frosted,entry.lava,entry.glass,entry.plants].filter(Boolean);
+    entry.draws=[entry.opaque,entry.textured,entry.glow,entry.transparent,entry.water,entry.frosted,entry.lava,entry.glass,entry.plants].filter(Boolean);
     for(const mesh of entry.draws) {
       // Terrain vertices already use world coordinates; these transforms never change.
       mesh.matrixAutoUpdate=false;
@@ -419,6 +426,7 @@ export class ChunkRenderer {
       entry.transparent.renderOrder = 1;
       this.scene.add(entry.transparent);
     }
+    if (entry.water) { entry.water.renderOrder = 1; this.scene.add(entry.water); }
     if (entry.frosted) { entry.frosted.renderOrder = 1; this.scene.add(entry.frosted); }
     if(entry.lava){entry.lava.renderOrder=2;this.scene.add(entry.lava);}
     if (entry.glass) { entry.glass.renderOrder = 1; this.scene.add(entry.glass); }

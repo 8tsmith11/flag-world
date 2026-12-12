@@ -28,13 +28,14 @@ export class BlueprintPreview {
     this.scene.add(this.group);
     const daylight = { value: LIGHTING.daySky, tint: { value: new THREE.Color(0xffedc9) } };
     this.materials = {
-      opaque: litMaterial(new THREE.MeshBasicMaterial({ vertexColors: true }), daylight),
-      textured: litMaterial(new THREE.MeshBasicMaterial({ map: atlas, vertexColors: true }), daylight),
+      opaque: litMaterial(new THREE.MeshBasicMaterial({ vertexColors: true }), daylight, { atmosphere: false }),
+      textured: litMaterial(new THREE.MeshBasicMaterial({ map: atlas, vertexColors: true }), daylight, { atmosphere: false }),
       glow: new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.75, depthWrite: false }),
       transparent: litMaterial(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.7, depthWrite: false,
-        side: THREE.DoubleSide }), daylight),
-      glass: litMaterial(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.45, depthWrite: false }), daylight),
+        side: THREE.DoubleSide }), daylight, { atmosphere: false }),
+      glass: litMaterial(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.45, depthWrite: false }), daylight, { atmosphere: false }),
       lava: new THREE.MeshBasicMaterial({ vertexColors: true }),
+      get water() { return this.transparent; },
       plants: plantMaterial(daylight, { value: 0 }).material,
     };
     this.layerBox = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)),
@@ -106,7 +107,7 @@ export class BlueprintPreview {
 
   dispose() {
     for (const mesh of this.group.children.splice(0)) mesh.geometry.dispose();
-    for (const m of Object.values(this.materials)) m.dispose();
+    for (const m of new Set(Object.values(this.materials))) m.dispose();
     this.renderer.dispose();
   }
 }

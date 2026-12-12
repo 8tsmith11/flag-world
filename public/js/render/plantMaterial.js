@@ -16,7 +16,7 @@ export function plantMaterial(daylight,time,fade=true) {
    context.drawImage(image,index%C.atlasColumns*C.atlasStride+pad,Math.floor(index/C.atlasColumns)*C.atlasStride+pad,C.atlasTile,C.atlasTile);resolve();};
   image.onerror=()=>reject(new Error(`Missing plant texture ${getBlockDef(id).icon}`));image.src=getBlockDef(id).icon;
  }))).then(()=>{texture.needsUpdate=true;});
- const material=litMaterial(new THREE.MeshBasicMaterial({map:texture,vertexColors:true,alphaTest:C.alphaTest,side:THREE.DoubleSide}),daylight);
+ const material=litMaterial(new THREE.MeshBasicMaterial({map:texture,vertexColors:true,alphaTest:C.alphaTest,side:THREE.DoubleSide}),daylight,{faces:false});
  const lighting=material.onBeforeCompile;
  material.onBeforeCompile=shader=>{
   lighting(shader);shader.uniforms.plantTime=time;

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CHUNK_SIZE as S, FAR_TERRAIN } from '/shared/config.js';
+import { patchFog } from './atmosphere.js';
 
 // One byte per chunk, packed into a 2D texture. Zero means LOD, 255 means
 // detail, and other values encode the start tick of a short dither fade.
@@ -116,16 +117,9 @@ export class TerrainFade {
            if (min(1.0, detail * 1.7) <= terrainDither()) discard;`;
       shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
         uniform bool terrainFadeEnabled;
-        ${ditherCode}`)
-        .replace('#include <fog_fragment>', `
-          #ifdef USE_FOG
-            float fogFactor = smoothstep(fogNear, fogFar, vFogDepth);
-            if (terrainFadeEnabled) {
-              float distanceIntoHaze = max(0.0, vFogDepth - fogNear);
-              fogFactor = max(fogFactor, ${FAR_TERRAIN.haze} * (1.0 - exp(-distanceIntoHaze / ${FAR_TERRAIN.hazeFalloff.toFixed(1)})));
-            }
-            gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, fogFactor);
-          #endif`);
+        ${ditherCode}`);
+      // Haze, height fog and sun-lit fog colour (atmosphere.js).
+      patchFog(shader);
       if (dither) shader.fragmentShader = shader.fragmentShader.replace('#include <clipping_planes_fragment>',
         `#include <clipping_planes_fragment>\nif (terrainFadeEnabled) { ${discard} }`);
     };

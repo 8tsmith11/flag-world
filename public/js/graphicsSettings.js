@@ -41,6 +41,9 @@ export class GraphicsSettings {
     this.applyPixelRatio();
   }
 
+  // Visual effects level (0 Low .. 3 Ultra): the preset's, or the detected level's.
+  get effects() { return G.presets[this.preset in G.presets ? this.preset : this.level].effects; }
+
   applyPixelRatio() { this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.pixelRatio)); }
 
   save(detected = !this.detecting) {
