@@ -23,50 +23,55 @@ const smoothstep = (lo, hi, v) => {
   return t * t * (3 - 2 * t);
 };
 
-// Pixel-art sun and moon, drawn once on canvases (no image files). Each
-// texel is a block-sized pixel, so they suit the voxel world.
-const SKY_PIXELS = 32;
-function pixelCanvas(draw, size = SKY_PIXELS) {
+// The sun, moon and their glows, drawn once on canvases (no image files).
+function skyCanvas(draw, size = 128) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;
   draw(canvas.getContext('2d'), size);
   return canvas;
 }
-function pixelDisc(g, n, radius, shade) {
-  const c = n / 2;
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-    const dx = x + 0.5 - c, dy = y + 0.5 - c, d = Math.hypot(dx, dy);
-    if (d > radius) continue;
-    g.fillStyle = shade(dx, dy, d / radius);
-    g.fillRect(x, y, 1, 1);
-  }
-}
+// The sun: a smooth bright disc with a soft warm rim (smooth at any size).
 function sunCanvas() {
-  return pixelCanvas((g, n) => {
-    const random = mulberry32(C.seed ^ 0x5a17);
-    pixelDisc(g, n, n / 2 - 1, (dx, dy, r) => {
-      if (r > 0.9) return '#ffe7a8';
-      if (r > 0.76) return random() < 0.3 ? '#fff0c0' : '#ffeab0';
-      return r < 0.42 ? '#fffef8' : random() < 0.18 ? '#fffbe6' : '#fff6d6';
-    });
-  });
+  return skyCanvas((g, n) => {
+    const c = n / 2, gradient = g.createRadialGradient(c, c, 0, c, c, c);
+    gradient.addColorStop(0, 'rgba(255,254,248,1)');
+    gradient.addColorStop(0.55, 'rgba(255,246,214,1)');
+    gradient.addColorStop(0.88, 'rgba(255,231,168,1)');
+    gradient.addColorStop(0.96, 'rgba(255,222,150,0.9)');
+    gradient.addColorStop(1, 'rgba(255,222,150,0)');
+    g.fillStyle = gradient;
+    g.fillRect(0, 0, n, n);
+  }, 128);
 }
+// The moon: a smooth pale disc, a little darker at the limb, with soft
+// craters (always full).
 function moonCanvas() {
-  return pixelCanvas((g, n) => {
-    const random = mulberry32(C.seed ^ 0x3007);
-    const craters = [[-4, -5, 3.2], [5, 2, 4.2], [-5, 6, 2.2], [3, -8, 1.8], [-9, 0, 1.6], [8, -4, 1.4]];
-    pixelDisc(g, n, n / 2 - 2, (dx, dy, r) => {
-      for (const [cx, cy, cr] of craters) {
-        const d = Math.hypot(dx - cx, dy - cy);
-        if (d <= cr) return d > cr - 1 && dx - cx < 0 ? '#c9cbe0' : '#a9abc6';
-      }
-      if (r > 0.88) return '#b9bbd6';
-      return random() < 0.12 ? '#e2e3f2' : '#d4d6ea';
-    });
-  });
+  return skyCanvas((g, n) => {
+    const c = n / 2, r = c - 2;
+    g.save();
+    g.beginPath(); g.arc(c, c, r, 0, Math.PI * 2); g.clip();
+    const base = g.createRadialGradient(c - r * 0.2, c - r * 0.2, 0, c, c, r);
+    base.addColorStop(0, '#eceef8'); base.addColorStop(0.7, '#d6d8ea'); base.addColorStop(1, '#b3b5cf');
+    g.fillStyle = base; g.fillRect(0, 0, n, n);
+    const craters = [[-0.3, -0.35, 0.24], [0.38, 0.12, 0.3], [-0.38, 0.45, 0.16], [0.2, -0.6, 0.13],
+      [-0.68, 0, 0.12], [0.6, -0.3, 0.1], [0.05, 0.6, 0.18], [-0.05, 0.05, 0.1]];
+    for (const [x, y, size] of craters) {
+      const cx = c + x * r, cy = c + y * r, cr = size * r;
+      const crater = g.createRadialGradient(cx + cr * 0.2, cy + cr * 0.2, 0, cx, cy, cr);
+      crater.addColorStop(0, 'rgba(150,152,180,0.55)'); crater.addColorStop(0.7, 'rgba(160,162,188,0.35)');
+      crater.addColorStop(1, 'rgba(160,162,188,0)');
+      g.fillStyle = crater; g.beginPath(); g.arc(cx, cy, cr, 0, Math.PI * 2); g.fill();
+    }
+    g.restore();
+    // A soft edge rather than a hard one.
+    g.globalCompositeOperation = 'destination-in';
+    const edge = g.createRadialGradient(c, c, r - 2, c, c, r);
+    edge.addColorStop(0, 'rgba(0,0,0,1)'); edge.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = edge; g.fillRect(0, 0, n, n);
+  }, 128);
 }
 function glowCanvas(color) {
-  return pixelCanvas((g, n) => {
+  return skyCanvas((g, n) => {
     const gradient = g.createRadialGradient(n / 2, n / 2, 0, n / 2, n / 2, n / 2);
     gradient.addColorStop(0, `rgba(${color},0.55)`);
     gradient.addColorStop(0.25, `rgba(${color},0.22)`);
@@ -82,10 +87,9 @@ function atSkyDepth(material) {
   };
   return material;
 }
-function skyQuad(canvas, size, { pixelated = true, additive = false } = {}) {
+function skyQuad(canvas, size, { additive = false } = {}) {
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  if (pixelated) { texture.magFilter = THREE.NearestFilter; texture.minFilter = THREE.NearestFilter; texture.generateMipmaps = false; }
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), atSkyDepth(new THREE.MeshBasicMaterial({
     map: texture, transparent: true, fog: false, depthWrite: false,
     blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
@@ -96,7 +100,7 @@ function skyQuad(canvas, size, { pixelated = true, additive = false } = {}) {
 // A textured body with its glow behind it, facing the camera as one group.
 function body(canvas, radius, glowColor, glowScale) {
   const group = new THREE.Group();
-  const glow = skyQuad(glowCanvas(glowColor), radius * 2 * glowScale, { pixelated: false, additive: true });
+  const glow = skyQuad(glowCanvas(glowColor), radius * 2 * glowScale, { additive: true });
   const face = skyQuad(canvas, radius * 2);
   glow.renderOrder = -2;
   group.add(glow, face);

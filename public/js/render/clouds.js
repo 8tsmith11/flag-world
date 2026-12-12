@@ -71,16 +71,16 @@ export class Clouds {
     this.layers = [];
     this.thick = [];
     const span = Math.max(world.sizeX, world.sizeZ) + OVERHANG * 2;
-    const overhead = C.overhead;
-    for (const [index, [height, opacity, drift, blobs]] of [...LAYERS,
-      [overhead.height, overhead.opacity, overhead.drift, overhead.blobs]].entries()) {
+    this.overhead = [];
+    for (const [index, [height, opacity, drift, blobs, tileScale = 1]] of [...LAYERS,
+      ...C.overhead.map(o => [o.height, o.opacity, o.drift, o.blobs, o.tileScale])].entries()) {
       const texture = cloudTexture(blobs, random);
-      // One texture tile per ~300 blocks.
-      texture.repeat.set(span / C.tileSpan, span / C.tileSpan);
+      // One texture tile per ~300 blocks (more for stretched upper layers).
+      texture.repeat.set(span / (C.tileSpan * tileScale), span / (C.tileSpan * tileScale));
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(span, span),
         cloudMaterial({ map: texture, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide }));
       mesh.rotation.x = -Math.PI / 2;
-      const top = index === LAYERS.length;
+      const top = index >= LAYERS.length;
       mesh.position.set(world.sizeX / 2, (top ? world.sizeY : Math.min(...world.islands.map(i=>i.bottomY)) - C.belowLowest) + height, world.sizeZ / 2);
       this.group.add(mesh);
       this.layers.push({ texture, drift: drift / C.tileSpan, material: mesh.material });
@@ -95,12 +95,15 @@ export class Clouds {
       this.group.add(lower);
       this.layers.push({ texture: under, drift: drift / C.tileSpan, material: lower.material, shade: 0.8 });
       this.thick.push(lower);
+      if (top) this.overhead.push({ mesh, lower });
     }
     scene.add(this.group);
   }
 
   setLevel(level) {
     for (const sheet of this.thick) sheet.visible = level >= 2;
+    const shown = C.overheadByLevel[level] ?? 1;
+    this.overhead.forEach(({ mesh, lower }, i) => { mesh.visible = i < shown; lower.visible = i < shown && level >= 2; });
   }
 
   update(dt) {

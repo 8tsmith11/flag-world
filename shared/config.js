@@ -58,8 +58,8 @@ export const ATMOSPHERE = {
   underwaterFog: 0x1d5c7a, underwaterNear: 1, underwaterFar: 36, caustics: 0.4,
   waterFresnel: 0.65, waterGlint: 5, waterFlow: 0.4, lavaFlow: 0.18, foam: 0.4,
   bloomThreshold: 1, bloomStrength: 0.55, lavaBoost: 1.6, sunBoost: 1.5,
-  godRays: 0.25, godRaySamples: 48, flare: 0.16, heatShimmer: 0.004,
-  particles: { fireflies: 50, leaves: 15, snow: 700, embers: 260, wisps: 24, mist: 160 },
+  godRays: 0.5, godRaySamples: 48, flare: 0.16, heatShimmer: 0.004,
+  particles: { fireflies: 20, leaves: 24, snow: 700, embers: 260, wisps: 24, mist: 160 },
 };
 // Match saves (server/save.js): written every autosaveMinutes and when the
 // server stops; the lobby lists the newest `listed`.
@@ -756,7 +756,14 @@ export const CLOUD_SEA = {
   textureSize: 512, overhang: 600, tileSpan: 320, belowLowest: 22,
   layers: [[0, 0.8, 0.35, 110], [-6, 0.65, 0.55, 90], [-13, 0.5, 0.7, 70]],
   radius: [18, 56], blobOpacity: 0.85, diagonalDrift: 0.23,
-  overhead: { height: 32, opacity: 0.48, drift: 0.24, blobs: 14 },
+  // Overhead cover, stacked: Low shows the first, Medium two, High+ all.
+  // tileScale stretches a layer's puffs (bigger, slower-looking higher up).
+  overhead: [
+    { height: 32, opacity: 0.6, drift: 0.24, blobs: 24, tileScale: 1 },
+    { height: 58, opacity: 0.5, drift: 0.17, blobs: 20, tileScale: 1.6 },
+    { height: 95, opacity: 0.42, drift: 0.11, blobs: 16, tileScale: 2.4 },
+  ],
+  overheadByLevel: [1, 2, 3, 3],
 };
 
 export const RENDER_SETTINGS = { maxPixelRatio: 1.5 };

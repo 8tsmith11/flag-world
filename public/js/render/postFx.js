@@ -44,12 +44,12 @@ const RAYS = `uniform sampler2D depth; uniform vec2 sun; uniform float aspect, s
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return 0.0;
     float d = texture2D(depth, uv).x;
     vec2 off = (uv - sun) * vec2(aspect, 1.0);
-    return step(0.999995, d) * smoothstep(0.32, 0.0, length(off));
+    return step(0.999995, d) * smoothstep(0.5, 0.0, length(off));
   }
   void main() {
     vec2 delta = (sun - vUv) / ${f(E.godRaySamples)};
     vec2 uv = vUv; float decay = 1.0, sum = 0.0;
-    for (int i = 0; i < ${E.godRaySamples}; i++) { uv += delta; sum += sky(uv) * decay; decay *= 0.95; }
+    for (int i = 0; i < ${E.godRaySamples}; i++) { uv += delta; sum += sky(uv) * decay; decay *= 0.962; }
     gl_FragColor = vec4(sunColor * sum / ${f(E.godRaySamples)} * strength, 1.0);
   }`;
 const COMPOSITE = `uniform sampler2D scene, bloomA, bloomB, rays, depth;

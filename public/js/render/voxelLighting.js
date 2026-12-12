@@ -24,7 +24,7 @@ export function litMaterial(material, daylight, { atmosphere = true, faces = tru
       .replace('#include <alphatest_fragment>',`#include <alphatest_fragment>
         ${atmosphere ? litLight(C, faces) : `diffuseColor.rgb *= vec3(${C.ambientFloor}) + vVoxelLight.x * vec3(${C.blockTint.join(',')}) * ${C.blockStrength}
           + voxelSkyTint * vVoxelLight.y * voxelDaylight
-          + voxelSkyTint * pow(vVoxelLight.y, 4.0) * voxelNightOpen
+          + voxelSkyTint * pow(clamp(vVoxelLight.y, 0.0, 1.0), 4.0) * voxelNightOpen
           + vec3(${C.voidTint.join(',')}) * vVoxelLight.z * (1.0 - vVoxelLight.y) * voxelVoidStrength;`}`);
   };
   const key = `voxel-light-v6${atmosphere ? '-atmos' : ''}${faces ? '' : '-noface'}`;

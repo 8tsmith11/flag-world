@@ -83,6 +83,8 @@ const FOG_FRAGMENT = `
     float heightFog = min(${f(C.heightMax)}, 1.0 - exp(-density * max(along, 0.0)));
     fogFactor = 1.0 - (1.0 - fogFactor) * (1.0 - heightFog);
   }
+  // A stray NaN (an edge pixel) fades into the fog instead of showing black.
+  if (any(isnan(gl_FragColor.rgb)) || any(isinf(gl_FragColor.rgb))) gl_FragColor.rgb = vec3(0.0);
   float atmosLuma = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
   gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(atmosLuma), ${f(C.desaturate)} * fogFactor);
   gl_FragColor.rgb = mix(gl_FragColor.rgb, atmosHorizon(fogColor, atmosDir), fogFactor);
@@ -107,8 +109,9 @@ export function patchFog(shader) {
 // sun-facing light (not crossed plant quads).
 export function litLight(L, faces) {
   return `
+    vec3 atmosVoxel = clamp(vVoxelLight, 0.0, 1.0);
     vec3 atmosNormal = ${faces ? 'atmosFaceNormal(vAtmosWorld)' : 'vec3(0.0, 1.0, 0.0)'};
-    vec3 atmosSkyLight = voxelSkyTint * vVoxelLight.y * voxelDaylight;
+    vec3 atmosSkyLight = voxelSkyTint * atmosVoxel.y * voxelDaylight;
     atmosSkyLight *= mix(${v3(C.groundTint)}, ${v3(C.skyTint)}, atmosNormal.y * 0.5 + 0.5);
     ${faces ? `if (atmosLevel >= 1.0) atmosSkyLight *= 1.0 - ${f(C.sunFace)} * atmosDay * (1.0 - max(dot(atmosNormal, atmosSunDir), 0.0));` : ''}
     if (atmosLevel >= 2.0 && atmosCloudShadow > 0.0)
@@ -118,12 +121,12 @@ export function litLight(L, faces) {
         + atmosNoise(vAtmosWorld.xz * 1.3 - atmosTime * 0.35);
       atmosSkyLight *= 1.0 + ${f(C.caustics)} * pow(1.0 - abs(atmosC - 1.0), 6.0) * 3.0;
     }
-    float atmosBlock = vVoxelLight.x * (1.0 + atmosFlicker * (atmosNoise(vec2(atmosTime * 7.0,
+    float atmosBlock = atmosVoxel.x * (1.0 + atmosFlicker * (atmosNoise(vec2(atmosTime * 7.0,
       dot(floor(vAtmosWorld / 3.0), vec3(1.7, 9.2, 4.1)))) - 0.5));
     diffuseColor.rgb *= vec3(${L.ambientFloor}) + atmosBlock * vec3(${L.blockTint.join(',')}) * ${L.blockStrength}
       + atmosSkyLight
-      + voxelSkyTint * pow(vVoxelLight.y, 4.0) * voxelNightOpen
-      + vec3(${L.voidTint.join(',')}) * vVoxelLight.z * (1.0 - vVoxelLight.y) * voxelVoidStrength;`;
+      + voxelSkyTint * pow(atmosVoxel.y, 4.0) * voxelNightOpen
+      + vec3(${L.voidTint.join(',')}) * atmosVoxel.z * (1.0 - atmosVoxel.y) * voxelVoidStrength;`;
 }
 
 // Height fog's base and falloff for a world: densest at the lowest island

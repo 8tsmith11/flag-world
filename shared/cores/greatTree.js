@@ -168,6 +168,7 @@ function decorate(world, site, ctx) {
     pads.push({ x: cx + Math.cos(a) * offset, y, z: cz + Math.sin(a) * offset,
       r: crown * (0.33 + foliage() * 0.13) });
   }
+  const placed = [];
   for (const pad of pads) {
     const { x: px, y: py, z: pz, r } = pad;
     const above = r * 0.38, below = r * 0.24, reach = r * 1.42;
@@ -178,16 +179,25 @@ function decorate(world, site, ctx) {
           const distance2 = ((x + 0.5 - px) / r) ** 2 + ((z + 0.5 - pz) / r) ** 2
             + (dy / (dy < 0 ? below : above)) ** 2;
           if (distance2 > 1.42 ** 2) continue;
+          // Broad lumps with a gentle ripple: no single-block grain.
           const edge = 1 + 0.29 * noise(x * 0.15, y * 0.15, z * 0.15)
-            + 0.13 * noise(x * 0.43, y * 0.43, z * 0.43);
+            + 0.05 * noise(x * 0.3, y * 0.3, z * 0.3);
           if (distance2 > edge ** 2 || !air(x, y, z)) continue;
-          const fleck = hash3(site.seed, x, y, z);
-          if (distance2 < 0.75 ** 2 && fleck < 0.045) continue;
+          // Hollows only deep inside, where no surface shows them (leaf budget).
+          if (distance2 < 0.55 ** 2 && hash3(site.seed, x, y, z) < 0.12) continue;
           put(world, x, y, z, BLOCK.GIANT_LEAVES);
-          if (dy < -below * 0.65 && fleck > 0.985 && air(x, y - 1, z)) {
-            put(world, x, y - 1, z, BLOCK.GIANT_LEAVES);
-          }
+          placed.push(x, y, z);
         }
+  }
+  // Leaves touching at most one other leaf or wood block are stray specks.
+  const held = id => id === BLOCK.GIANT_LEAVES || id === BLOCK.ANCIENT_WOOD;
+  for (let pass = 0; pass < 2; pass++) for (let i = 0; i < placed.length; i += 3) {
+    const x = placed[i], y = placed[i + 1], z = placed[i + 2];
+    if (world.getBlock(x, y, z) !== BLOCK.GIANT_LEAVES) continue;
+    let neighbours = 0;
+    for (const [dx, dy, dz] of [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]])
+      if (held(world.getBlock(x + dx, y + dy, z + dz))) neighbours++;
+    if (neighbours <= 1) world.setBlock(x, y, z, BLOCK.AIR);
   }
 
   // Roots: from the trunk's foot out and down through the ground. Deep ones

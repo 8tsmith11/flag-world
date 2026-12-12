@@ -43,9 +43,23 @@ export function waterMaterial(daylight) {
         outgoingLight *= 0.95 + 0.1 * ripple;
         vec3 V = cameraPosition - vAtmosWorld; V = dot(V, V) > 1e-12 ? normalize(V) : vec3(0.0, 1.0, 0.0);
         vec3 N = atmosFaceNormal(vAtmosWorld);
-        if (atmosLevel >= 1.0) {
+        // From underwater, the surface is a bright window overhead, deep blue
+        // at shallow angles; no reflections, glints or foam from below.
+        bool fromBelow = atmosUnderwater.x > 0.5 && N.y < -0.5;
+        if (fromBelow) {
+          #ifdef USE_FOG
+            vec3 deepWater = fogColor;
+          #else
+            vec3 deepWater = vec3(0.1, 0.35, 0.48);
+          #endif
+          float window = smoothstep(0.5, 0.92, -V.y);
+          vec3 above = atmosZenith * (0.45 + 0.75 * atmosDay) + vec3(0.22) * atmosDay;
+          outgoingLight = mix(deepWater * 0.9, above, window) * (0.92 + 0.16 * ripple);
+          diffuseColor.a = mix(0.9, 0.55, window);
+        }
+        if (!fromBelow && atmosLevel >= 1.0) {
           N = normalize(N + vec3(ripple - 0.5, 0.0, still - 0.5) * 0.14 * step(0.5, abs(N.y)));
-          float fresnel = ${f(C.waterFresnel)} * pow(1.0 - max(dot(N, V), 0.0), 4.0);
+          float fresnel = ${f(C.waterFresnel)} * pow(clamp(1.0 - dot(N, V), 0.0, 1.0), 4.0);
           #ifdef USE_FOG
             vec3 skyColor = atmosSky(fogColor, reflect(-V, N));
           #else
@@ -54,7 +68,7 @@ export function waterMaterial(daylight) {
           outgoingLight = mix(outgoingLight, skyColor * (0.3 + 0.7 * vVoxelLight.y), fresnel);
           diffuseColor.a = mix(diffuseColor.a, 1.0, fresnel);
         }
-        if (atmosLevel >= 2.0) {
+        if (!fromBelow && atmosLevel >= 2.0) {
           float foam = vWaterFlow.z * smoothstep(0.5, 0.72, moving) * ${f(C.foam)};
           outgoingLight = mix(outgoingLight, vec3(0.92, 0.96, 1.0) * min(1.0, lightLevel * 1.7), foam);
           diffuseColor.a = mix(diffuseColor.a, 0.95, foam);
@@ -64,7 +78,7 @@ export function waterMaterial(daylight) {
         }
       }`);
   };
-  material.customProgramCacheKey = () => 'water-v1';
+  material.customProgramCacheKey = () => 'water-v2';
   return material;
 }
 

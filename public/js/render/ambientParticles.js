@@ -125,7 +125,7 @@ export class AmbientParticles {
       let f = s.items[i];
       if (f && (f.life <= 0 || Math.hypot(f.x - c.x, f.z - c.z) > 32)) f = s.items[i] = null;
       if (!f) {
-        if (strength <= 0 || Math.random() > dt * 0.5) { s.alpha[i] = 0; continue; }
+        if (strength <= 0 || Math.random() > dt * 0.25) { s.alpha[i] = 0; continue; }
         const x = c.x + rand(-24, 24), z = c.z + rand(-24, 24), ground = this.surface(x, z, c.y + 12, c.y - 16);
         if (!ground || !GROUND_PLANT[ground.id]) { s.alpha[i] = 0; continue; }
         f = s.items[i] = { x, y: ground.y + rand(1, 3), z, phase: rand(0, 100), speed: rand(1.5, 3.5), life: rand(8, 20) };
@@ -148,7 +148,7 @@ export class AmbientParticles {
       if (f && (f.life <= 0 || isSolid(this.block(f.x, f.y, f.z)))) f = s.items[i] = null;
       if (!f) {
         s.alpha[i] = 0;
-        if (spawns-- <= 0 || Math.random() > dt * 0.4) continue;
+        if (spawns-- <= 0 || Math.random() > dt * 0.7) continue;
         const x = c.x + rand(-20, 20), z = c.z + rand(-20, 20);
         let leaf = null;
         for (let y = Math.floor(c.y + 20); y >= c.y - 10; y--) {
