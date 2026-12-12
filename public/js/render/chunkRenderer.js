@@ -427,7 +427,8 @@ export class ChunkRenderer {
       this.scene.add(entry.transparent);
     }
     if (entry.water) { entry.water.renderOrder = 1; this.scene.add(entry.water); }
-    if (entry.frosted) { entry.frosted.renderOrder = 1; this.scene.add(entry.frosted); }
+    // Ice always draws after the water under it, whatever the chunks' distances.
+    if (entry.frosted) { entry.frosted.renderOrder = 1.5; this.scene.add(entry.frosted); }
     if(entry.lava){entry.lava.renderOrder=2;this.scene.add(entry.lava);}
     if (entry.glass) { entry.glass.renderOrder = 1; this.scene.add(entry.glass); }
     this.meshes.set(key, entry);
