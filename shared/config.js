@@ -58,8 +58,8 @@ export const ATMOSPHERE = {
   underwaterFog: 0x1d5c7a, underwaterNear: 1, underwaterFar: 36, caustics: 0.4,
   waterFresnel: 0.65, waterGlint: 5, waterFlow: 0.4, lavaFlow: 0.18, foam: 0.4,
   bloomThreshold: 1, bloomStrength: 0.55, lavaBoost: 1.6, sunBoost: 1.5,
-  godRays: 0.55, godRaySamples: 48, flare: 0.16, heatShimmer: 0.004,
-  particles: { fireflies: 50, leaves: 60, motes: 120, snow: 700, embers: 260, wisps: 24, mist: 160 },
+  godRays: 0.25, godRaySamples: 48, flare: 0.16, heatShimmer: 0.004,
+  particles: { fireflies: 50, leaves: 15, snow: 700, embers: 260, wisps: 24, mist: 160 },
 };
 // Match saves (server/save.js): written every autosaveMinutes and when the
 // server stops; the lobby lists the newest `listed`.

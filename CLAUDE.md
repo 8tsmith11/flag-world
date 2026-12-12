@@ -577,8 +577,8 @@ Dragon Lord, the frozen island, Void Eels, the Ancient Monkeys).
   attribute (direction and foam) and the pattern slides along it. High+
   renders through `render/postFx.js` (bloom from surfaces pushed past white by
   `GLOW_BOOST`, sun glare and flare; Ultra god rays and heat shimmer) and runs
-  `render/ambientParticles.js` (fireflies, leaves, motes, snow, embers, wisps,
-  fall mist). Clouds: sunlit sheets, thicker and blocky overhead on High+.
+  `render/ambientParticles.js` (fireflies, leaves, snow, embers, wisps,
+  fall mist). Clouds: soft sunlit puffs, with a darker second sheet on High+.
 - `public/capture.html` renders the fixed Large Great Tree scene in
   `LOBBY_CAPTURE`. The still camera builds full meshes through the world
   bounds for every chunk in view, including small plants beyond the match's
@@ -681,7 +681,7 @@ public/
       atmosphere.js          Shared atmosphere uniforms: fog, sky colour, terrain light touches
       waterMaterial.js       Flowing water and lava materials (reflections, glints, foam), glow boost
       postFx.js              High+ post effects: bloom, glare and flare, god rays, heat shimmer
-      ambientParticles.js    High+ particles: fireflies, leaves, motes, snow, embers, wisps, fall mist
+      ambientParticles.js    High+ particles: fireflies, leaves, snow, embers, wisps, fall mist
       mesher.js              Chunk -> BufferGeometry (visible cube faces; shaped blocks as colored boxes)
       chunkRenderer.js       Prioritizes nearby and visible chunks, installs meshes and fades in detail
       lodRenderer.js         Far-terrain LOD: coarse region meshes past the view distance

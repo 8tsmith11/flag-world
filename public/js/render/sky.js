@@ -45,9 +45,9 @@ function sunCanvas() {
   return pixelCanvas((g, n) => {
     const random = mulberry32(C.seed ^ 0x5a17);
     pixelDisc(g, n, n / 2 - 1, (dx, dy, r) => {
-      if (r > 0.9) return '#ffb347';
-      if (r > 0.76) return random() < 0.3 ? '#ffd36b' : '#ffc95a';
-      return r < 0.42 ? '#fffdf2' : random() < 0.18 ? '#fff6c8' : '#ffeaa0';
+      if (r > 0.9) return '#ffe7a8';
+      if (r > 0.76) return random() < 0.3 ? '#fff0c0' : '#ffeab0';
+      return r < 0.42 ? '#fffef8' : random() < 0.18 ? '#fffbe6' : '#fff6d6';
     });
   });
 }

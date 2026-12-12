@@ -1,6 +1,6 @@
-// Ambient particles around the camera (High+, dust motes Ultra): fireflies
-// over grass and leaves at night, leaves falling from nearby canopies, dust
-// motes in covered places by day, snow near the frozen island, embers and
+// Ambient particles around the camera (High+): fireflies over grass and
+// leaves at night, an occasional leaf falling from nearby canopies, snow
+// near the frozen island, embers and
 // ash near the burning one, wisps rising from the void, and mist where water
 // and lava falls land. Purely visual; each kind is one Points draw call whose
 // particles live in plain arrays updated on the CPU.
@@ -75,15 +75,14 @@ export class AmbientParticles {
     this.scene = scene; this.world = world; this.level = 0; this.time = 0;
     this.fireflies = new Swarm(scene, P.fireflies, { additive: true, fadeFar: 40 });
     this.leaves = new Swarm(scene, P.leaves, { square: true, fadeFar: 36 });
-    this.motes = new Swarm(scene, P.motes, { additive: true, fadeFar: 12 });
     this.snow = new Swarm(scene, P.snow, { fadeFar: 30 });
     this.embers = new Swarm(scene, P.embers, { additive: true, fadeFar: 34 });
     this.wisps = new Swarm(scene, P.wisps, { additive: true, fadeFar: 90 });
     this.mist = new Swarm(scene, P.mist, { fadeFar: 60 });
-    this.swarms = [this.fireflies, this.leaves, this.motes, this.snow, this.embers, this.wisps, this.mist];
+    this.swarms = [this.fireflies, this.leaves, this.snow, this.embers, this.wisps, this.mist];
     const islands = world.islands ?? [];
     this.ice = islands.find(i => i.kind === 'ice'); this.fire = islands.find(i => i.kind === 'fire');
-    this.emitters = new Map(); this.scanIndex = 0; this.covered = false; this.coverCheck = 0;
+    this.emitters = new Map(); this.scanIndex = 0;
   }
 
   setLevel(level) {
@@ -111,7 +110,6 @@ export class AmbientParticles {
     const night = Math.max(0, Math.min(1, (0.4 - day) / 0.3));
     this.updateFireflies(dt, c, hidden ? 0 : night);
     this.updateLeaves(dt, c, hidden ? 0 : 1, day);
-    this.updateMotes(dt, c, hidden || this.level < 3 ? 0 : day);
     this.updateWeather(dt, c, hidden, day);
     this.updateWisps(dt, c, hidden ? 0 : 1);
     this.updateMist(dt, c, hidden ? 0 : 1, day);
@@ -144,13 +142,13 @@ export class AmbientParticles {
 
   updateLeaves(dt, c, strength, day) {
     const s = this.leaves;
-    let spawns = strength > 0 ? 3 : 0;
+    let spawns = strength > 0 ? 1 : 0;
     for (let i = 0; i < s.count; i++) {
       let f = s.items[i];
       if (f && (f.life <= 0 || isSolid(this.block(f.x, f.y, f.z)))) f = s.items[i] = null;
       if (!f) {
         s.alpha[i] = 0;
-        if (spawns-- <= 0 || Math.random() > dt * 6) continue;
+        if (spawns-- <= 0 || Math.random() > dt * 0.4) continue;
         const x = c.x + rand(-20, 20), z = c.z + rand(-20, 20);
         let leaf = null;
         for (let y = Math.floor(c.y + 20); y >= c.y - 10; y--) {
@@ -167,30 +165,6 @@ export class AmbientParticles {
       f.x += Math.sin(this.time * 1.6 + f.phase) * dt * 0.7;
       f.z += Math.cos(this.time * 1.3 + f.phase) * dt * 0.5;
       s.set(i, f.x, f.y, f.z, Math.min(1, f.life) * strength);
-    }
-  }
-
-  updateMotes(dt, c, strength) {
-    const s = this.motes;
-    if ((this.coverCheck -= dt) <= 0) {
-      this.coverCheck = 0.5;
-      this.covered = false;
-      for (let y = 2; y < 24 && !this.covered; y++) if (isSolid(this.block(c.x, c.y + y, c.z))) this.covered = true;
-    }
-    const on = this.covered ? strength : 0;
-    for (let i = 0; i < s.count; i++) {
-      let f = s.items[i];
-      if (f && (f.life <= 0 || Math.hypot(f.x - c.x, f.y - c.y, f.z - c.z) > 10)) f = s.items[i] = null;
-      if (!f) {
-        if (on <= 0) { s.alpha[i] = 0; continue; }
-        f = s.items[i] = { x: c.x + rand(-8, 8), y: c.y + rand(-3, 4), z: c.z + rand(-8, 8), phase: rand(0, 50), life: rand(4, 10) };
-        s.color.set([1, 0.92, 0.75], i * 3); s.size[i] = 0.035;
-      }
-      f.life -= dt;
-      f.x += Math.sin(this.time * 0.3 + f.phase) * dt * 0.08;
-      f.y += Math.sin(this.time * 0.23 + f.phase * 2) * dt * 0.06;
-      f.z += Math.cos(this.time * 0.27 + f.phase) * dt * 0.08;
-      s.set(i, f.x, f.y, f.z, 0.35 * on * Math.min(1, f.life, (10 - f.life) * 0.5));
     }
   }
 
@@ -241,8 +215,9 @@ export class AmbientParticles {
         s.alpha[i] = 0;
         if (strength <= 0 || Math.random() > dt * 0.3) continue;
         const x = c.x + rand(-50, 50), y = c.y - rand(15, 85), z = c.z + rand(-50, 50);
+        // Only in open void: nothing above for 40 blocks or just below.
         let open = true;
-        for (let d = -6; d <= 6 && open; d += 3) if (this.block(x, y + d, z)) open = false;
+        for (let d = -6; d <= 40 && open; d += 3) if (this.block(x, y + d, z)) open = false;
         if (!open) continue;
         f = s.items[i] = { x, y, z, life: rand(6, 10), span: 0, phase: rand(0, 9) };
         f.span = f.life;
@@ -272,7 +247,8 @@ export class AmbientParticles {
         const id = this.world.getBlock(x, y, z);
         if (!isLiquid(id)) { below = false; continue; }
         const liquid = isWater(id) ? isWater : isLava;
-        const falls = this.fallCell(x, y + 1, z, liquid) && this.fallCell(x, y + 2, z, liquid);
+        let falls = true;
+        for (let k = 1; k <= 4 && falls; k++) falls = this.fallCell(x, y + k, z, liquid);
         if (falls && !this.fallCell(x, y, z, liquid) || falls && !below && !liquid(this.world.getBlock(x, y - 1, z)))
           this.emitters.set(`${x},${y},${z}`, { x, y: y + 1, z, lava: isLava(id) });
         below = true;
