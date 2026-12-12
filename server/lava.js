@@ -132,13 +132,14 @@ export class LavaSimulation {
 
   tick(gameTick) {
     if (gameTick % TICK_PERIOD) return;
-    let budget = TICK_BUDGET;
-    while (budget-- > 0) {
-      const entry = (this.pending.activeEntries?.() ?? this.pending.entries()).next().value;
-      if (!entry) break;
-      const [key, pos] = entry;
-      this.pending.delete(key);
-      this.updateCell(pos.x, pos.y, pos.z);
+    // One step per update, like block updates: cells queued while this batch
+    // runs (the flow's next block) wait for the next update.
+    const batch = [];
+    for (const [key, pos] of this.pending.activeEntries?.() ?? this.pending.entries()) {
+      if (batch.length >= TICK_BUDGET) break;
+      batch.push(key, pos);
     }
+    for (let i = 0; i < batch.length; i += 2) this.pending.delete(batch[i]);
+    for (let i = 1; i < batch.length; i += 2) this.updateCell(batch[i].x, batch[i].y, batch[i].z);
   }
 }

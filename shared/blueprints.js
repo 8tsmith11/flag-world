@@ -13,7 +13,7 @@
 // a quarter turn clockwise (seen from above) that many times. Facings of
 // doors, ladders, furnaces, chests, torches, levers and the like turn with it.
 import { BLUEPRINT } from './config.js';
-import { BLOCK, getBlockDef, blockBase, FACED, facedBlock, isDoor, doorState, doorBlock, isLadder, ladderFacing,
+import { BLOCK, getBlockDef, blockBase, FACED, facedBlock, isLog, turnLog, isDoor, doorState, doorBlock, isLadder, ladderFacing,
   ladderBlock, isLiquid, isCrop, cropAt } from './blocks.js';
 import { signalInfo, signalBlock } from './signals.js';
 import { ITEM, itemForBlock } from './items.js';
@@ -78,6 +78,7 @@ export function turnBlock(id, rot, mirror) {
   const signal = signalInfo(id);
   if (signal) return signal.attach < 0 ? id : signalBlock(signal.kind, signal.on, turn(signal.attach));
   if (id === BLOCK.TORCH) return id;
+  if (isLog(id)) return turnLog(id, rot);
   const { base, facing } = blockBase(id);
   return FACED[base] ? facedBlock(base, turn(facing)) : id;
 }

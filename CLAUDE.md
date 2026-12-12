@@ -70,6 +70,11 @@ including the host, plays by opening `http://<host-ip>:3000`.
   in the id (ranges `BLOCK.LADDER`, `BLOCK.DOOR`), are drawn as thin boxes by
   the mesher (`shape`), and are placed/toggled by the server (`Game.stepPlace`,
   `stepUse`, `breakBlock`).
+  Logs have an axis like Minecraft's: `BLOCK.WOOD` stands upright and
+  `WOOD_X`/`WOOD_Z` lie sideways (one item, wood; placed along the clicked
+  face's normal, `logAlong`; turned by `turnLog`; test with `isLog`).
+  Water and lava advance one block per fluid update (`server/water.js`,
+  `server/lava.js`): cells queued during an update wait for the next.
 - Items live in `shared/items.js`: every block id is also an item id; other
   items (hammers, swords, ladder, door, ingot) start at 256, with ids in
   `shared/itemIds.js`. Hammer strength/speed and sword damage/cooldown are in

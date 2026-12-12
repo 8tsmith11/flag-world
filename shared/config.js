@@ -54,7 +54,7 @@ export const ATMOSPHERE = {
   sunFog: 0.75, sunFogPower: 6, zenith: 0.62,
   sunFace: 0.25, groundTint: [1, 0.94, 0.86], skyTint: [0.95, 0.98, 1],
   flicker: 0.1, cloudShadow: 0.28, cloudShadowScale: 1 / 110,
-  milkyWay: 0.24, aurora: 0.35, starTwinkle: 0.3, shootingStars: [8, 25],
+  milkyWay: 0.09, aurora: 0.12, starTwinkle: 0.3, shootingStars: [8, 25],
   underwaterFog: 0x1d5c7a, underwaterNear: 1, underwaterFar: 36, caustics: 0.4,
   waterFresnel: 0.65, waterGlint: 5, waterFlow: 0.4, lavaFlow: 0.18, foam: 0.4,
   bloomThreshold: 1, bloomStrength: 0.55, lavaBoost: 1.6, sunBoost: 1.5,

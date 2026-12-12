@@ -1,4 +1,4 @@
-import { BLOCK, isWater } from '../blocks.js';
+import { BLOCK, isWater, isLog } from '../blocks.js';
 import { STRUCTURE_GEN } from '../config.js';
 import { KEEP_REACH } from '../structures.js';
 
@@ -24,7 +24,7 @@ export function buildability(world, terrain, config = STRUCTURE_GEN, reserved = 
       for (let y = ground - config.treeClearance; y <= ground + config.treeClearance; y++) {
         const id = world.getBlock(x, y, z);
         wet ||= isWater(id);
-        trees ||= id === BLOCK.WOOD || id === BLOCK.LEAVES;
+        trees ||= isLog(id) || id === BLOCK.LEAVES;
       }
       cells.set(cellKey(x, z), { x, z, ground, bottom: terrain.getBottom(x, z), slope: 0,
         lowland: terrain.lowland?.[x-terrain.x0+terrain.width*(z-terrain.z0)]??0,

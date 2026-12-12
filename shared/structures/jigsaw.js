@@ -1,4 +1,4 @@
-import { BLOCK, blockBase, facedBlock, isLadder, ladderFacing, ladderBlock, isDoor, doorState, doorBlock } from '../blocks.js';
+import { BLOCK, blockBase, facedBlock, isLadder, ladderFacing, ladderBlock, isDoor, doorState, doorBlock, isLog, turnLog } from '../blocks.js';
 import { STRUCTURE_GEN } from '../config.js';
 import { mulberry32 } from '../structures.js';
 import { assessTerrace } from './terrace.js';
@@ -10,6 +10,7 @@ export function rotate(x, z, turns) {
 }
 function rotatedBlock(id, turns) {
   if (id === BLOCK.TORCH) return id; // Floor attachments have no horizontal facing.
+  if (isLog(id)) return turnLog(id, turns);
   if (isLadder(id)) return ladderBlock((ladderFacing(id) + turns) % 4);
   if (isDoor(id)) { const d = doorState(id); return doorBlock((d.facing + turns) % 4, d.open, d.upper, d.reinforced); }
   const d = blockBase(id); return facedBlock(d.base, (d.facing + turns) % 4);

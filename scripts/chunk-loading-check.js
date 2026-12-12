@@ -41,9 +41,9 @@ world.setBlock(45,20,45,BLOCK.AIR);assert.equal(dragonSurface(world,45,45),-1);
 
 // Water queues remain pending while unloaded and resume on a ticket change.
 const water=new WaterSimulation(world,loader);let flows=0;water.updateCell=()=>flows++;
-water.enqueue(96,20,96);water.enqueue(500,20,500);water.tick(3);
+water.enqueue(96,20,96);water.enqueue(500,20,500);water.tick(5);
 assert.equal(flows,1);assert.equal(water.pending.size,1);
-loader.update([player]);water.tick(6);assert.equal(flows,2);assert.equal(water.pending.size,0);
+loader.update([player]);water.tick(10);assert.equal(flows,2);assert.equal(water.pending.size,0);
 const growth=new SaplingGrowth(world,()=>false,()=>.05,loader);let trees=0;
 growth.canGrow=()=>{trees++;return false;};world.setBlock(800,20,800,BLOCK.SAPLING);growth.planted(800,20,800,0);
 growth.tick(1);assert.equal(trees,0);assert.equal(growth.sleeping.size,1);

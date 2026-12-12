@@ -6,7 +6,7 @@ import { atlasUV, TILE_OF } from '/shared/blockTextures.js';
 
 import { chunkKey, Chunk } from '/shared/world.js';
 import { CHUNK_SIZE, LIGHTING as C, VEGETATION as P, GLASS_SETTINGS } from '/shared/config.js';
-import { BLOCK, getBlockDef, LADDER_DEPTH, ladderFacing, doorState, blockBase, isWater, waterLevel, isLava, lavaLevel, isSolid, branchBoxes, fluidKind } from '/shared/blocks.js';
+import { BLOCK, getBlockDef, LADDER_DEPTH, ladderFacing, doorState, blockBase, isWater, waterLevel, isLava, lavaLevel, isSolid, branchBoxes, fluidKind, isLog, logAxis } from '/shared/blocks.js';
 import { PUMP_PARTS, BOILER_PARTS, CRUSHER_PARTS, pipeParts, tankFrameParts } from '/shared/fluidModels.js';
 import { FLUID_FACES } from '/shared/fluidFaces.js';
 import { ANVIL_PARTS } from './anvilParts.js';
@@ -130,13 +130,13 @@ export function createChunkMesher(THREE) {
       buf.indices.push(base,base+1,base+3,base,base+3,base+2);
     else buf.indices.push(base,base+1,base+2,base+2,base+1,base+3);
   }
-  function pushFace(buf, face, x, y, z, color, light, tile = null) {
+  function pushFace(buf, face, x, y, z, color, light, tile = null, swap = false) {
     const base=buf.positions.length/3, values=faceLighting(face,x,y,z);
     face.corners.forEach(([cx,cy,cz],i)=>{
       buf.positions.push(x+cx,y+cy,z+cz);buf.normals.push(...face.dir);
       const v=values[i],shade=light*v.ao;buf.colors.push(color.r*shade,color.g*shade,color.b*shade);
       buf.lights.push(v.block,v.sky,v.void);
-      const u=face.dir[0]?cz:cx,vv=face.dir[1]?cz:cy;
+      let u=face.dir[0]?cz:cx,vv=face.dir[1]?cz:cy;if(swap)[u,vv]=[vv,u];
       buf.uvs.push(...(tile?atlasUV(tile,u,vv):[u,vv]));
     });
     finishQuad(buf,base,values);
@@ -182,7 +182,7 @@ export function createChunkMesher(THREE) {
   function pushPatternedFace(buf, face, x, y, z, id, light) {
     const brick = id === BLOCK.STONE_BRICKS || id === BLOCK.MOSSY_STONE_BRICKS
       || id === BLOCK.CRACKED_STONE_BRICKS;
-    const base = brick ? 0x555752 : id === BLOCK.WOOD ? 0x4c331f : 0x7b5731;
+    const base = brick ? 0x555752 : isLog(id) ? 0x4c331f : 0x7b5731;
     pushFace(buf, face, x, y, z, hexColor(base), light);
     if (brick) {
       const tile = blockColor(id);
@@ -577,12 +577,16 @@ export function createChunkMesher(THREE) {
             continue;
           }
 
-          if (id === BLOCK.WOOD || id === BLOCK.PLANKS) {
+          if (isLog(id) || id === BLOCK.PLANKS) {
+            // Ends on the faces across the log's axis; bark grain runs along it.
+            const axis = id === BLOCK.PLANKS ? 0 : logAxis(id);
             for (const face of FACES) {
               const neighbour = meshBlock(x + face.dir[0], y + face.dir[1], z + face.dir[2]);
               if (neighbour === id || !getBlockDef(neighbour).transparent) continue;
-              pushFace(id === BLOCK.PLANKS ? planks : face.dir[1] ? woodEnds : woodSides,
-                face, x, y, z, WHITE, face.shade * j, id === BLOCK.PLANKS ? 'planks' : face.dir[1] ? 'woodEnds' : 'woodSides');
+              const end = face.dir[[1, 0, 2][axis]] !== 0;
+              const swap = axis === 1 || (axis === 2 && face.dir[0] !== 0);
+              pushFace(id === BLOCK.PLANKS ? planks : end ? woodEnds : woodSides,
+                face, x, y, z, WHITE, face.shade * j, id === BLOCK.PLANKS ? 'planks' : end ? 'woodEnds' : 'woodSides', !end && swap);
             }
             continue;
           }

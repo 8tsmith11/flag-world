@@ -150,6 +150,9 @@ export const BLOCK = {
   GIANT_LEAVES: CORE.blockIds.giantLeaves,
   ANCIENT_WOOD: CORE.blockIds.ancientWood,
   ANCIENT_PLANKS: CORE.blockIds.ancientPlanks,
+  // Logs lying along x or z (WOOD stands upright). Same item as WOOD.
+  WOOD_X: 228,
+  WOOD_Z: 229,
 };
 
 export function isWater(id) {
@@ -191,6 +194,22 @@ export function facedBlock(base, facing) {
 // { base, facing } for any id (facing 0 for blocks without a front).
 export function blockBase(id) {
   return facedIds.get(id) ?? { base: id, facing: 0 };
+}
+
+// Logs have an axis instead of a facing, like Minecraft's: 0 upright (y),
+// 1 along x, 2 along z. They place along the clicked face's normal.
+const LOG_IDS = [BLOCK.WOOD, BLOCK.WOOD_X, BLOCK.WOOD_Z];
+facedIds.set(BLOCK.WOOD_X, { base: BLOCK.WOOD, facing: 0 });
+facedIds.set(BLOCK.WOOD_Z, { base: BLOCK.WOOD, facing: 0 });
+export function isLog(id) { return LOG_IDS.includes(id); }
+export function logAxis(id) { return LOG_IDS.indexOf(id); }
+export function logBlock(axis) { return LOG_IDS[axis]; }
+// The log along the normal (nx, ny, nz) of the face it was placed against.
+export function logAlong(nx, ny, nz) { return logBlock(ny ? 0 : nx ? 1 : 2); }
+// A log turned by `turns` quarter turns about y: x and z swap on odd turns.
+export function turnLog(id, turns) {
+  const axis = logAxis(id);
+  return axis > 0 && turns % 2 ? logBlock(3 - axis) : id;
 }
 
 export function isFurnace(id) {
@@ -470,6 +489,7 @@ define(BLOCK.OBSIDIAN, 'obsidian', { color: 0x19171e, hardness: FIRE_TEMPLE.obsi
 define(BLOCK.KEEP, 'keep', { color: 0x4b5263, hardness: Infinity });
 define(BLOCK.PEDESTAL, 'pedestal', { color: 0xd4af37, hardness: Infinity });
 define(BLOCK.WOOD, 'wood', { color: 0x6b4a2b, breakTime: 1 });
+for (const id of [BLOCK.WOOD_X, BLOCK.WOOD_Z]) define(id, 'wood', { color: 0x6b4a2b, breakTime: 1, drops: BLOCK.WOOD });
 // Branches stay in trees but aren't an item: breaking one drops a log.
 define(BLOCK.BRANCH, 'branch', { color: 0x6b4a2b, breakTime: TREE_SETTINGS.branchBreakTime,
   transparent: true, lightOpaque: false, shape: 'branch', icon: '/textures/branch.svg', drops: BLOCK.WOOD });
@@ -642,7 +662,7 @@ export function conductsPower(id) {
   const def = getBlockDef(id);
   return !!def && def.solid && !def.transparent && !def.shape && !def.tileEntity && !def.signal && id !== BLOCK.LEAVES;
 }
-export function isTreeSupport(id) { return id === BLOCK.WOOD || id === BLOCK.BRANCH || id === BLOCK.LEAVES; }
+export function isTreeSupport(id) { return isLog(id) || id === BLOCK.BRANCH || id === BLOCK.LEAVES; }
 export function isDecayingTreeBlock(id) { return id === BLOCK.LEAVES || id === BLOCK.BRANCH; }
 // Cache all neighbour masks once. Physics, raycasts and meshing use the same
 // disjoint boxes: a square core plus up to six arms, with no hidden cube.

@@ -23,7 +23,7 @@ import {
   SAPLING_DROP_CHANCE, TREE_SETTINGS, ARROW_DRAG, CREATIVE_SPEED, ELEMENTAL, FARMING, SAVES,
 } from '../shared/config.js';
 import {
-  BLOCK, branchBoxes, blocksAttack, isSolid, isWater, isLava, isLiquid, isFlowingWater, isTargetable, canBreak, breakTicks, getBlockDef, FACING_DIRS, facingOf, facedBlock, fluidKind,
+  BLOCK, branchBoxes, blocksAttack, isSolid, isWater, isLava, isLiquid, isFlowingWater, isTargetable, canBreak, breakTicks, getBlockDef, FACING_DIRS, facingOf, facedBlock, logAlong, fluidKind,
   ladderBlock, isLadder, ladderFacing, doorBlock, isDoor, doorState,
   isCrop, isMatureCrop, cropAt, blockDrops, CROPS,
 } from '../shared/blocks.js';
@@ -1412,7 +1412,8 @@ export class Game {
       // Furnaces and chests face the player who places them.
       const look = lookDirection(player.state.yaw, 0);
       const toward = Math.abs(look.x) > Math.abs(look.z) ? facingOf(-Math.sign(look.x), 0) : facingOf(0, -Math.sign(look.z));
-      cells = [[pos.x, pos.y, pos.z, facedBlock(def.block, toward)]];
+      // Logs lie along the face they were placed against (Minecraft-style).
+      cells = [[pos.x, pos.y, pos.z, def.block === BLOCK.WOOD ? logAlong(pos.nx, pos.ny, pos.nz) : facedBlock(def.block, toward)]];
     }
     this.teamProgress.placed(player.team, stack.item);
     player.useOne(slot);

@@ -11,7 +11,7 @@
 // Compression is done by the caller (zlib on the server, DecompressionStream
 // in the browser).
 import { CHUNK_SIZE, FAR_TERRAIN } from './config.js';
-import { BLOCK, getBlockDef, isWater, isLava } from './blocks.js';
+import { BLOCK, getBlockDef, isWater, isLava, isLog } from './blocks.js';
 import { chunkKey } from './world.js';
 
 export const FRAME = { WORLD_INFO: 1, COLUMNS: 2, LOD: 3, RAYS: 4 };
@@ -162,6 +162,7 @@ const LOD_MATERIAL = Uint8Array.from({ length: 256 }, (_, id) => {
   const def = getBlockDef(id);
   if (isWater(id)) return BLOCK.WATER;
   if (isLava(id)) return BLOCK.LAVA;
+  if (isLog(id)) return BLOCK.WOOD;
   return def.solid && def.shape !== 'plant' ? id : 0;
 });
 const LOD_EMISSION = Uint8Array.from({ length: 256 }, (_, id) => getBlockDef(id).emission);

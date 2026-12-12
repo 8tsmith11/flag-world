@@ -23,8 +23,9 @@ export function generateFallenTrees(world,terrains) {
       ||world.getBlock(b.x,b.y,b.z)!==BLOCK.AIR||world.plantClearance?.has(b.x+world.sizeX*b.z)
       ||world.riverColumns?.has(`${b.x},${b.z}`)||i&&Math.abs(b.y-blocks[i-1].y)>1))continue;
     for(let i=0;i<blocks.length;i++) {
-      const b=blocks[i];world.setBlock(b.x,b.y,b.z,BLOCK.WOOD);
-      if(i&&b.y!==blocks[i-1].y)world.setBlock(b.x,Math.min(b.y,blocks[i-1].y),b.z,BLOCK.WOOD);
+      // The trunk lies along its length.
+      const b=blocks[i],log=alongX?BLOCK.WOOD_X:BLOCK.WOOD_Z;world.setBlock(b.x,b.y,b.z,log);
+      if(i&&b.y!==blocks[i-1].y)world.setBlock(b.x,Math.min(b.y,blocks[i-1].y),b.z,log);
     }
     world.structures.push({kind:'fallenTree',box});
   }

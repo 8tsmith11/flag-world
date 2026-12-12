@@ -1,6 +1,6 @@
 // Event-driven tree decay. Branches need a branch-only path to a log; leaves
 // can use both leaves and branches. Player-placed foliage is never removed.
-import { BLOCK, TREE_SIDES, isDecayingTreeBlock } from '../shared/blocks.js';
+import { BLOCK, TREE_SIDES, isDecayingTreeBlock, isLog } from '../shared/blocks.js';
 import { TREE_SETTINGS as C } from '../shared/config.js';
 const REACH=C.decayReach, DIAMETER=REACH*2+1;
 const localIndex=(dx,dy,dz)=>dx+REACH+DIAMETER*(dz+REACH+DIAMETER*(dy+REACH));
@@ -12,7 +12,7 @@ export class LeafDecay {
   placed(x,y,z,id) { if(isDecayingTreeBlock(id))this.placedBlocks.add(`${x},${y},${z}`); }
   changed(x,y,z,id,oldId) {
     this.placedBlocks.delete(`${x},${y},${z}`);
-    if((oldId===BLOCK.WOOD||isDecayingTreeBlock(oldId))&&id!==oldId&&!this.decaying)this.enqueueAroundLog(x,y,z);
+    if((isLog(oldId)||isDecayingTreeBlock(oldId))&&id!==oldId&&!this.decaying)this.enqueueAroundLog(x,y,z);
   }
   enqueue(x,y,z) {
     const key=`${x},${y},${z}`;
@@ -45,7 +45,7 @@ export class LeafDecay {
       const p=queue[head];if(p.d>=REACH)continue;
       for(const [sx,sy,sz]of TREE_SIDES) {
         const dx=p.dx+sx,dy=p.dy+sy,dz=p.dz+sz,id=this.world.getBlock(x+dx,y+dy,z+dz);
-        if(id===BLOCK.WOOD)return true;
+        if(isLog(id))return true;
         if(id!==BLOCK.BRANCH&&(branchOnly||id!==BLOCK.LEAVES))continue;
         const i=localIndex(dx,dy,dz);if(this.visited[i]===this.visitId)continue;
         this.visited[i]=this.visitId;queue.push({dx,dy,dz,d:p.d+1});

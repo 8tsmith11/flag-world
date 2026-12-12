@@ -1,7 +1,7 @@
 // Ambient particles around the camera (High+): fireflies over grass and
 // leaves at night, an occasional leaf falling from nearby canopies, snow
 // near the frozen island, embers and
-// ash near the burning one, wisps rising from the void, and mist where water
+// ash near the burning one, wisps rising from the void, and splashes where water
 // and lava falls land. Purely visual; each kind is one Points draw call whose
 // particles live in plain arrays updated on the CPU.
 import * as THREE from 'three';
@@ -257,28 +257,39 @@ export class AmbientParticles {
     for (const [key, e] of this.emitters) if (Math.hypot(e.x - c.x, e.z - c.z) > 40) this.emitters.delete(key);
   }
 
+  // Where falls land: water throws droplets that arc and drop back and a ring
+  // of white foam spreading on the surface; lava gives off smoky puffs.
   updateMist(dt, c, strength, day) {
     const s = this.mist;
     if (strength > 0) this.scanFalls(c);
     const emitters = [...this.emitters.values()];
-    let spawns = strength > 0 && emitters.length ? Math.ceil(dt * 10 * Math.min(emitters.length, 12)) : 0;
+    let spawns = strength > 0 && emitters.length ? Math.ceil(dt * 14 * Math.min(emitters.length, 12)) : 0;
+    const light = 0.35 + 0.65 * day;
     for (let i = 0; i < s.count; i++) {
       let f = s.items[i];
-      if (f && f.life <= 0) f = s.items[i] = null;
+      if (f && (f.life <= 0 || (f.drop && f.y < f.floor))) f = s.items[i] = null;
       if (!f) {
         s.alpha[i] = 0;
         if (spawns-- <= 0) continue;
         const e = emitters[Math.floor(Math.random() * emitters.length)];
-        f = s.items[i] = { x: e.x + rand(0.1, 0.9), y: e.y + rand(0, 0.4), z: e.z + rand(0.1, 0.9),
-          vx: rand(-0.8, 0.8), vy: rand(0.3, 0.9), vz: rand(-0.8, 0.8), life: 1.6, lava: e.lava };
-        const light = 0.35 + 0.65 * day;
-        s.color.set(e.lava ? [0.42, 0.3, 0.22] : [0.9 * light, 0.95 * light, light], i * 3);
+        const x = e.x + rand(0.1, 0.9), z = e.z + rand(0.1, 0.9);
+        if (e.lava) f = { x, y: e.y + rand(0, 0.4), z, vx: rand(-0.8, 0.8), vy: rand(0.3, 0.9), vz: rand(-0.8, 0.8),
+          life: 1.6, max: 1.6, kind: 'smoke' };
+        else if (Math.random() < 0.55) f = { x, y: e.y + 0.2, z, vx: rand(-1.6, 1.6), vy: rand(1.5, 3.2), vz: rand(-1.6, 1.6),
+          life: 0.9, max: 0.9, kind: 'drop', drop: true, floor: e.y, size: rand(0.08, 0.16) };
+        else f = { x, y: e.y + 0.06, z, vx: rand(-0.7, 0.7), vy: 0, vz: rand(-0.7, 0.7),
+          life: rand(0.9, 1.5), max: 1.5, kind: 'foam', size: rand(0.3, 0.55) };
+        s.items[i] = f;
+        s.color.set(e.lava ? [0.42, 0.3, 0.22] : f.kind === 'drop' ? [0.92 * light, 0.97 * light, light] : [light, light, light], i * 3);
       }
       f.life -= dt;
+      if (f.kind === 'drop') f.vy -= 9 * dt;
+      if (f.kind === 'foam') { f.vx *= 1 - dt * 1.5; f.vz *= 1 - dt * 1.5; }
       f.x += f.vx * dt; f.y += f.vy * dt; f.z += f.vz * dt;
-      const k = 1 - f.life / 1.6;
-      s.size[i] = 0.5 + k * 1.4;
-      s.set(i, f.x, f.y, f.z, (f.lava ? 0.4 : 0.3) * strength * (1 - k));
+      const k = 1 - f.life / f.max;
+      if (f.kind === 'smoke') { s.size[i] = 0.5 + k * 1.4; s.set(i, f.x, f.y, f.z, 0.4 * strength * (1 - k)); }
+      else if (f.kind === 'drop') { s.size[i] = f.size; s.set(i, f.x, f.y, f.z, 0.85 * strength); }
+      else { s.size[i] = f.size * (1 + k * 0.6); s.set(i, f.x, f.y, f.z, 0.7 * strength * Math.min(1, (1 - k) * 2)); }
     }
   }
 
